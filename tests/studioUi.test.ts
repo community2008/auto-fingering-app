@@ -6,6 +6,7 @@ import { type OnsetSlice, type TransitionCue } from "../src/domain/types";
 import {
   MarginRiskGutter,
   buildMeasureRiskSummaries,
+  groupMeasuresIntoSystems,
 } from "../src/components/MarginRiskGutter";
 import { sortWarningsForNavigation } from "../src/components/warningUtils";
 import {
@@ -14,6 +15,7 @@ import {
   type ScoreRendererHandle,
 } from "../src/components/ScoreViewer";
 import App from "../src/App";
+import { exampleScores } from "../src/musicxml/exampleScores";
 import { solveFingering } from "../src/solver/solveFingering";
 import { createSolverClient, type WorkerLike } from "../src/workers/solverClient";
 import type { WorkerRequest, WorkerResponse } from "../src/workers/protocol";
@@ -84,7 +86,71 @@ afterEach(() => {
   }
 });
 
+describe("Score import screen", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function openStudio() {
+    const fetch = vi.fn().mockResolvedValue({ ok: false });
+    vi.stubGlobal("fetch", fetch);
+    const render = vi.fn(async (_xml: string) => ({ measureCount: 2, measureGeometry: [] }));
+    const container = mount(createElement(App, {
+      practiceStorage: null,
+      solverClientFactory: () => ({
+        solve: async (slices, profile, options) => solveFingering(slices, profile, options),
+        dispose() {},
+      }),
+      scoreRendererFactory: () => ({
+        render,
+        highlightMeasure() {}, markAnchoredNotes() {}, scrollToMeasure() {}, dispose() {},
+      }),
+    }));
+    return { container, render, fetch };
+  }
+
+  it.each(exampleScores)("opens $title with fingerings without uploading it to the library", async ({ title }) => {
+    const { container, render, fetch } = openStudio();
+    const button = [...container.querySelectorAll<HTMLButtonElement>("button")]
+      .find(item => item.textContent?.includes(title));
+    await act(async () => { button!.click(); });
+
+    expect(render.mock.calls[0][0]).toContain(`<work-title>${title}</work-title>`);
+    expect(render.mock.calls[0][0]).toContain("<fingering");
+    expect(fetch).not.toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ method: "PUT" }));
+    expect(container.querySelector(".score-import")).toBeNull();
+  });
+
+  it("rejects other files before upload and opens a dropped MusicXML file through the normal upload path", async () => {
+    const { container, render, fetch } = openStudio();
+    const drop = (file: File) => act(async () => {
+      const event = new Event("drop", { bubbles: true, cancelable: true });
+      Object.defineProperty(event, "dataTransfer", { value: { files: [file] } });
+      container.querySelector(".score-import")!.dispatchEvent(event);
+      expect(event.defaultPrevented).toBe(true);
+    });
+    await drop(new File([""], "wrong.pdf"));
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain(".musicxml");
+    expect(fetch).not.toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ method: "PUT" }));
+    expect(render).not.toHaveBeenCalled();
+
+    const score = new File([exampleScores[0].xml], "melody.xml");
+    await drop(score);
+    expect(fetch).toHaveBeenCalledWith("/api/scores/melody.xml", { method: "PUT", body: score });
+    expect(render.mock.calls[0][0]).toContain("<fingering");
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+});
+
 describe("Slice 1: MarginRiskGutter & measure risk aggregation", () => {
+  it("keeps measures with high notes and fingerings on the same rendered staff row", () => {
+    const rows = groupMeasuresIntoSystems(3, [
+      { measureIndex: 0, systemIndex: 0, top: 65, height: 152 },
+      { measureIndex: 1, systemIndex: 0, top: 25, height: 176 },
+      { measureIndex: 2, systemIndex: 1, top: 284, height: 148 },
+    ]);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ measureIndices: [0, 1], top: 25, height: 192 });
+  });
+
   it("renders per-measure amber/red risk bars by highest cue severity and triggers measure selection on click", () => {
     const slices: OnsetSlice[] = [
       makeSlice("s0", "RH", 0, 0, 60),

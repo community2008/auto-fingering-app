@@ -41,7 +41,7 @@ export function PracticeReportDropdown({
   onApplyRecommendation,
 }: PracticeReportDropdownProps) {
   return (
-    <div className="relative">
+    <div className="relative max-lg:static">
       <button
         type="button"
         data-testid="practice-report-toggle-btn"
@@ -67,7 +67,7 @@ export function PracticeReportDropdown({
       {open && (
         <div
           data-testid="practice-report-dropdown"
-          className="absolute right-0 top-7 z-40 w-80 max-w-[92vw] rounded-xl border border-slate-200 bg-white p-3 shadow-xl sm:w-96"
+          className="absolute right-0 top-full mt-1 z-40 w-96 rounded-xl border border-slate-200 bg-white p-3 shadow-xl"
         >
           <div className="mb-2 flex items-center justify-between border-b border-slate-100 pb-1.5">
             <div>

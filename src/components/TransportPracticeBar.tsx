@@ -1,3 +1,4 @@
+import { StudioIcon } from "./StudioIcon";
 import { useState } from "react";
 import type { MetronomeBeatEvent } from "../audio/metronome";
 import {
@@ -295,11 +296,11 @@ export function TransportPracticeBar({
     <section
       data-testid="transport-practice-bar"
       aria-label="播放与练习控制栏"
-      className="shrink-0 border-y border-slate-200 bg-white px-2.5 py-1 sm:px-3.5"
+      className="transport shrink-0 border-y border-slate-200 bg-white px-3.5 py-1"
     >
       <div className="mx-auto flex max-w-[1600px] flex-col gap-1">
         {/* Top Row: Full-Width System-Segmented Measure Ruler + Collapsible Cluster Toggle */}
-        <div className="flex w-full items-center gap-1.5">
+        <div className={hasScore ? "flex w-full items-center gap-1.5" : "hidden"}>
           <div
             data-testid="measure-ruler"
             aria-label="谱行与小节进度条"
@@ -571,9 +572,9 @@ export function TransportPracticeBar({
         )}
 
         {/* Bottom Row: Transport, Speed, Metronome, Waiting Mode, Two-Step A-B Loop & Settings */}
-        <div className="flex flex-wrap items-center justify-between gap-1.5">
+        <div className="transport-row flex flex-wrap items-center justify-between gap-1.5">
           {/* Left: Transport Buttons */}
-          <div className="flex flex-wrap items-center gap-1">
+          <div className={hasScore ? "playback-actions flex items-center gap-1" : "hidden"}>
             <button
               type="button"
               data-testid="transport-jump-start-btn"
@@ -582,7 +583,7 @@ export function TransportPracticeBar({
               title="跳回乐谱开头"
               className="whitespace-nowrap rounded-md border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45"
             >
-              ⏮ 开头
+              <StudioIcon name="start" size={15} />开头
             </button>
 
             <button
@@ -594,14 +595,11 @@ export function TransportPracticeBar({
               className={`whitespace-nowrap rounded-md px-2.5 py-0.5 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-45 ${
                 playbackState === "playing"
                   ? "border border-amber-500 bg-amber-500 text-white hover:bg-amber-600"
-                  : "bg-emerald-600 text-white hover:bg-emerald-700"
+                  : "bg-teal-700 text-white hover:bg-teal-800"
               }`}
             >
-              {playbackState === "playing"
-                ? "⏸ 暂停"
-                : playbackState === "paused"
-                  ? "▶ 继续"
-                  : "▶ 播放"}
+              <StudioIcon name={playbackState === "playing" ? "pause" : "play"} size={14} />
+              {playbackState === "playing" ? "暂停" : playbackState === "paused" ? "继续" : "播放"}
             </button>
 
             <button
@@ -622,13 +620,13 @@ export function TransportPracticeBar({
               onClick={onStop}
               className="whitespace-nowrap rounded-md border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45"
             >
-              停止
+              <StudioIcon name="stop" size={14} />停止
             </button>
           </div>
 
           {/* Right: Speed Multiplier Presets + Steppers + BPM Editor + Audio Status + Practice Modes + A-B Loop */}
-          <div className="flex flex-wrap items-center gap-1">
-          <div className="flex items-center gap-0.5 rounded-md border border-slate-200 bg-slate-50 p-0.5">
+          <div className="playback-tools flex flex-wrap items-center gap-1">
+          <div className="speed-tools flex items-center gap-0.5 rounded-md border border-slate-200 bg-slate-50 p-0.5">
             <button
               type="button"
               data-testid="speed-step-down-btn"
@@ -652,7 +650,7 @@ export function TransportPracticeBar({
                   onClick={() => onChangeSpeed(spd)}
                   className={`${compactHidden ? "hidden xl:inline-flex" : "inline-flex"} rounded px-1.5 py-0.5 text-[11px] font-medium ${
                     isSelected
-                      ? "bg-slate-900 text-white"
+                      ? "bg-teal-700 text-white"
                       : "text-slate-600 hover:bg-white hover:text-slate-900"
                   }`}
                 >
@@ -740,7 +738,7 @@ export function TransportPracticeBar({
               data-metronome-paused={metronomeEnabled && metronomePaused ? "true" : "false"}
               aria-live="polite"
               className={`${
-                !metronomeEnabled && !activeMetronomeBeat ? "hidden xl:inline-flex" : "inline-flex"
+                !metronomeEnabled && !activeMetronomeBeat ? "hidden" : "inline-flex"
               } min-w-[40px] items-center justify-center rounded-md border px-1.5 py-0.5 text-[11px] font-semibold transition ${
                 metronomeEnabled && metronomePaused
                   ? "border-amber-300 bg-amber-50 text-amber-700"
@@ -785,7 +783,7 @@ export function TransportPracticeBar({
             等待模式
           </button>
 
-          <div className="flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 px-1 py-0.5">
+          <div className={hasScore ? "flex items-center gap-1 rounded-md border border-slate-200 bg-slate-50 p-0.5" : "hidden"}>
             <button
               type="button"
               data-testid="ab-loop-toggle-btn"
@@ -832,11 +830,11 @@ export function TransportPracticeBar({
             data-testid="practice-settings-btn"
             title={midiStatusLabel ? `练习设置 · ${midiStatusLabel}` : "练习设置"}
             onClick={() => onOpenSettings?.()}
-            className="whitespace-nowrap rounded-md border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            className="practice-settings inline-flex items-center gap-1 whitespace-nowrap rounded-md border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
           >
-            练习设置
+            <StudioIcon name="sliders" size={15} /><span>练习设置</span>
             {midiStatusLabel && (
-              <span className="hidden 2xl:inline"> · {midiStatusLabel}</span>
+              <span className="sr-only"> · {midiStatusLabel}</span>
             )}
           </button>
           </div>

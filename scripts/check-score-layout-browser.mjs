@@ -249,16 +249,35 @@ try {
     }
   }
 
-  // Check key viewports in multi-line page mode as well
+  // The same piece should reflow into more rows when an iPad rotates to portrait.
   await page.getByTestId("layout-page-btn").click();
   await page.waitForTimeout(400);
-  for (const vp of VIEWPORTS.filter((v) => v.screenshot)) {
+  const pageRows = new Map();
+  for (const vp of VIEWPORTS) {
     await page.setViewportSize({ width: vp.width, height: vp.height });
     await page.waitForTimeout(250);
+    await page.getByTestId("osmd-canvas-surface").locator("[data-studio-highlight]").first()
+      .waitFor({ state: "attached" });
     await checkLayout(`${vp.name}-page`, { minScoreH: vp.minScoreH });
+    const rows = await page.getByTestId("margin-risk-gutter").locator("[data-system-index]").count();
+    assert.equal(await page.locator('[data-testid^="system-pill-"]').count(), rows, `${vp.name}: ruler and gutter disagree`);
+    pageRows.set(vp.width, rows);
     if (process.env.SCREENSHOT_PREFIX && vp.screenshot) {
       await page.screenshot({ path: `${process.env.SCREENSHOT_PREFIX}-${vp.screenshot}-page.png` });
     }
+  }
+  if (!process.env.SCORE_PATH) {
+    assert.ok(pageRows.get(768) > pageRows.get(1080), "Portrait must refresh the staff rows");
+  }
+
+  await page.getByTestId("enter-guided-session-btn").click();
+  for (const vp of VIEWPORTS.filter(v => v.width === 768 || v.width === 1024)) {
+    await page.setViewportSize({ width: vp.width, height: vp.height });
+    await page.waitForTimeout(250);
+    await checkLayout(`${vp.name}-guided-plan`, { minScoreH: 120 });
+    const plan = await page.getByTestId("guided-launch-card").boundingBox();
+    const start = await page.getByTestId("guided-start-session-btn").boundingBox();
+    assert.ok(start.y >= plan.y && start.y + start.height <= plan.y + plan.height, "Start button must fit the plan");
   }
 
   assert.equal(

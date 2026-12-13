@@ -96,7 +96,7 @@ export function CoachSettingsSection({
         />
       </div>
 
-      <div className="grid grid-cols-1 gap-2 border-t border-teal-200/60 pt-2 sm:grid-cols-2">
+      <div className="grid grid-cols-2 gap-2 border-t border-teal-200/60 pt-2">
         <div>
           <label htmlFor="coach-provider-select" className="block font-medium text-slate-900">
             模型服务商（BYOK / 本地）

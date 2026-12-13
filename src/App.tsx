@@ -1,7 +1,7 @@
 import { useResumePractice } from "./hooks/useResumePractice";
 import { ResumePracticeCard } from "./components/ResumePracticeCard";
 import { resumeTarget } from "./practice/resumePractice";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   createDefaultAbLoopBounds,
   normalizeAbLoopBounds,
@@ -29,6 +29,8 @@ import { useStudioKeyboardShortcuts } from "./hooks/useStudioKeyboardShortcuts";
 import { GuidedSessionLaunchCard } from "./components/GuidedSessionLaunchCard";
 import { GuidedSessionHeader } from "./components/GuidedSessionHeader";
 import { GuidedControlStrip } from "./components/GuidedControlStrip";
+import { ScoreWelcome } from "./components/ScoreWelcome";
+import { StudioIcon } from "./components/StudioIcon";
 import { FreeStudioHeader } from "./components/FreeStudioHeader";
 import { StudioStatusBar } from "./components/StudioStatusBar";
 import { GuidedBottomSlot } from "./components/GuidedBottomSlot";
@@ -93,6 +95,9 @@ export default function App({
   const [popoverOpen, setPopoverOpen] = useState<boolean>(false);
   const [popoverAnchorRect, setPopoverAnchorRect] = useState<PopoverAnchorRect | null>(null);
   const [diffDropdownOpen, setDiffDropdownOpen] = useState<boolean>(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const optionsId = useId();
+  const browse = () => fileInput.current?.click();
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
   const [backupOpen, setBackupOpen] = useState<boolean>(false);
   const [showStatusBar, setShowStatusBar] = useState<boolean>(true);
@@ -532,8 +537,62 @@ export default function App({
   const canUndo = history.past.length > 0;
   const canRedo = history.future.length > 0;
 
+  const transport = (
+    <TransportPracticeBar
+      hasScore={Boolean(scoreDoc && scoreCtrl.onsetSlices.length > 0)}
+      hasSelectedSlice={Boolean(selectedSliceId)}
+      playbackState={playback.playbackState}
+      speedMultiplier={playback.playbackSpeed}
+      baseBpm={scoreDoc?.tempoPoints[0]?.bpm ?? 100}
+      audioStatus={playback.audioStatus}
+      pianoTimbre={playback.pianoTimbre}
+      measureCount={scoreCtrl.measureCount}
+      measureTimelines={scoreDoc?.measureTimelines ?? []}
+      measureRisks={scoreCtrl.measureRisks}
+      measureErrorsByIndex={waiting.measureErrorsByIndex}
+      measureGeometry={measureGeometry}
+      layoutMode={layoutMode}
+      activeMeasureIndex={playback.cursorTarget?.measureIndex ?? selectedMeasureIndex}
+      midiStatusLabel={formatMidiStatusLabel(playback.midiState)}
+      onOpenSettings={() => {
+        document.getElementById(optionsId)?.hidePopover?.();
+        setSettingsOpen(true);
+      }}
+      metronomeEnabled={playback.metronomeEnabled}
+      metronomePaused={waiting.waitingModeEnabled && playback.playbackState === "playing"}
+      activeMetronomeBeat={playback.activeMetronomeBeat}
+      waitingModeEnabled={waiting.waitingModeEnabled}
+      abLoop={playback.abLoop}
+      abPickStep={playback.abPickStep}
+      abPickStartMeasure={playback.abPickStartMeasure}
+      passageClusters={chunking.passageClusters}
+      inspectedClusterInstanceId={chunking.inspectedClusterInstanceId}
+      onToggleInspectClusterInstance={chunking.toggleInspectClusterInstance}
+      onPlay={waiting.handlePlay}
+      onPlayFromSlice={waiting.handlePlayFromSlice}
+      onPause={waiting.handlePause}
+      onStop={waiting.handleStop}
+      onJumpToStart={waiting.handleJumpToStart}
+      onJumpToMeasure={selectPracticeMeasure}
+      onChangeSpeed={playback.handleSpeedChange}
+      onToggleMetronome={playback.handleToggleMetronome}
+      onToggleWaitingMode={waiting.handleToggleWaitingMode}
+      onToggleAbLoop={playback.handleToggleAbLoop}
+      onPickAbMeasure={playback.handlePickAbMeasure}
+      onChangeAbLoopBounds={playback.handleChangeAbLoopBounds}
+      onClearAbLoop={playback.handleClearAbLoop}
+    />
+  );
+
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-slate-50 text-slate-900">
+    <div className={scoreDoc ? "workspace" : "start-page"}>
+      <input
+        type="file"
+        ref={fileInput}
+        accept=".musicxml,.xml,.mxl"
+        className="hidden"
+        onChange={fileActions.handleFileChange}
+      />
       {playback.simulatedMidi && (
         <SimulatedMidiDebugBar
           harness={playback.simulatedMidi}
@@ -589,7 +648,9 @@ export default function App({
           onResumeSuspendedSession={guided.handleResumeSuspendedSession}
           onEndSession={guided.handleEndSession}
           onEnterGuidedLaunch={guided.enterGuidedLaunch}
-          onFileChange={fileActions.handleFileChange}
+          optionsId={optionsId}
+          onBrowse={browse}
+          onExample={fileActions.handleExample}
           onOpenBackup={() => {
             setBackupOpen(true);
             persistence.dismissReminder();
@@ -603,10 +664,12 @@ export default function App({
           onChangeExportFormat={(fmt) => useStudioStore.getState().setExportFormat(fmt)}
           onDownload={() => void fileActions.handleDownload()}
           onOpenSettings={() => setSettingsOpen(true)}
-        />
+        >
+          {!scoreDoc && transport}
+        </FreeStudioHeader>
       )}
 
-      <main className="mx-auto flex min-h-0 w-full max-w-[1600px] flex-1 flex-col gap-1 overflow-hidden px-2 pt-1 pb-1 sm:px-3.5">
+      <main className={scoreDoc ? "workspace-main" : "welcome-main"}>
         {guided.studioMode === "guided" && guided.sessionPhase === "launch" && (
           <GuidedSessionLaunchCard
             pieceTitle={scoreTitle || fileName}
@@ -676,27 +739,6 @@ export default function App({
             />
           )}
 
-        {persistence.backupReminder && (
-          <aside
-            data-testid="practice-backup-reminder"
-            className="flex shrink-0 items-center gap-2 rounded-md bg-amber-50 px-3 py-1 text-xs text-amber-900"
-          >
-            <span>浏览器可能会清理本地数据，建议定期备份练习记录。</span>
-            <button
-              type="button"
-              className="underline"
-              onClick={() => {
-                setBackupOpen(true);
-                persistence.dismissReminder();
-              }}
-            >
-              备份
-            </button>
-            <button type="button" className="underline" onClick={persistence.dismissReminder}>
-              稍后
-            </button>
-          </aside>
-        )}
         {persistence.saveError && (
           <p role="status" className="shrink-0 rounded-md bg-amber-50 px-3 py-1 text-xs text-amber-900">
             无法写入本地练习数据，请检查浏览器存储设置或备份已有记录。
@@ -720,55 +762,7 @@ export default function App({
           />
         )}
 
-        {showStatusBar && (guided.studioMode === "free" || guided.sessionPhase === "launch") && (
-          <StudioStatusBar
-            scoreTitle={scoreTitle}
-            isResolving={scoreCtrl.isResolving}
-            status={status}
-            solveResult={solveResult}
-            priorLambda={priorLambda}
-            priorFallbackReason={scoreCtrl.priorFallbackReason}
-            dangerCount={scoreCtrl.dangerCount}
-            warnCount={scoreCtrl.warnCount}
-            sortedWarnings={scoreCtrl.sortedWarnings}
-            warningNavIndex={scoreCtrl.warningNavIndex}
-            onStepWarning={scoreCtrl.handleStepWarning}
-            visibleRepairSuggestions={scoreCtrl.visibleRepairSuggestions}
-            hasHighRiskRepair={scoreCtrl.hasHighRiskRepair}
-            repairPanelOpen={scoreCtrl.repairPanelOpen}
-            setRepairPanelOpen={scoreCtrl.setRepairPanelOpen}
-            isApplyingRepair={scoreCtrl.isApplyingRepair}
-            onLocateRepairSuggestion={scoreCtrl.handleLocateRepairSuggestion}
-            onApplyRepairOption={(s, opt) => void scoreCtrl.handleApplyRepairOption(s, opt)}
-            onApplyAllRepairs={(items) => void scoreCtrl.handleApplyAllRepairs(items)}
-            onDismissRepair={scoreCtrl.handleDismissRepair}
-            isFreeMode={guided.studioMode === "free"}
-            freeAcousticState={playback.freeAcousticState}
-            freeAcousticOpen={playback.freeAcousticOpen}
-            setFreeAcousticOpen={playback.setFreeAcousticOpen}
-            freeAcousticCoachTip={freeAcousticCoachTip}
-            onSelectMeasure={selectPracticeMeasure}
-            totalPracticeFaults={waiting.totalPracticeFaults}
-            practiceAnalytics={waiting.practiceAnalytics}
-            handsRejoinSpeed={waiting.handsRejoinSpeed}
-            practiceReportOpen={waiting.practiceReportOpen}
-            setPracticeReportOpen={waiting.setPracticeReportOpen}
-            practiceAccuracyPercent={waiting.practiceAccuracyPercent}
-            practiceProgression={waiting.practiceProgression}
-            repeatRecommendations={waiting.repeatRecommendations}
-            onResetPracticeAnalytics={waiting.handleResetPracticeAnalytics}
-            onStepUpProgressionHand={waiting.handleStepUpProgressionHand}
-            onStepUpProgressionSpeed={waiting.handleStepUpProgressionSpeed}
-            onAdvanceProgressionMeasures={waiting.handleAdvanceProgressionMeasures}
-            onApplyRepeatRecommendation={waiting.handleApplyRepeatRecommendation}
-            lastDiff={lastDiff}
-            diffDropdownOpen={diffDropdownOpen}
-            setDiffDropdownOpen={setDiffDropdownOpen}
-            onSelectNote={selectPracticeNote}
-          />
-        )}
-
-        {errorMsg && (
+        {scoreDoc && errorMsg && (
           <div
             role="alert"
             className="shrink-0 rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-xs text-red-700"
@@ -777,25 +771,85 @@ export default function App({
           </div>
         )}
 
-        {scoreDoc && guided.studioMode === "free" && scoreDoc.measureCount > 0 && (
-          <ResumePracticeCard
-            key={resume.visit + ":" + resume.state.fingerprint}
-            state={resume.state}
-            target={suggestedStart}
-            count={scoreDoc.measureCount}
-            selected={selectedMeasureIndex ?? 0}
-            playingStarted={resume.started}
-            onUpdate={change => resume.update(change, true)}
-            onDismiss={resume.dismiss}
-            onBegin={index => selectPracticeMeasure(index, true)}
-          />
-        )}
+        <div className="practice-overview">
+          {scoreDoc && showStatusBar && (guided.studioMode === "free" || guided.sessionPhase === "launch") && (
+            <StudioStatusBar
+              scoreTitle={scoreTitle}
+              isResolving={scoreCtrl.isResolving}
+              status={status}
+              solveResult={solveResult}
+              priorLambda={priorLambda}
+              priorFallbackReason={scoreCtrl.priorFallbackReason}
+              dangerCount={scoreCtrl.dangerCount}
+              warnCount={scoreCtrl.warnCount}
+              sortedWarnings={scoreCtrl.sortedWarnings}
+              warningNavIndex={scoreCtrl.warningNavIndex}
+              onStepWarning={scoreCtrl.handleStepWarning}
+              visibleRepairSuggestions={scoreCtrl.visibleRepairSuggestions}
+              hasHighRiskRepair={scoreCtrl.hasHighRiskRepair}
+              repairPanelOpen={scoreCtrl.repairPanelOpen}
+              setRepairPanelOpen={scoreCtrl.setRepairPanelOpen}
+              isApplyingRepair={scoreCtrl.isApplyingRepair}
+              onLocateRepairSuggestion={scoreCtrl.handleLocateRepairSuggestion}
+              onApplyRepairOption={(s, opt) => void scoreCtrl.handleApplyRepairOption(s, opt)}
+              onApplyAllRepairs={(items) => void scoreCtrl.handleApplyAllRepairs(items)}
+              onDismissRepair={scoreCtrl.handleDismissRepair}
+              isFreeMode={guided.studioMode === "free"}
+              freeAcousticState={playback.freeAcousticState}
+              freeAcousticOpen={playback.freeAcousticOpen}
+              setFreeAcousticOpen={playback.setFreeAcousticOpen}
+              freeAcousticCoachTip={freeAcousticCoachTip}
+              onSelectMeasure={selectPracticeMeasure}
+              totalPracticeFaults={waiting.totalPracticeFaults}
+              practiceAnalytics={waiting.practiceAnalytics}
+              handsRejoinSpeed={waiting.handsRejoinSpeed}
+              practiceReportOpen={waiting.practiceReportOpen}
+              setPracticeReportOpen={waiting.setPracticeReportOpen}
+              practiceAccuracyPercent={waiting.practiceAccuracyPercent}
+              practiceProgression={waiting.practiceProgression}
+              repeatRecommendations={waiting.repeatRecommendations}
+              onResetPracticeAnalytics={waiting.handleResetPracticeAnalytics}
+              onStepUpProgressionHand={waiting.handleStepUpProgressionHand}
+              onStepUpProgressionSpeed={waiting.handleStepUpProgressionSpeed}
+              onAdvanceProgressionMeasures={waiting.handleAdvanceProgressionMeasures}
+              onApplyRepeatRecommendation={waiting.handleApplyRepeatRecommendation}
+              lastDiff={lastDiff}
+              diffDropdownOpen={diffDropdownOpen}
+              setDiffDropdownOpen={setDiffDropdownOpen}
+              onSelectNote={selectPracticeNote}
+            />
+          )}
+
+          {scoreDoc && guided.studioMode === "free" && scoreDoc.measureCount > 0 && (
+            <ResumePracticeCard
+              key={resume.visit + ":" + resume.state.fingerprint}
+              state={resume.state}
+              target={suggestedStart}
+              count={scoreDoc.measureCount}
+              selected={selectedMeasureIndex ?? 0}
+              playingStarted={resume.started}
+              onUpdate={change => resume.update(change, true)}
+              onDismiss={resume.dismiss}
+              onBegin={index => selectPracticeMeasure(index, true)}
+            />
+          )}
+        </div>
         {/* Top Pane: Continuous Scrolling Score Canvas + Inline Note Anchor Popover */}
         <div
           data-testid="top-score-pane"
-          className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+          className={scoreDoc ? "relative flex min-h-0 flex-1 flex-col overflow-hidden" : undefined}
         >
           <ScoreViewer
+            emptyState={
+              <ScoreWelcome
+                optionsId={optionsId}
+                status={status}
+                error={errorMsg}
+                onBrowse={browse}
+                onUpload={fileActions.handleUpload}
+                onExample={fileActions.handleExample}
+              />
+            }
             xmlString={renderedXml}
             scoreDoc={scoreDoc}
             noteEvents={scoreCtrl.noteEvents}
@@ -891,52 +945,10 @@ export default function App({
       </main>
 
       {/* Middle Pane: Dedicated Transport & Practice Bar */}
-      {(guided.studioMode === "free" || guided.sessionPhase === "launch") && (
-        <TransportPracticeBar
-          hasScore={Boolean(scoreDoc && scoreCtrl.onsetSlices.length > 0)}
-          hasSelectedSlice={Boolean(selectedSliceId)}
-          playbackState={playback.playbackState}
-          speedMultiplier={playback.playbackSpeed}
-          baseBpm={scoreDoc?.tempoPoints[0]?.bpm ?? 100}
-          audioStatus={playback.audioStatus}
-          pianoTimbre={playback.pianoTimbre}
-          measureCount={scoreCtrl.measureCount}
-          measureTimelines={scoreDoc?.measureTimelines ?? []}
-          measureRisks={scoreCtrl.measureRisks}
-          measureErrorsByIndex={waiting.measureErrorsByIndex}
-          measureGeometry={measureGeometry}
-          layoutMode={layoutMode}
-          activeMeasureIndex={playback.cursorTarget?.measureIndex ?? selectedMeasureIndex}
-          midiStatusLabel={formatMidiStatusLabel(playback.midiState)}
-          onOpenSettings={() => setSettingsOpen(true)}
-          metronomeEnabled={playback.metronomeEnabled}
-          metronomePaused={waiting.waitingModeEnabled && playback.playbackState === "playing"}
-          activeMetronomeBeat={playback.activeMetronomeBeat}
-          waitingModeEnabled={waiting.waitingModeEnabled}
-          abLoop={playback.abLoop}
-          abPickStep={playback.abPickStep}
-          abPickStartMeasure={playback.abPickStartMeasure}
-          passageClusters={chunking.passageClusters}
-          inspectedClusterInstanceId={chunking.inspectedClusterInstanceId}
-          onToggleInspectClusterInstance={chunking.toggleInspectClusterInstance}
-          onPlay={waiting.handlePlay}
-          onPlayFromSlice={waiting.handlePlayFromSlice}
-          onPause={waiting.handlePause}
-          onStop={waiting.handleStop}
-          onJumpToStart={waiting.handleJumpToStart}
-          onJumpToMeasure={selectPracticeMeasure}
-          onChangeSpeed={playback.handleSpeedChange}
-          onToggleMetronome={playback.handleToggleMetronome}
-          onToggleWaitingMode={waiting.handleToggleWaitingMode}
-          onToggleAbLoop={playback.handleToggleAbLoop}
-          onPickAbMeasure={playback.handlePickAbMeasure}
-          onChangeAbLoopBounds={playback.handleChangeAbLoopBounds}
-          onClearAbLoop={playback.handleClearAbLoop}
-        />
-      )}
+      {scoreDoc && (guided.studioMode === "free" || guided.sessionPhase === "launch") && transport}
 
       {/* Bottom Pane: Full-Width 88-Key Physical Piano & Dual-Hand Posture Simulation */}
-      <div data-testid="bottom-piano-pane" className="shrink-0">
+      <div data-testid="bottom-piano-pane" className="piano-pane shrink-0">
         {guided.studioMode === "guided" &&
         guided.sessionPhase !== "micro-rest" &&
         guided.sessionPhase !== "macro-rest" &&
@@ -1025,6 +1037,26 @@ export default function App({
           />
         )}
       </div>
+
+      {persistence.backupReminder && (
+        <aside data-testid="practice-backup-reminder" className="backup-reminder">
+          <StudioIcon name="info" size={15} />
+          <span>浏览器可能会清理本地数据，建议定期备份练习记录。</span>
+          <button
+            type="button"
+            className="font-medium text-teal-800 hover:underline"
+            onClick={() => {
+              setBackupOpen(true);
+              persistence.dismissReminder();
+            }}
+          >
+            备份
+          </button>
+          <button type="button" aria-label="稍后" title="稍后" onClick={persistence.dismissReminder}>
+            <StudioIcon name="close" size={15} />
+          </button>
+        </aside>
+      )}
 
       <PracticeSettingsModal
         open={settingsOpen}

@@ -1,3 +1,4 @@
+import { StudioIcon } from "./StudioIcon";
 import { useState } from "react";
 import type { ResumePractice, resumeTarget } from "../practice/resumePractice";
 
@@ -24,11 +25,11 @@ export function ResumePracticeCard({state, target, count, selected, playingStart
   }
   const number = choice === "" ? selected + 1 : Number(choice);
   const valid = Number.isInteger(number) && number >= 1 && number <= count;
-  const button = "rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm";
-  const primary = "rounded-md bg-teal-700 px-3 py-1.5 text-sm font-medium text-white";
-  return <section aria-label="续练" className="shrink-0 rounded-lg border border-teal-200 bg-teal-50 px-3 py-2 text-sm">
-    <div className="flex flex-wrap items-center gap-2">
-      {!playingStarted && <><strong>接着练</strong>
+  const button = "rounded-md bg-white px-2 py-1 text-slate-600 hover:bg-teal-50 hover:text-teal-800";
+  const primary = "rounded-md bg-teal-700 px-2.5 py-1.5 font-semibold text-white hover:bg-teal-800 disabled:opacity-50";
+  return <section aria-label="续练" className="resume-tools text-xs">
+    <div className="flex flex-wrap items-center gap-1.5">
+      {!playingStarted && <><strong className="hidden text-teal-900 xl:inline">接着练</strong>
         {target && !choosing ? <>
           <span>{target.reason === "chosen" ? "你指定了下次的起点。" : target.reason === "missed"
             ? `${new Date(target.at).toLocaleDateString()} 记录：最近两遍在第 ${target.trouble + 1} 小节都有漏音。`
@@ -37,14 +38,16 @@ export function ResumePracticeCard({state, target, count, selected, playingStart
           <button className={button} onClick={() => setChoosing(true)}>今天弹别处</button>
           {target.reason === "missed" && <button className={button} onClick={() => onDismiss(target.trouble, target.at)}>先放下这段</button>}
         </> : <>
-          <label>从第 <input aria-label="起始小节" type="number" min={1} max={count}
+          <label className="whitespace-nowrap">从第 <input aria-label="起始小节" type="number" min={1} max={count}
             value={choice} placeholder={String(selected + 1)}
-            onChange={event => setChoice(event.target.value)} className="w-16 rounded border px-1" /> 小节开始</label>
+            onChange={event => setChoice(event.target.value)} className="w-12 rounded-md border border-slate-300 px-1 py-1 text-center font-medium placeholder:text-slate-600" /> 小节开始</label>
           <button className={primary} disabled={!valid} onClick={() => begin(number - 1)}>开始练习</button>
         </>}
       </>}
       {noPlayableStep && <span role="status">从此处到曲尾没有当前手别的音，请选择更早的小节或切换手别。</span>}
-      <button className={button} aria-expanded={settings} onClick={() => setSettings(!settings)}>续练设置</button>
+      <button className={button + " inline-flex items-center gap-1"} aria-expanded={settings} onClick={() => setSettings(!settings)}>
+        续练设置<StudioIcon name="down" size={13} />
+      </button>
     </div>
     {settings && <div className="mt-2 flex flex-wrap items-center gap-2">
       <button className={button} onClick={() => onUpdate(current => ({...current, next: selected, nextFingerprint: undefined}))}>下次从第 {selected + 1} 小节开始</button>

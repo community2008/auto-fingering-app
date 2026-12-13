@@ -13,6 +13,7 @@ export interface MeasureRiskSummary {
 
 export interface MeasureGeometry {
   measureIndex: number;
+  systemIndex?: number;
   top: number;
   height: number;
   left?: number;
@@ -50,6 +51,7 @@ export function groupMeasuresIntoSystems(
 
     if (geoByMeasure.size > 0) {
       const bands: MeasureSystemGroup[] = [];
+      const bySystem = new Map<number, MeasureSystemGroup>();
       const unmapped: number[] = [];
 
       for (let m = 0; m < total; m++) {
@@ -58,17 +60,27 @@ export function groupMeasuresIntoSystems(
           unmapped.push(m);
           continue;
         }
-        const existing = bands.find((b) => Math.abs(b.top - g.top) < 16);
+        const existing = g.systemIndex === undefined
+          ? bands.find((b) => Math.abs(b.top - g.top) < 16)
+          : bySystem.get(g.systemIndex);
         if (existing) {
           existing.measureIndices.push(m);
-          existing.height = Math.max(existing.height, g.height);
+          if (g.systemIndex === undefined) {
+            existing.height = Math.max(existing.height, g.height);
+          } else {
+            const bottom = Math.max(existing.top + existing.height, g.top + g.height);
+            existing.top = Math.min(existing.top, g.top);
+            existing.height = bottom - existing.top;
+          }
         } else {
-          bands.push({
+          const band = {
             systemIndex: bands.length,
             measureIndices: [m],
             top: g.top,
             height: g.height,
-          });
+          };
+          bands.push(band);
+          if (g.systemIndex !== undefined) bySystem.set(g.systemIndex, band);
         }
       }
 

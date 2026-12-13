@@ -2,7 +2,7 @@ import type { MotorChunk } from "../chunking/types";
 import type { PracticeMode } from "../domain/types";
 import type { GuidedSessionPhase } from "../guided/pianoCommandKeys";
 import type { MidiConnectionState } from "../midi/webMidi";
-import { formatMidiStatusLabel, getMidiStatusBadgeClass } from "./PracticeSettingsModal";
+import { PracticeModeSelector, StudioSettingsButton } from "./StudioHeaderControls";
 
 export interface GuidedSessionHeaderProps {
   pieceTitle: string;
@@ -66,22 +66,23 @@ export function GuidedSessionHeader({
     <header
       data-testid="guided-session-header"
       data-session-phase={sessionPhase}
-      className="shrink-0 border-b border-teal-200 bg-teal-50/60 px-3 py-1 sm:px-4"
+      className="studio-header px-3.5 py-1.5 text-xs"
     >
-      <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-2">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="mx-auto flex max-w-[1572px] flex-wrap items-center justify-between gap-2">
+        <div className="flex max-w-full flex-wrap items-center gap-2">
+          <img width="30" height="30" src="/piano.svg" alt="" />
           <span
             data-testid="studio-mode-badge"
-            className="rounded-full bg-teal-700 px-2 py-0.5 text-[11px] font-semibold text-white"
+            className="text-sm font-bold text-teal-900"
           >
-            Guided Session
+            科学练琴
           </span>
-          <span className="text-xs font-semibold text-slate-900">
+          <span className="max-w-48 truncate text-xs font-semibold text-slate-700" title={pieceTitle}>
             {pieceTitle || "当前乐谱"}
           </span>
           <span
             data-testid="guided-phase-badge"
-            className="rounded-md border border-teal-300 bg-white px-2 py-0.5 text-[11px] font-medium text-teal-900"
+            className="rounded-md bg-teal-50 px-2 py-1 font-medium text-teal-800"
           >
             {PHASE_LABELS[sessionPhase]}
           </span>
@@ -100,53 +101,23 @@ export function GuidedSessionHeader({
             </span>
           )}
           <span className="text-[11px] text-slate-600">
-            目标 {timeBoxMinutes} min · 剩余 {Math.max(0, remainingMinutes)} min
+            共 {timeBoxMinutes} 分钟 · 剩余 {Math.max(0, remainingMinutes)} 分钟
           </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
-          {/* Orthogonal Practice Mode selector */}
-          <div
-            data-testid="practice-mode-selector"
-            className="inline-flex shrink-0 rounded-lg border border-slate-300 bg-white p-0.5 text-xs font-medium"
-            role="group"
-            aria-label="练习模式"
-          >
-            {(
-              [
-                { mode: "both" as const, label: "双手" },
-                { mode: "rh-only" as const, label: "仅右手" },
-                { mode: "lh-only" as const, label: "仅左手" },
-              ] as const
-            ).map(({ mode, label }) => {
-              const isActive = effectivePracticeMode === mode;
-              const isLockedOut = isSingleStaff && !isActive;
-              return (
-                <button
-                  key={mode}
-                  type="button"
-                  data-testid={`practice-mode-${mode}`}
-                  aria-pressed={isActive}
-                  disabled={isLockedOut}
-                  onClick={() => onChangePracticeMode(mode)}
-                  className={`whitespace-nowrap rounded-md px-2 py-1 transition ${
-                    isActive
-                      ? "bg-teal-600 text-white shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  } disabled:cursor-not-allowed disabled:opacity-40`}
-                >
-                  {label}
-                </button>
-              );
-            })}
-          </div>
+          <PracticeModeSelector
+            mode={effectivePracticeMode}
+            singleStaff={isSingleStaff}
+            onChange={onChangePracticeMode}
+          />
 
           {isPracticing && (
             <button
               type="button"
               data-testid="guided-suspend-btn"
               onClick={onSuspendForFingering}
-              className="min-h-[44px] min-w-[44px] whitespace-nowrap rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100"
+              className="min-h-9 whitespace-nowrap rounded-lg border border-amber-300 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100"
             >
               暂离调指法
             </button>
@@ -156,7 +127,7 @@ export function GuidedSessionHeader({
             type="button"
             data-testid="guided-end-session-btn"
             onClick={onEndSession}
-            className="min-h-[44px] min-w-[44px] whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+            className="min-h-9 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
           >
             {sessionPhase === "summary"
               ? "返回自由模式"
@@ -165,28 +136,7 @@ export function GuidedSessionHeader({
                 : "结束本次会话"}
           </button>
 
-          <button
-            type="button"
-            data-testid="header-midi-status-btn"
-            title={`${formatMidiStatusLabel(midiState)} · 设置`}
-            onClick={onOpenSettings}
-            className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2.5 py-1 text-xs font-medium transition hover:opacity-90 ${getMidiStatusBadgeClass(midiState)}`}
-          >
-            <span
-              aria-hidden="true"
-              className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                midiState.status === "connected"
-                  ? "bg-emerald-500"
-                  : midiState.status === "no-devices" || midiState.status === "requesting"
-                    ? "bg-amber-500"
-                    : midiState.status === "denied" || midiState.status === "error"
-                      ? "bg-red-500"
-                      : "bg-slate-400"
-              }`}
-            />
-            <span className="hidden xl:inline">{formatMidiStatusLabel(midiState)} · </span>
-            <span>设置</span>
-          </button>
+          <StudioSettingsButton midiState={midiState} onClick={onOpenSettings} />
         </div>
       </div>
     </header>
@@ -214,13 +164,13 @@ export function GuidedResumePill({
   return (
     <div
       data-testid="guided-resume-banner"
-      className="inline-flex shrink-0 items-center gap-1 rounded-full border border-teal-400 bg-teal-50 px-1.5 py-0.5 text-xs"
+      className="inline-flex max-w-full flex-wrap items-center gap-1 rounded-lg bg-teal-50 p-0.5 text-xs"
     >
       <button
         type="button"
         data-testid="guided-resume-pill"
         onClick={onResume}
-        className="min-h-[36px] rounded-full bg-teal-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-teal-700"
+        className="min-h-8 rounded-md bg-teal-700 px-2.5 py-1 text-xs font-semibold text-white hover:bg-teal-800"
       >
         恢复科学练琴 · 块 {queueIndex + 1}/{Math.max(1, queueLength)} · 剩 {Math.max(0, remainingMinutes)} min
       </button>

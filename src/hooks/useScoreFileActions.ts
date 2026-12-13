@@ -1,6 +1,7 @@
 import { useEffect, useState, type ChangeEvent } from "react";
 import type { PlaybackEngine } from "../audio/playbackEngine";
 import type { MxlContainer } from "../musicxml/mxl";
+import type { ExampleScore } from "../musicxml/exampleScores";
 import { exportScoreOutput, loadScoreInput, type ExportFormat, type LoadedScoreSession } from "../musicxml/scoreSession";
 import { useGuidedSessionStore } from "../store/useGuidedSessionStore";
 import { useStudioStore } from "../store/useStudioStore";
@@ -88,10 +89,24 @@ export function useScoreFileActions({
     }
   };
 
+  const handleUpload = (file: File) => {
+    if (!/\.(musicxml|xml|mxl)$/i.test(file.name)) {
+      useStudioStore.getState().setErrorMsg("请选择 .musicxml、.xml 或 .mxl 格式的乐谱。");
+      return;
+    }
+    return loadFile(file, true);
+  };
+
+  const handleExample = ({ title, xml }: ExampleScore) => {
+    // Give the built-in studies short titles on the printed score, too.
+    const score = xml.replace(/<work-title>.*?<\/work-title>/, `<work-title>${title}</work-title>`);
+    return loadFile(new File([score], `${title}.musicxml`, { type: "application/xml" }), false);
+  };
+
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = "";
-    if (file) await loadFile(file, true);
+    if (file) await handleUpload(file);
   };
 
   const handleDownload = async () => {
@@ -114,6 +129,8 @@ export function useScoreFileActions({
 
   return {
     library,
+    handleUpload,
+    handleExample,
     handleLibrarySelect,
     handleFileChange,
     handleDownload,

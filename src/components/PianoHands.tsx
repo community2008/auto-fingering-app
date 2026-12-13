@@ -30,7 +30,9 @@ export function HandOverlay({
   }, [zoom]);
   useLayoutEffect(() => {
     if (!visible || typeof CanvasRenderingContext2D === "undefined") return;
-    const ctx = canvas.current?.getContext("2d");
+    // Keep this pixel buffer in the SVG paint pass. WebKit can composite an accelerated
+    // foreignObject canvas without the keyboard's viewBox transform or group opacity.
+    const ctx = canvas.current?.getContext("2d", { willReadFrequently: true });
     if (!ctx) return;
     painter.current ??= new HandSurface(ctx, zoom ? 2 : 1);
     painter.current.draw(rig, skin);

@@ -55,7 +55,6 @@ dialog a{color:var(--accent);text-underline-offset:3px}
 #scroll{overflow-x:auto;scrollbar-width:thin;scrollbar-color:#8ba69f transparent}
 #keys{display:block;width:100%;min-width:980px}
 #keys.detail{width:min(100%,1010px);min-width:670px;margin:auto}
-#keys.compact{width:100%;min-width:0}
 #pan{margin:0 auto 6px;text-align:center;font-size:12px;color:var(--sub)}
 text{font-family:system-ui,sans-serif;font-variant-numeric:tabular-nums}
 .controls{padding:17px 24px;border-top:1px solid #d4dfdc;gap:14px;justify-content:center;flex-wrap:wrap}
@@ -478,19 +477,12 @@ function render(reset=false){
   }
   const board=$('keys');
   const art=svg+(proposed?ahead+digits:digits+ahead);
-  const compact=zoom&&$('scroll').clientWidth<660;
-  board.classList.toggle('compact',compact);
-  const strip=(left,y)=>`<svg y="${y}" width="332" height="314" viewBox="${left} -20 332 314" overflow="hidden"><use href="#piano"/></svg>`;
-  const split=compact&&scene===0;
-  const left=split?353:458;
-  board.innerHTML=compact?`<defs><g id="piano">${art}</g></defs>`+strip(left,0)+
-    (split?'<path d="M10 314H322" stroke="#bececa"/>'+strip(685,319):''):art;
+  board.innerHTML=art;
   board.setAttribute('viewBox',zoom?`${data.focus-336} -20 672 314`:'-4 -20 1256 314');
-  if(compact)board.setAttribute('viewBox',split?'0 0 332 633':'0 0 332 314');
   board.classList.toggle('detail',zoom);
   const pan=$('pan');
-  pan.hidden=!(split||$('scroll').clientWidth<board.clientWidth);
-  pan.textContent=split?'同一架琴的两个相邻区域 · 上方低音，下方高音':'左右滑动查看键盘 · 放大可查看完整动作区域';
+  pan.hidden=$('scroll').clientWidth>=board.clientWidth;
+  pan.textContent='左右滑动查看键盘 · 放大可查看完整动作区域';
   if(reset){
     const box=$('scroll');
     box.scrollLeft=board.clientWidth*(zoom ? .5 : data.focus/1248)-box.clientWidth/2;

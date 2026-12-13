@@ -106,6 +106,7 @@ export interface ScoreRendererHandle {
     measureCount: number;
     measureGeometry: MeasureGeometry[];
   }>;
+  reflow?(): MeasureGeometry[];
   setNoteEvents?(noteEvents: NoteEvent[]): void;
   setScoreDoc?(scoreDoc: ScoreDocument | null): void;
   setFadingScaffoldingVisual?(visual: FadingScaffoldingVisual | null): void;
@@ -440,7 +441,8 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
   let activeLayoutMode: ScoreLayoutMode = "page";
   const buildOsmd = (mode: ScoreLayoutMode) =>
     new OpenSheetMusicDisplay(container, {
-      autoResize: mode === "page",
+      // ScoreViewer also refreshes the risk gutter, ruler and overlays after a reflow.
+      autoResize: false,
       backend: "svg",
       drawFingerings: true,
       fingeringPosition: "aboveorbelow",
@@ -606,6 +608,7 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
     if (!measureList || measureList.length === 0) return [];
     const containerRect = container.getBoundingClientRect();
     const geometry: MeasureGeometry[] = [];
+    const systems = new Map<object, number>();
 
     for (let m = 0; m < measureList.length; m++) {
       const els = getMeasureSvgElements(m);
@@ -629,8 +632,12 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
         }
       }
       if (Number.isFinite(minTop) && maxBottom > minTop) {
+        // Ledger lines and fingerings can put measures in the same system at very different heights.
+        const system = measureList[m].find(measure => measure?.ParentMusicSystem)?.ParentMusicSystem;
+        if (system && !systems.has(system)) systems.set(system, systems.size);
         geometry.push({
           measureIndex: m,
+          systemIndex: system ? systems.get(system) : undefined,
           top: minTop,
           height: maxBottom - minTop,
           left: Number.isFinite(minLeft) ? minLeft : undefined,
@@ -641,7 +648,18 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
     return geometry;
   };
 
+  const reflow = () => {
+    osmd.render();
+    cachedFingeringNodes = null;
+    cachedEhsGeometry = null;
+    ehsApplier.reset();
+    lastCursorKey = null;
+    osmd.cursor?.hide();
+    return extractMeasureGeometry();
+  };
+
   return {
+    reflow,
     async render(xmlString: string, options?: { layoutMode?: ScoreLayoutMode; zoom?: number }) {
       const nextMode = options?.layoutMode ?? activeLayoutMode;
       if (nextMode !== activeLayoutMode) {
@@ -661,22 +679,16 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
       } else {
         container.style.width = "";
         container.style.minWidth = "";
-        osmd.EngravingRules.PageTopMargin = 4;
+        // Keep the title and credits while leaving room for the first grand staff.
+        osmd.EngravingRules.PageTopMargin = 1.5;
+        osmd.EngravingRules.TitleTopDistance = 1.5;
+        osmd.EngravingRules.SheetTitleHeight = 2.8;
         osmd.EngravingRules.PageBottomMargin = 4;
       }
       await osmd.load(xmlString);
       osmd.Zoom = options?.zoom ?? 0.85;
-      osmd.render();
-      cachedFingeringNodes = null;
-      cachedEhsGeometry = null;
-      ehsApplier.reset();
-      lastCursorKey = null;
-      osmd.cursor?.hide();
-      const measureList = osmd.GraphicSheet?.MeasureList ?? [];
-      return {
-        measureCount: measureList.length,
-        measureGeometry: extractMeasureGeometry(),
-      };
+      const measureGeometry = reflow();
+      return { measureCount: osmd.GraphicSheet?.MeasureList?.length ?? 0, measureGeometry };
     },
 
     setNoteEvents(events: NoteEvent[]) {
@@ -1036,6 +1048,11 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
             const measureHeight = contentBottom - contentTop;
             if (measureHeight > scrollContainer.clientHeight - topClearance - bottomClearance) {
               nextTop = Math.max(0, contentTop - topClearance);
+            } else if (activeLayoutMode === "page" && measureIndex === 0) {
+              // On rotation, show the title if it fits and otherwise center the first staff.
+              nextTop = contentBottom <= scrollContainer.clientHeight - bottomClearance
+                ? 0
+                : Math.max(0, (contentTop + contentBottom - scrollContainer.clientHeight) / 2);
             } else if (contentTop < visibleTop) {
               nextTop = Math.max(0, contentTop - topClearance);
             } else if (contentBottom > visibleBottom) {
@@ -1191,6 +1208,7 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
 }
 
 export interface ScoreViewerProps {
+  emptyState?: React.ReactNode;
   xmlString: string | null;
   scoreDoc?: ScoreDocument | null;
   noteEvents?: NoteEvent[];
@@ -1242,6 +1260,7 @@ export interface ScoreViewerProps {
  * anchor & purple Diff indicators, OSMD click hit-testing, continuous horizontal auto-scroll with manual pause, and playback cursor sync.
  */
 export function ScoreViewer({
+  emptyState,
   xmlString,
   scoreDoc = null,
   noteEvents = [],
@@ -1291,11 +1310,12 @@ export function ScoreViewer({
   const osmdContainerRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<ScoreRendererHandle | null>(null);
   const lastScrolledMeasureRef = useRef<number | null>(null);
+  const lastSpotlightKeyRef = useRef<string | null>(null);
   const programmaticScrollUntilRef = useRef<number>(0);
 
   const [renderError, setRenderError] = useState<string | null>(null);
-  const [measureGeometry, setMeasureGeometry] = useState<MeasureGeometry[]>([]);
-  const [isRendered, setIsRendered] = useState<boolean>(false);
+  // A new geometry array also signals that OSMD replaced the SVG and its markers.
+  const [measureGeometry, setMeasureGeometry] = useState<MeasureGeometry[]>();
   const [manualScrollPaused, setManualScrollPaused] = useState<boolean>(false);
   const [scoreZoom, setScoreZoom] = useState<number>(0.85);
 
@@ -1330,16 +1350,15 @@ export function ScoreViewer({
       rendererRef.current?.dispose();
       rendererRef.current = null;
       if (container) container.innerHTML = "";
-      setMeasureGeometry([]);
+      setMeasureGeometry(undefined);
       onMeasureGeometryChange?.([]);
-      setIsRendered(false);
       lastScrolledMeasureRef.current = null;
       return;
     }
 
     let cancelled = false;
     setRenderError(null);
-    setIsRendered(false);
+    setMeasureGeometry(undefined);
 
     const renderScore = async () => {
       try {
@@ -1353,7 +1372,6 @@ export function ScoreViewer({
         if (!cancelled) {
           setMeasureGeometry(info.measureGeometry);
           onMeasureGeometryChange?.(info.measureGeometry);
-          setIsRendered(true);
         }
       } catch (err) {
         if (!cancelled) {
@@ -1370,6 +1388,39 @@ export function ScoreViewer({
   }, [xmlString, layoutMode, scoreZoom, rendererFactory]);
 
   useEffect(() => {
+    const container = osmdContainerRef.current;
+    const reflow = rendererRef.current?.reflow;
+    if (!measureGeometry || !container || layoutMode !== "page" || !reflow ||
+        typeof ResizeObserver === "undefined") return;
+
+    let width = container.clientWidth;
+    let timer: number | undefined;
+    const observer = new ResizeObserver(() => {
+      if (width === container.clientWidth) return;
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (!container.clientWidth || container.clientWidth === width) return;
+        width = container.clientWidth;
+        try {
+          const geometry = reflow();
+          lastScrolledMeasureRef.current = null;
+          lastSpotlightKeyRef.current = null;
+          setMeasureGeometry(geometry);
+          onMeasureGeometryChange?.(geometry);
+          setRenderError(null);
+        } catch (err) {
+          setRenderError(err instanceof Error ? err.message : String(err));
+        }
+      }, 100);
+    });
+    observer.observe(container);
+    return () => {
+      observer.disconnect();
+      window.clearTimeout(timer);
+    };
+  }, [measureGeometry, layoutMode, onMeasureGeometryChange]);
+
+  useEffect(() => {
     return () => {
       rendererRef.current?.dispose();
       rendererRef.current = null;
@@ -1377,29 +1428,29 @@ export function ScoreViewer({
   }, [rendererFactory]);
 
   useEffect(() => {
-    if (!isRendered || !rendererRef.current) return;
+    if (!measureGeometry || !rendererRef.current) return;
     rendererRef.current.setNoteEvents?.(noteEvents);
     rendererRef.current.markAnchoredNotes(anchoredNotes);
-  }, [isRendered, anchoredNotes, noteEvents]);
+  }, [measureGeometry, anchoredNotes, noteEvents]);
 
   useEffect(() => {
-    if (!isRendered || !rendererRef.current) return;
+    if (!measureGeometry || !rendererRef.current) return;
     rendererRef.current.setNoteEvents?.(noteEvents);
     rendererRef.current.markDiffNotes?.(diffNotes);
-  }, [isRendered, diffNotes, noteEvents]);
+  }, [measureGeometry, diffNotes, noteEvents]);
 
   useEffect(() => {
-    if (!isRendered || !rendererRef.current) return;
+    if (!measureGeometry || !rendererRef.current) return;
     rendererRef.current.setNoteEvents?.(noteEvents);
     const selectedNote =
       selectedNoteUid !== null
         ? noteEvents.find((n) => n.noteUid === selectedNoteUid) ?? null
         : null;
     rendererRef.current.highlightSelectedNote?.(selectedNote);
-  }, [isRendered, selectedNoteUid, noteEvents]);
+  }, [measureGeometry, selectedNoteUid, noteEvents]);
 
   useEffect(() => {
-    if (!isRendered || !rendererRef.current) return;
+    if (!measureGeometry || !rendererRef.current) return;
     rendererRef.current.highlightMeasure(selectedMeasureIndex);
     if (
       selectedMeasureIndex !== null &&
@@ -1409,16 +1460,15 @@ export function ScoreViewer({
       lastScrolledMeasureRef.current = selectedMeasureIndex;
       rendererRef.current.scrollToMeasure(selectedMeasureIndex, scrollContainerRef.current);
     }
-  }, [isRendered, selectedMeasureIndex, playbackFrame?.state]);
+  }, [measureGeometry, selectedMeasureIndex, playbackFrame?.state]);
 
   useEffect(() => {
-    if (!isRendered || !rendererRef.current) return;
+    if (!measureGeometry || !rendererRef.current) return;
     rendererRef.current.highlightAbLoop?.(abLoopRange ?? null);
-  }, [isRendered, abLoopRange]);
+  }, [measureGeometry, abLoopRange]);
 
-  const lastSpotlightKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!isRendered || !rendererRef.current) return;
+    if (!measureGeometry || !rendererRef.current) return;
     rendererRef.current.highlightSpotlightRange?.(spotlightChunk ?? null);
     if (spotlightChunk) {
       const key = `${spotlightChunk.chunkId}:${spotlightChunk.startMeasureIndex}:${spotlightChunk.endMeasureIndex}`;
@@ -1432,30 +1482,30 @@ export function ScoreViewer({
     } else {
       lastSpotlightKeyRef.current = null;
     }
-  }, [isRendered, spotlightChunk]);
+  }, [measureGeometry, spotlightChunk]);
 
   useEffect(() => {
-    if (!isRendered || !rendererRef.current) return;
+    if (!measureGeometry || !rendererRef.current) return;
     const diffs =
       inspectedClusterInstance && inspectedClusterInstance.diffCoords.length > 0
         ? inspectedClusterInstance.diffCoords
         : null;
     rendererRef.current.highlightVariantDiffs?.(diffs);
-  }, [isRendered, inspectedClusterInstance]);
+  }, [measureGeometry, inspectedClusterInstance]);
 
   useEffect(() => {
-    if (!isRendered || !rendererRef.current) return;
+    if (!measureGeometry || !rendererRef.current) return;
     rendererRef.current.setNoteEvents?.(noteEvents);
     rendererRef.current.setScoreDoc?.(scoreDoc);
     rendererRef.current.setFadingScaffoldingVisual?.(fadingScaffolding ?? null);
-  }, [isRendered, fadingScaffolding, noteEvents, scoreDoc]);
+  }, [measureGeometry, fadingScaffolding, noteEvents, scoreDoc]);
 
   // Imperative EHS Hybrid B+C requestAnimationFrame loop strictly outside React state
   const ehsRuntimeRef = useRef<EhsScoreViewerRuntime | null>(ehsRuntime);
   ehsRuntimeRef.current = ehsRuntime;
   const stepEhsFrameRef = useRef<(() => void) | null>(null);
   const ehsActiveForLoop = Boolean(
-    isRendered &&
+    measureGeometry &&
       ehsRuntime &&
       ehsRuntime.enabled &&
       ehsRuntime.scaffoldingLevel >= 1 &&
@@ -1463,7 +1513,7 @@ export function ScoreViewer({
   );
 
   useEffect(() => {
-    if (!isRendered || !rendererRef.current) return;
+    if (!measureGeometry || !rendererRef.current) return;
     const renderer = rendererRef.current;
     renderer.setScoreDoc?.(scoreDoc);
     renderer.setNoteEvents?.(noteEvents);
@@ -1563,7 +1613,7 @@ export function ScoreViewer({
         scrollContainer: scrollContainerRef.current,
       });
     };
-  }, [isRendered, ehsActiveForLoop, layoutMode, scoreDoc, noteEvents]);
+  }, [measureGeometry, ehsActiveForLoop, layoutMode, scoreDoc, noteEvents]);
 
   useEffect(() => {
     if (ehsActiveForLoop) {
@@ -1601,14 +1651,14 @@ export function ScoreViewer({
   };
 
   useEffect(() => {
-    if (!isRendered || !rendererRef.current) return;
+    if (!measureGeometry || !rendererRef.current) return;
     rendererRef.current.syncCursor?.(cursorTarget ?? null);
-  }, [isRendered, cursorTarget]);
+  }, [measureGeometry, cursorTarget]);
 
   // Continuous smooth horizontal scroll tracking during playback (~30% from left edge)
   useEffect(() => {
     if (
-      !isRendered ||
+      !measureGeometry ||
       layoutMode !== "horizontal" ||
       !playbackFrame ||
       playbackFrame.state !== "playing" ||
@@ -1636,11 +1686,11 @@ export function ScoreViewer({
     const desiredScrollLeft = Math.max(0, targetX - scroller.clientWidth * 0.3);
     programmaticScrollUntilRef.current = Date.now() + 80;
     scroller.scrollLeft = desiredScrollLeft;
-  }, [isRendered, layoutMode, playbackFrame, manualScrollPaused, cursorTarget, measureGeometry]);
+  }, [measureGeometry, layoutMode, playbackFrame, manualScrollPaused, cursorTarget]);
 
   // Page mode: keep cursor visible with a single vertical scroll only when it leaves the viewport
   useEffect(() => {
-    if (!isRendered || layoutMode !== "page" || playbackFrame?.state !== "playing") return;
+    if (!measureGeometry || layoutMode !== "page" || playbackFrame?.state !== "playing") return;
     const scroller = scrollContainerRef.current;
     const cursorEl = scroller?.querySelector<HTMLElement>("img[id^='cursorImg']");
     if (!scroller || !cursorEl) return;
@@ -1651,7 +1701,7 @@ export function ScoreViewer({
       programmaticScrollUntilRef.current = Date.now() + 80;
       scroller.scrollTop += cr.top - sr.top - sr.height * 0.25;
     }
-  }, [isRendered, layoutMode, playbackFrame?.state, cursorTarget]);
+  }, [measureGeometry, layoutMode, playbackFrame?.state, cursorTarget]);
 
   const markManualScroll = () => {
     if (layoutMode === "horizontal" && playbackFrame?.state === "playing") {
@@ -1666,12 +1716,8 @@ export function ScoreViewer({
 
   if (!xmlString) {
     return (
-      <div
-        data-testid="score-viewer"
-        data-layout-mode={layoutMode}
-        className="flex h-full min-h-0 flex-1 items-center justify-center overflow-hidden rounded-xl border border-dashed border-slate-300 bg-white p-8 text-sm text-slate-500"
-      >
-        请上传 <code>.musicxml</code>、<code>.xml</code> 或 <code>.mxl</code> 乐谱文件，即可进行双手钢琴指法推导、滚动阅谱与键盘模拟。
+      <div data-testid="score-viewer" data-layout-mode={layoutMode}>
+        {emptyState ?? "请上传 MusicXML 乐谱。"}
       </div>
     );
   }
@@ -1691,13 +1737,13 @@ export function ScoreViewer({
       }
       data-scaffolding-level={fadingScaffolding ? `L${fadingScaffolding.level}` : undefined}
       data-scaffolding-peek={fadingScaffolding?.peekActive ? "true" : undefined}
-      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white p-1.5 shadow-sm sm:p-2"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white px-2 py-1 shadow-sm"
     >
       <div
         data-testid="score-viewer-header"
-        className="mb-1 flex shrink-0 flex-nowrap items-center justify-between gap-1.5 border-b border-slate-100 pb-1 text-xs"
+        className="mb-1 flex shrink-0 items-center justify-between gap-1.5 border-b border-slate-100 pb-1 text-xs"
       >
-        <div className="flex min-w-0 items-center gap-1.5 text-slate-600">
+        <div className="flex items-center gap-2 text-slate-600">
           <span className="shrink-0 whitespace-nowrap font-semibold text-slate-800">乐谱画布</span>
           <ChunkCueEditorTrigger
             motorChunks={motorChunks}
@@ -1717,24 +1763,24 @@ export function ScoreViewer({
             onPolishCueLabel={onPolishCueLabel}
             polishingCueId={polishingCueId}
           />
-          <span className="hidden shrink-0 items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[11px] text-amber-800 xl:inline-flex">
+          <span className="hidden shrink-0 items-center gap-1 px-1 py-0.5 text-[11px] text-amber-800 xl:inline-flex">
             <span className="h-2 w-2 rounded-full bg-amber-400" />
             警告
           </span>
-          <span className="hidden shrink-0 items-center gap-1 rounded-full bg-red-50 px-2 py-0.5 text-[11px] text-red-700 xl:inline-flex">
+          <span className="hidden shrink-0 items-center gap-1 px-1 py-0.5 text-[11px] text-red-700 xl:inline-flex">
             <span className="h-2 w-2 rounded-full bg-red-500" />
             高风险
           </span>
-          <span className="hidden shrink-0 items-center gap-1 rounded-full bg-violet-50 px-2 py-0.5 text-[11px] text-violet-700 xl:inline-flex">
+          <span className="hidden shrink-0 items-center gap-1 px-1 py-0.5 text-[11px] text-violet-700 xl:inline-flex">
             <span className="h-2 w-2 rounded-full bg-violet-600" />
             变更
           </span>
-          <span className="hidden shrink-0 truncate text-[11px] text-slate-400 2xl:inline">
+          <span className="hidden shrink-0 truncate text-[11px] text-slate-500 2xl:inline">
             点击任意音符可编辑指法
           </span>
         </div>
 
-        <div className="flex shrink-0 items-center gap-1.5">
+        <div className="flex items-center gap-1.5">
           {manualScrollPaused && playbackFrame?.state === "playing" && (
             <button
               type="button"
@@ -1747,7 +1793,7 @@ export function ScoreViewer({
           )}
 
           <div
-            className="inline-flex shrink-0 items-center rounded-md border border-slate-300 bg-slate-100 p-0.5 text-[11px] font-medium"
+            className="inline-flex shrink-0 items-center rounded-md border border-slate-200 bg-slate-50 p-0.5 text-xs font-medium"
             role="group"
             aria-label="乐谱缩放"
           >
@@ -1785,7 +1831,7 @@ export function ScoreViewer({
 
           {onLayoutModeChange && (
             <div
-              className="inline-flex shrink-0 rounded-md border border-slate-300 bg-slate-100 p-0.5 text-[11px] font-medium"
+              className="inline-flex shrink-0 rounded-md border border-slate-200 bg-slate-50 p-0.5 text-xs font-medium"
               role="group"
               aria-label="乐谱排版模式"
             >
@@ -1821,7 +1867,7 @@ export function ScoreViewer({
           {selectedMeasureIndex !== null && (
             <span
               data-testid="active-measure-badge"
-              className="shrink-0 whitespace-nowrap rounded-full border border-blue-200 bg-blue-50 px-2 py-0.5 font-semibold text-blue-700"
+              className="shrink-0 whitespace-nowrap rounded-md bg-blue-50 px-1.5 py-1 text-xs font-semibold text-blue-700"
             >
               <span className="hidden lg:inline">当前: </span>第 {selectedMeasureIndex + 1} 小节
             </span>
@@ -1878,18 +1924,6 @@ export function ScoreViewer({
       )}
 
       <div className="flex min-h-0 flex-1 items-stretch gap-2">
-        {layoutMode === "page" && measureRisks.length > 0 && (
-          <div className="max-h-full overflow-y-auto py-1">
-            <MarginRiskGutter
-              measures={measureRisks}
-              selectedMeasureIndex={selectedMeasureIndex}
-              measureGeometry={measureGeometry}
-              orientation="vertical"
-              onSelectMeasure={(m) => onSelectMeasure?.(m)}
-            />
-          </div>
-        )}
-
         <div
           ref={scrollContainerRef}
           data-testid="score-scroll-container"
@@ -1901,10 +1935,22 @@ export function ScoreViewer({
               ? playbackFrame?.state === "playing"
                 ? "overflow-x-auto overflow-y-hidden"
                 : "overflow-x-auto overflow-y-auto"
-              : "overflow-auto"
+              : "flex items-start overflow-auto"
           }`}
           style={{ overscrollBehavior: "contain" }}
         >
+          {layoutMode === "page" && measureRisks.length > 0 && (
+            <div className="sticky left-0 z-10 shrink-0 bg-white px-1">
+              <MarginRiskGutter
+                measures={measureRisks}
+                selectedMeasureIndex={selectedMeasureIndex}
+                measureGeometry={measureGeometry}
+                orientation="vertical"
+                onSelectMeasure={(m) => onSelectMeasure?.(m)}
+              />
+            </div>
+          )}
+
           {layoutMode === "horizontal" && measureRisks.length > 0 && (
             <div className="sticky top-0 z-10 border-b border-slate-100 bg-white/90 px-1.5 py-0.5 backdrop-blur-xs">
               <MarginRiskGutter
@@ -1921,7 +1967,7 @@ export function ScoreViewer({
             ref={osmdContainerRef}
             data-testid="osmd-canvas-surface"
             onClick={handleSurfaceClick}
-            className={layoutMode === "horizontal" ? "min-w-full cursor-pointer" : "w-full cursor-pointer"}
+            className={layoutMode === "horizontal" ? "min-w-full cursor-pointer" : "min-w-0 flex-1 cursor-pointer"}
           />
 
           {blindCurtainActive && !blindPeeking && (

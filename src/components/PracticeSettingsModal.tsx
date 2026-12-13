@@ -632,7 +632,7 @@ export function PracticeSettingsModal({
                 data-testid="scaffolding-preference-group"
                 role="group"
                 aria-label="渐进撤拐策略"
-                className="grid grid-cols-1 gap-1 sm:grid-cols-3"
+                className="grid grid-cols-3 gap-1"
               >
                 {(
                   [

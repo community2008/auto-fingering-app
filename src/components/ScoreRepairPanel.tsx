@@ -75,7 +75,7 @@ export function ScoreRepairPanel({
   return (
     <div
       data-testid="score-repair-panel"
-      className="absolute right-0 top-7 z-40 max-h-[65vh] w-[420px] max-w-[92vw] overflow-y-auto rounded-lg border border-amber-200 bg-white p-2.5 shadow-xl"
+      className="absolute right-0 top-full mt-1 z-40 max-h-[65vh] w-[420px] max-w-[92vw] overflow-y-auto rounded-lg border border-amber-200 bg-white p-2.5 shadow-xl"
     >
       <div className="mb-2 flex items-center justify-between gap-2 border-b border-slate-100 pb-1.5 text-[11px] font-semibold text-slate-900">
         <span>乐谱可演奏性诊断与无损修复（{suggestions.length}）</span>

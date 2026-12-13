@@ -113,13 +113,13 @@ export function StudioStatusBar({
   return (
     <div
       data-testid="top-status-warning-bar"
-      className="relative flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 overflow-visible rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs text-slate-600"
+      className="studio-status relative flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-600"
     >
-      <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
+      <div className="score-summary flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
         {scoreTitle && (
           <span
             title={scoreTitle}
-            className="max-w-[130px] truncate font-medium text-slate-800 sm:max-w-[200px]"
+            className="max-w-[140px] truncate text-[13px] font-semibold text-slate-800 2xl:max-w-[200px]"
           >
             {scoreTitle}
           </span>
@@ -134,14 +134,14 @@ export function StudioStatusBar({
           </span>
         )}
         {solveResult && (
-          <span className="hidden shrink-0 2xl:inline">
+          <span className="hidden shrink-0 min-[1650px]:inline">
             <strong>换指提示:</strong> {solveResult.transitionCues.length}
           </span>
         )}
         {solveResult?.priorUsed && (
           <span
             data-testid="prior-used-badge"
-            className="shrink-0 rounded-full border border-indigo-200 bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700"
+            className="hidden shrink-0 rounded-md bg-teal-50 px-2 py-1 text-[11px] font-medium text-teal-800 lg:inline"
           >
             模型辅助 (λ={priorLambda.toFixed(2)})
           </span>
@@ -156,15 +156,15 @@ export function StudioStatusBar({
         )}
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+      <div className="status-badges flex max-w-full flex-wrap items-center gap-1.5">
         {solveResult && (
           <div
             data-testid="compact-warning-bar"
-            className="inline-flex items-center gap-1.5 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px]"
+            className="inline-flex max-w-full flex-wrap items-center gap-1 whitespace-nowrap text-[11px]"
           >
-            <span className="font-semibold text-red-700">高风险 {dangerCount}</span>
+            <span className={dangerCount ? "font-semibold text-red-700" : "text-slate-500"}>高风险 {dangerCount}</span>
             <span className="text-slate-300">·</span>
-            <span className="font-semibold text-amber-700">警告 {warnCount}</span>
+            <span className={warnCount ? "font-semibold text-amber-700" : "text-slate-500"}>警告 {warnCount}</span>
             {sortedWarnings.length > 0 && (
               <>
                 <button
@@ -188,7 +188,7 @@ export function StudioStatusBar({
                 {warningNavIndex >= 0 && sortedWarnings[warningNavIndex] && (
                   <span
                     data-testid="active-warning-label"
-                    className="max-w-52 truncate font-medium text-slate-700"
+                    className="max-w-32 truncate font-medium text-slate-700"
                   >
                     第{sortedWarnings[warningNavIndex].measureIndex + 1}小节{" "}
                     {sortedWarnings[warningNavIndex].label}
@@ -200,7 +200,7 @@ export function StudioStatusBar({
         )}
 
         {visibleRepairSuggestions.length > 0 && (
-          <div className="relative">
+          <div className="relative max-lg:static">
             <button
               type="button"
               data-testid="score-repair-toggle-btn"
@@ -236,7 +236,7 @@ export function StudioStatusBar({
         )}
 
         {isFreeMode && freeAcousticState && (
-          <div className="relative">
+          <div className="relative max-lg:static">
             <button
               type="button"
               data-testid="free-acoustic-badge-btn"
@@ -267,7 +267,7 @@ export function StudioStatusBar({
             {freeAcousticOpen && (
               <div
                 data-testid="free-acoustic-popover"
-                className="absolute right-0 top-7 z-40 w-[360px] max-w-[92vw] rounded-xl border border-slate-200 bg-white p-3 shadow-xl"
+                className="absolute right-0 top-full mt-1 z-40 w-[360px] max-w-[92vw] rounded-xl border border-slate-200 bg-white p-3 shadow-xl"
               >
                 <div className="mb-2 flex items-center justify-between border-b border-slate-100 pb-1.5 text-xs">
                   <div>
@@ -333,7 +333,7 @@ export function StudioStatusBar({
         )}
 
         {lastDiff.length > 0 && (
-          <div className="relative">
+          <div className="relative max-lg:static">
             <button
               type="button"
               data-testid="diff-summary-pill"
@@ -349,7 +349,7 @@ export function StudioStatusBar({
             {diffDropdownOpen && (
               <div
                 data-testid="diff-dropdown"
-                className="absolute right-0 top-7 z-40 max-h-56 w-64 overflow-y-auto rounded-lg border border-violet-200 bg-white p-2 shadow-lg"
+                className="absolute right-0 top-full mt-1 z-40 max-h-56 w-64 overflow-y-auto rounded-lg border border-violet-200 bg-white p-2 shadow-lg"
               >
                 <div className="mb-1 flex items-center justify-between text-[11px] font-semibold text-violet-900">
                   <span>指法变更对照</span>

@@ -1,10 +1,12 @@
-import type { ChangeEvent } from "react";
+import type { ReactNode } from "react";
+import { exampleScores, type ExampleScore } from "../musicxml/exampleScores";
+import { StudioIcon } from "./StudioIcon";
 import type { Hand, PracticeMode } from "../domain/types";
 import type { MidiConnectionState } from "../midi/webMidi";
 import type { ExportFormat } from "../musicxml/scoreSession";
 import type { SuspendedGuidedSessionSnapshot } from "../store/useGuidedSessionStore";
 import { GuidedResumePill } from "./GuidedSessionHeader";
-import { formatMidiStatusLabel, getMidiStatusBadgeClass } from "./PracticeSettingsModal";
+import { PracticeModeSelector, StudioSettingsButton } from "./StudioHeaderControls";
 
 export interface FreeStudioHeaderProps {
   hasScore: boolean;
@@ -25,7 +27,10 @@ export interface FreeStudioHeaderProps {
   onResumeSuspendedSession: () => void;
   onEndSession: () => void;
   onEnterGuidedLaunch: () => void;
-  onFileChange: (event: ChangeEvent<HTMLInputElement>) => void;
+  onBrowse: () => void;
+  onExample: (score: ExampleScore) => void;
+  optionsId: string;
+  children?: ReactNode;
   onOpenBackup: () => void;
   onLibrarySelect: (name: string) => void;
   onChangePracticeMode: (mode: PracticeMode) => void;
@@ -57,7 +62,10 @@ export function FreeStudioHeader({
   onResumeSuspendedSession,
   onEndSession,
   onEnterGuidedLaunch,
-  onFileChange,
+  onBrowse,
+  onExample,
+  optionsId,
+  children,
   onOpenBackup,
   onLibrarySelect,
   onChangePracticeMode,
@@ -70,232 +78,177 @@ export function FreeStudioHeader({
   onOpenSettings,
 }: FreeStudioHeaderProps) {
   return (
-    <header className="shrink-0 border-b border-slate-200 bg-white px-2.5 py-1 sm:px-3.5">
-      <div className="mx-auto flex max-w-[1600px] flex-wrap items-center justify-between gap-1.5 xl:flex-nowrap">
-        <div className="shrink-0">
-          <h1 className="whitespace-nowrap text-sm font-semibold tracking-tight text-slate-900">
-            <span className="hidden xl:inline">MusicXML </span>钢琴自动指法
-          </h1>
-        </div>
+    <header className="studio-header">
+      <div className="studio-nav">
+        <h1 className="studio-brand">
+          <img width="36" height="36" src="/piano.svg" alt="" />
+          <span>钢琴自动指法</span>
+        </h1>
 
-        <div className="flex flex-wrap items-center gap-1 xl:flex-nowrap xl:gap-1.5">
-          {sessionPhase === "suspended" && suspendedSnapshot ? (
-            <GuidedResumePill
-              remainingMinutes={remainingMinutes}
-              queueIndex={suspendedSnapshot.currentQueueIndex}
-              queueLength={suspendedSnapshot.chunkQueue.length}
-              onResume={onResumeSuspendedSession}
-              onEndSession={onEndSession}
-            />
-          ) : hasScore ? (
-            <div
-              data-testid="guided-launch-strip"
-              className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-teal-200 bg-teal-50/80 p-0.5 text-xs"
+        <div className="file-tools">
+          {hasScore && (
+            <button className="nav-action" type="button" onClick={onBrowse} title="上传乐谱" aria-label="上传乐谱">
+              <StudioIcon name="upload" /><span>上传</span>
+            </button>
+          )}
+          <label className="nav-action score-library">
+            <StudioIcon name="folder" size={18} />
+            <span>乐谱库</span>
+            <StudioIcon name="down" size={14} />
+            <select
+              aria-label={library.length ? "已上传乐谱" : "乐谱库"}
+              value=""
+              onChange={event => {
+                const value = event.target.value;
+                const example = exampleScores.find(score => score.title === value);
+                if (example) {
+                  onExample(example);
+                } else if (value) {
+                  onLibrarySelect(value);
+                }
+              }}
             >
-              <span
-                data-testid="free-studio-mode-label"
-                className="hidden rounded bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-600 shadow-2xs 2xl:inline"
-              >
-                Free Studio
-              </span>
-              <button
-                type="button"
-                data-testid="enter-guided-session-btn"
-                onClick={onEnterGuidedLaunch}
-                className="shrink-0 whitespace-nowrap rounded-md bg-teal-600 px-2 py-0.5 text-xs font-semibold text-white hover:bg-teal-700"
-              >
-                科学练琴<span className="hidden 2xl:inline"> (Guided)</span>
-              </button>
-            </div>
-          ) : null}
-
-          <label className="shrink-0 cursor-pointer whitespace-nowrap rounded-lg bg-slate-900 px-2 py-0.5 text-xs font-medium text-white hover:bg-slate-800 xl:px-2.5 xl:py-1">
-            上传<span className="hidden 2xl:inline"> .musicxml / .mxl</span>
-            <input
-              type="file"
-              accept=".musicxml,.xml,.mxl"
-              className="hidden"
-              onChange={onFileChange}
-            />
+              <option value="" disabled>乐谱库</option>
+              {library.length > 0 && (
+                <optgroup label="已上传乐谱">
+                  {library.map(name => <option key={name} value={name}>{name}</option>)}
+                </optgroup>
+              )}
+              <optgroup label="示例乐谱">
+                {exampleScores.map(score => (
+                  <option key={score.title} value={score.title}>{score.title}</option>
+                ))}
+              </optgroup>
+            </select>
           </label>
-
           {hasPersistenceStorage && (
             <button
               type="button"
               data-testid="practice-backup-open"
-              className="shrink-0 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-xs text-slate-700 hover:bg-slate-50 xl:px-2.5 xl:py-1"
+              className="nav-action"
+              aria-label="练习备份"
+              title="练习备份"
               onClick={onOpenBackup}
             >
-              <span className="hidden xl:inline">练习</span>备份
+              <StudioIcon name="backup" /><span>练习备份</span>
             </button>
           )}
+        </div>
 
-          {library.length > 0 && (
-            <select
-              aria-label="已上传乐谱"
-              className="max-w-[6.5rem] shrink-0 rounded-lg border border-slate-300 bg-white px-1.5 py-0.5 text-xs lg:max-w-[7.5rem] xl:max-w-[10rem] xl:py-1"
-              value=""
-              onChange={(e) => onLibrarySelect(e.target.value)}
-            >
-              <option value="">已上传乐谱…</option>
-              {library.map((n) => (
-                <option key={n} value={n}>
-                  {n}
-                </option>
-              ))}
-            </select>
-          )}
-
-          <div
-            data-testid="practice-mode-selector"
-            className="inline-flex shrink-0 rounded-lg border border-slate-300 bg-slate-100 p-0.5 text-xs font-medium"
-            role="group"
-            aria-label="练习模式"
-          >
-            {(
-              [
-                { mode: "both" as const, prefix: "", label: "双手" },
-                { mode: "rh-only" as const, prefix: "仅", label: "右手" },
-                { mode: "lh-only" as const, prefix: "仅", label: "左手" },
-              ] as const
-            ).map(({ mode, prefix, label }) => {
-              const isActive = effectivePracticeMode === mode;
-              const isLockedOut = isSingleStaff && !isActive;
-              return (
-                <button
-                  key={mode}
-                  type="button"
-                  data-testid={`practice-mode-${mode}`}
-                  aria-pressed={isActive}
-                  disabled={isLockedOut}
-                  onClick={() => onChangePracticeMode(mode)}
-                  className={`whitespace-nowrap rounded-md px-1.5 py-0.5 transition xl:px-2 xl:py-1 ${
-                    isActive
-                      ? "bg-white text-slate-900 shadow-xs"
-                      : "text-slate-600 hover:text-slate-900"
-                  } disabled:cursor-not-allowed disabled:opacity-40`}
-                >
-                  {prefix && <span className="hidden lg:inline">{prefix}</span>}
-                  {label}
-                </button>
-              );
-            })}
-          </div>
-
-          {isSingleStaff && (
-            <div
-              className="inline-flex shrink-0 rounded-lg border border-slate-300 bg-slate-100 p-0.5 text-xs font-medium"
-              role="group"
-              aria-label="单谱表声部手别"
-            >
-              <button
-                type="button"
-                onClick={() => onSingleStaffHandToggle("RH")}
-                className={`whitespace-nowrap rounded-md px-1.5 py-0.5 transition xl:px-2 xl:py-1 ${
-                  singleStaffHand === "RH"
-                    ? "bg-white text-slate-900 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                右手
-              </button>
-              <button
-                type="button"
-                onClick={() => onSingleStaffHandToggle("LH")}
-                className={`whitespace-nowrap rounded-md px-1.5 py-0.5 transition xl:px-2 xl:py-1 ${
-                  singleStaffHand === "LH"
-                    ? "bg-white text-slate-900 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                左手
+        <div
+          key={hasScore ? "editing" : "import"}
+          popover={hasScore ? undefined : "auto"}
+          id={hasScore ? undefined : optionsId}
+          role={hasScore ? undefined : "dialog"}
+          aria-label={hasScore ? undefined : "导入与练习选项"}
+          className={hasScore ? "edit-tools" : "import-options"}
+          data-single-staff={isSingleStaff || undefined}
+        >
+          {!hasScore && (
+            <div className="mb-4 flex items-center justify-between">
+              <h2 className="text-base font-semibold">导入与练习选项</h2>
+              <button type="button" popoverTarget={optionsId} popoverTargetAction="hide" aria-label="关闭导入选项" className="nav-action">
+                <StudioIcon name="close" />
               </button>
             </div>
           )}
-
-          <label
-            title="忽略原谱已有指法"
-            className="inline-flex shrink-0 cursor-pointer items-center gap-1 whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-50 xl:gap-1.5 xl:px-2.5 xl:py-1"
-          >
+          <PracticeModeSelector
+            mode={effectivePracticeMode}
+            singleStaff={isSingleStaff}
+            onChange={onChangePracticeMode}
+          />
+          {isSingleStaff && (
+            <div className="hand-selector" role="group" aria-label="单谱表声部手别">
+              {(["RH", "LH"] as const).map(hand => (
+                <button key={hand} type="button" aria-pressed={singleStaffHand === hand} onClick={() => onSingleStaffHandToggle(hand)}>
+                  {hand === "RH" ? "右手" : "左手"}
+                </button>
+              ))}
+            </div>
+          )}
+          <label title="忽略原谱已有指法" className="ignore-fingering">
             <input
               type="checkbox"
               aria-label="忽略原谱已有指法"
               checked={ignoreExistingFingerings}
-              onChange={(e) => onIgnoreExistingToggle(e.target.checked)}
-              className="h-3.5 w-3.5 rounded border-slate-300 text-slate-900"
+              onChange={e => onIgnoreExistingToggle(e.target.checked)}
             />
-            <span>
-              忽略原<span className="hidden xl:inline">谱已有</span>指法
-            </span>
+            <span>忽略原<span className={hasScore ? "hidden 2xl:inline" : ""}>谱已有</span>指法</span>
           </label>
 
-          <div className="inline-flex shrink-0 items-center gap-1">
-            <button
-              type="button"
-              data-testid="undo-btn"
-              disabled={!canUndo}
-              onClick={onUndo}
-              className="whitespace-nowrap rounded-lg border border-slate-300 bg-white px-1.5 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45 xl:px-2.5 xl:py-1"
-            >
-              撤销
-            </button>
-            <button
-              type="button"
-              data-testid="redo-btn"
-              disabled={!canRedo}
-              onClick={onRedo}
-              className="whitespace-nowrap rounded-lg border border-slate-300 bg-white px-1.5 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45 xl:px-2.5 xl:py-1"
-            >
-              重做
-            </button>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-1">
+          {hasScore && (
+            <div className="flex">
+              <button
+                type="button"
+                data-testid="undo-btn"
+                disabled={!canUndo}
+                onClick={onUndo}
+                className="nav-action"
+                aria-label="撤销"
+                title="撤销"
+              >
+                <StudioIcon name="undo" />
+              </button>
+              <button
+                type="button"
+                data-testid="redo-btn"
+                disabled={!canRedo}
+                onClick={onRedo}
+                className="nav-action"
+                aria-label="重做"
+                title="重做"
+              >
+                <StudioIcon name="redo" />
+              </button>
+            </div>
+          )}
+          <div className="export-tools" hidden={!hasScore}>
             <select
               aria-label="导出格式"
               value={exportFormat}
-              onChange={(e) => onChangeExportFormat(e.target.value as ExportFormat)}
+              onChange={e => onChangeExportFormat(e.target.value as ExportFormat)}
               disabled={!renderedXml}
-              className="rounded-lg border border-slate-300 bg-white px-1.5 py-0.5 text-xs text-slate-700 disabled:cursor-not-allowed disabled:opacity-50 xl:px-2 xl:py-1"
             >
               <option value="musicxml">.musicxml</option>
               <option value="mxl">.mxl</option>
             </select>
-
             <button
+              className="nav-action"
               type="button"
               disabled={!renderedXml}
               title={`下载 .${exportFormat}`}
+              aria-label="下载"
               onClick={onDownload}
-              className="whitespace-nowrap rounded-lg border border-slate-300 bg-white px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-50 xl:px-2.5 xl:py-1"
             >
-              下载
-            </button>
-
-            <button
-              type="button"
-              data-testid="header-midi-status-btn"
-              title={`${formatMidiStatusLabel(midiState)} · 设置`}
-              onClick={onOpenSettings}
-              className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border px-2 py-0.5 text-xs font-medium transition hover:opacity-90 xl:px-2.5 xl:py-1 ${getMidiStatusBadgeClass(midiState)}`}
-            >
-              <span
-                aria-hidden="true"
-                className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                  midiState.status === "connected"
-                    ? "bg-emerald-500"
-                    : midiState.status === "no-devices" || midiState.status === "requesting"
-                      ? "bg-amber-500"
-                      : midiState.status === "denied" || midiState.status === "error"
-                        ? "bg-red-500"
-                        : "bg-slate-400"
-                }`}
-              />
-              <span className="hidden xl:inline">{formatMidiStatusLabel(midiState)} · </span>
-              <span>设置</span>
+              <StudioIcon name="download" /><span className="hidden xl:inline">下载</span>
             </button>
           </div>
+          {children}
         </div>
+
+        {sessionPhase === "suspended" && suspendedSnapshot ? (
+          <GuidedResumePill
+            remainingMinutes={remainingMinutes}
+            queueIndex={suspendedSnapshot.currentQueueIndex}
+            queueLength={suspendedSnapshot.chunkQueue.length}
+            onResume={onResumeSuspendedSession}
+            onEndSession={onEndSession}
+          />
+        ) : hasScore ? (
+          <div data-testid="guided-launch-strip" className="flex shrink-0 items-center">
+            <span data-testid="free-studio-mode-label" className="sr-only">Free Studio</span>
+            <button
+              type="button"
+              data-testid="enter-guided-session-btn"
+              onClick={onEnterGuidedLaunch}
+              className="guided-launch"
+            >
+              <StudioIcon name="music" size={15} />科学练琴
+            </button>
+          </div>
+        ) : null}
+
+        <StudioSettingsButton midiState={midiState} onClick={onOpenSettings} />
       </div>
     </header>
   );
