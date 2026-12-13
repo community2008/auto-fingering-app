@@ -11,6 +11,7 @@ const { solveFingering } = load("./src/solver/solveFingering.ts");
 const { DEFAULT_HAND_SPAN_PROFILE: profile } = load("./src/domain/types.ts");
 const cost = load("./src/solver/costModel.ts");
 const { parseMusicXml } = load("./src/musicxml/parser.ts");
+const { buildPracticeSteps } = load("./src/practice/waitingMode.ts");
 const { contactBadges, upcomingLayout } = load("./src/components/PianoHands.tsx");
 const { PianoMotion, scoreTracks } = load("./src/physics/trajectory.ts");
 const { STEP, travel } = load("./src/physics/piano.ts");
@@ -19,9 +20,13 @@ const { buildHandPostureIndex, computeDualHandPostureFrameAtTime } =
 const { createLumikeyPrior, parseLumikeyWeightBinary } = load("./src/prior/lumikeyTransformer.ts");
 const weights = side => parseLumikeyWeightBinary(readFileSync(`public/models/lumikey-prior-${side}.bin`));
 const priorModel = createLumikeyPrior({ left: weights("left"), right: weights("right") });
+const { createTemporalPrior } = load("./src/prior/temporal.ts");
+const temporal = createTemporalPrior(readFileSync("public/models/temporal-v1.bin"));
 
 const doc = parseMusicXml(readFileSync("test-corpus/05-realworld-wuchang.musicxml", "utf8"),
   { DOMParser: new JSDOM("").window.DOMParser });
+const stepsByTime = new Map(buildPracticeSteps(doc, "both")
+  .filter(step => !step.isGrace).map(step => [step.onsetSec, step]));
 
 function fragment(chords, hand = "RH", dt = 0.125) {
   const ticks = Math.round(dt * 960);
@@ -84,6 +89,7 @@ function geometry(result, settings) {
   const times = [...new Set(doc.onsetSlices.map(s => s.onsetSec))];
   const stats = {frames: times.length, ok: 0, oneFailed: 0, bothFailed: 0, ambiguous: 0,
     missing: 0, extra: 0, overlap: 0, labelCollisions: 0, previewCollisions: 0};
+  const stills = { total: 0, ok: 0, adjusted: 0, collisions: 0 };
   // Cover every physics step, including lifts and transfers. Interleave the
   // existing attack samples so this pass never needs a second simulation.
   const steps = { frames: 0, ok: 0, missing: 0, extra: 0, overlap: 0, ambiguous: 0, hidden: 0 };
@@ -132,8 +138,18 @@ function geometry(result, settings) {
     }
     if (collide(current,22)) stats.labelCollisions++;
     if (collide(next,14)) stats.previewCollisions++;
+    const step = stepsByTime.get(onset);
+    if (!continuous && step) {
+      const duration = Math.min(step.expectedDurationSec, ...step.expectedNotes.map(n => n.durationSec));
+      const still = play.practiceFrame(onset, duration);
+      const pose = computeDualHandPostureFrameAtTime(index, still.time);
+      stills.total++;
+      if (still.check.invalidHands.size === 0) stills.ok++;
+      if (still.time < onset + Math.min(.04, duration / 2)) stills.adjusted++;
+      if (collide(contactBadges(pose, still.world, still.check.invalidHands), 22)) stills.collisions++;
+    }
   }
-  if (!continuous) return stats;
+  if (!continuous) return { ...stats, stills };
   const notes = { observed: observed.size, neverPressed: 0, repeats: 0, reattacked: 0 };
   for (const depression of observed.values()) if (depression === null) notes.neverPressed++;
   for (const { poses } of tracks) {
@@ -151,7 +167,11 @@ function geometry(result, settings) {
   return { ...stats, steps, notes };
 }
 
-for (const [mode, options] of [["classic", {}], ["assist", { priorModel, priorLambda: .85 }]]) {
+for (const [mode, options] of [
+  ["temporal", { priorModel: temporal }],
+  ["classic", {}],
+  ["assist", { priorModel, priorLambda: .85 }],
+]) {
   const cases = examples(solveFingering, options);
   console.log(JSON.stringify({mode,...cases}));
   assert.equal(cases.sameFinger, 0);
@@ -165,6 +185,7 @@ for (const [mode, options] of [["classic", {}], ["assist", { priorModel, priorLa
       danger: result.warnings.filter(c => c.severity === "danger").length,
       early: releases.filter(r => r.reason !== "pedal").length, ...stats }));
     assert.equal(stats.labelCollisions + stats.previewCollisions, 0);
+    if (stats.stills) assert.equal(stats.stills.collisions, 0);
   }
 }
 

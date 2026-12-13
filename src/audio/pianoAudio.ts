@@ -421,9 +421,11 @@ export function createPianoAudioEngine(deps?: PianoAudioDeps): PianoAudioEngine 
 
     const myToken = ++loadToken;
     const targetTimbre = currentTimbre;
+    // A denied AudioContext can become available on a subsequent user gesture.
+    // Only share the loading promise once context creation has succeeded.
+    const ctx = ensureAudioContext();
 
     preparePromise = (async () => {
-      const ctx = ensureAudioContext();
       await resumeContextIfNeeded(ctx);
       if (myToken !== loadToken) {
         return status === "samples" ? "samples" : "synth";

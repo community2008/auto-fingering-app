@@ -11,7 +11,6 @@ export interface PracticeReportDropdownProps {
   onReset: () => void;
   practiceAnalytics: PracticeAnalyticsState;
   totalPracticeFaults: number;
-  practiceAccuracyPercent: number;
   handsRejoinSpeed: { from: number; to: number } | null;
   practiceProgression: PracticeProgressionEvaluation;
   repeatRecommendations: PracticeRepeatRecommendation[];
@@ -31,7 +30,6 @@ export function PracticeReportDropdown({
   onReset,
   practiceAnalytics,
   totalPracticeFaults,
-  practiceAccuracyPercent,
   handsRejoinSpeed,
   practiceProgression,
   repeatRecommendations,
@@ -40,6 +38,10 @@ export function PracticeReportDropdown({
   onAdvanceMeasures,
   onApplyRecommendation,
 }: PracticeReportDropdownProps) {
+  const { totalStepsCompleted, firstTryCleanSteps } = practiceAnalytics;
+  const accuracy = totalStepsCompleted > 0
+    ? `一次准确率 ${Math.round(100 * firstTryCleanSteps / totalStepsCompleted)}%`
+    : "尚未完成第一步";
   return (
     <div className="relative max-lg:static">
       <button
@@ -58,23 +60,24 @@ export function PracticeReportDropdown({
             repeatRecommendations.length > 0 ? "bg-rose-500" : "bg-emerald-500"
           }`}
         />
-        练习状态 · 已练 {practiceAnalytics.completedPasses} 遍 · 一次准确率 {practiceAccuracyPercent}%
-        {handsRejoinSpeed && " · 合手调速"}
-        {practiceProgression.isFluent ? " · 已流畅" : ""}
-        {repeatRecommendations.length > 0 ? ` · ${repeatRecommendations.length} 处易错段` : ""}
+        <span>
+          练习状态 · 已练 {practiceAnalytics.completedPasses} 遍 · {accuracy}
+          {handsRejoinSpeed && " · 合手调速"}
+          {practiceProgression.isFluent ? " · 已流畅" : ""}
+          {repeatRecommendations.length > 0 ? ` · ${repeatRecommendations.length} 处易错段` : ""}
+        </span>
       </button>
 
       {open && (
         <div
           data-testid="practice-report-dropdown"
-          className="absolute right-0 top-full mt-1 z-40 w-96 rounded-xl border border-slate-200 bg-white p-3 shadow-xl"
+          className="absolute right-0 top-full mt-1 z-40 w-96 max-h-[70dvh] overflow-y-auto rounded-xl border border-slate-200 bg-white p-3 shadow-xl"
         >
           <div className="mb-2 flex items-center justify-between border-b border-slate-100 pb-1.5">
             <div>
               <div className="text-xs font-semibold text-slate-900">练习进展与建议</div>
               <div className="text-[11px] text-slate-500">
-                已完成 {practiceAnalytics.completedPasses} 遍 · 累计失误 {totalPracticeFaults} 次 · 一次准确率{" "}
-                {practiceAccuracyPercent}%
+                已完成 {practiceAnalytics.completedPasses} 遍（{totalStepsCompleted} 步） · 累计失误 {totalPracticeFaults} 次 · {accuracy}
               </div>
             </div>
             <div className="flex items-center gap-1">
@@ -89,6 +92,7 @@ export function PracticeReportDropdown({
               <button
                 type="button"
                 data-testid="practice-report-close-btn"
+                aria-label="关闭练习报告"
                 onClick={onClose}
                 className="rounded px-1 text-slate-400 hover:text-slate-700"
               >

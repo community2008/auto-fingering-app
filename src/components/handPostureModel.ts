@@ -7,6 +7,7 @@ import {
   type HandSpanProfile,
   type NoteEvent,
   type OnsetSlice,
+  type PracticeStep,
   type ScoreDocument,
   type SolveResult,
   type SpanPreset,
@@ -1220,6 +1221,28 @@ export function computeDualHandPostureFrameAtTime(
   const rh = projectSingleHandPosture(postureIndex.rh, postureIndex, scoreSec, globalLatestOnsetSec);
   const lh = projectSingleHandPosture(postureIndex.lh, postureIndex, scoreSec, globalLatestOnsetSec);
 
+  return withKeyHighlights(rh, lh, scoreSec);
+}
+
+/** The time axis cannot distinguish zero-duration grace notes sharing a main beat. */
+export function graceNoteFrame(index: HandPostureIndex, step: PracticeStep): DualHandPostureFrame {
+  const posture = (hand: Hand) => {
+    const value = buildEmptyHandPosture(hand, index.spanPreset);
+    value.contacts = [];
+    for (const note of step.expectedNotes) {
+      if (note.hand !== hand) continue;
+      const finger = index.solveResult.fingerByNoteUid[note.noteUid];
+      if (finger) value.contacts.push({
+        targetMidi: note.midi, finger, isHeld: false,
+        isBlack: isBlackKey(note.midi), isRepairedAnchor: index.repairedSet.has(note.noteUid),
+      });
+    }
+    return value;
+  };
+  return withKeyHighlights(posture("RH"), posture("LH"), step.onsetSec);
+}
+
+function withKeyHighlights(rh: HandPosture, lh: HandPosture, scoreSec: number): DualHandPostureFrame {
   const activeKeyHighlights = new Map<number, KeyHighlightState>();
   const applyHandKeys = (posture: HandPosture) => {
     for (const fp of posture.contacts ?? []) {

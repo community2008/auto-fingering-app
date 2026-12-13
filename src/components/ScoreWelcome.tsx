@@ -9,6 +9,7 @@ interface Props {
   onBrowse: () => void;
   onUpload: (file: File) => void;
   onExample: (score: ExampleScore) => void;
+  onOpenStudy: () => void;
 }
 
 // Miniature staff excerpts, kept as vectors so the notes stay crisp on small screens.
@@ -55,7 +56,7 @@ function ScoreCover({ index }: { index: number }) {
   );
 }
 
-export function ScoreWelcome({ optionsId, status, error, onBrowse, onUpload, onExample }: Props) {
+export function ScoreWelcome({ optionsId, status, error, onBrowse, onUpload, onExample, onOpenStudy }: Props) {
   const [dragging, setDragging] = useState(false);
   const busy = status.startsWith("正在");
 
@@ -122,6 +123,11 @@ export function ScoreWelcome({ optionsId, status, error, onBrowse, onUpload, onE
               <StudioIcon name="right" size={18} />
             </button>
           ))}
+          <button className="example-score study-picker" type="button" onClick={onOpenStudy} aria-haspopup="dialog">
+            <span className="score-cover"><StudioIcon name="piano" size={30} /></span>
+            <span><strong>基本功练习</strong><small>12 调 · 音阶与琶音</small></span>
+            <StudioIcon name="right" size={18} />
+          </button>
         </div>
       </section>
     </div>

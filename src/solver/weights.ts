@@ -4,17 +4,17 @@ import rawWeights from "./weights.json";
 export type FingerWeightMap = Record<Finger, number>;
 
 export interface VerticalWeights {
+  fingerSpacing: number;
+  spacingWeight: number;
+  depthSpan: number;
+  repeatDeviation: number;
   doubleStopBase: number;
   overSpanBase: number;
   overSpanSlope: number;
-  overSpanCap: number;
   overSpanTiebreaker: number;
   wideStretchThreshold: number;
-  wideStretchNonThumbThreshold: number;
-  wideStretchBase: number;
-  wideStretchNonThumbBias: number;
-  octave14SmallPenalty: number;
-  octave14MediumPenalty: number;
+  thumbLoad: number;
+  nonThumbLoad: number;
   chordStretch: number;
   chordCramp: number;
   chordStretchAdj: number;
@@ -24,7 +24,6 @@ export interface VerticalWeights {
   heldStealPenalty: number;
   heldShapeWeight: number;
   heldInversionThumb: number;
-  heldInversionNonThumb: number;
   finger4: number;
   finger5: number;
   thumbBlackLearned: number;
@@ -34,8 +33,12 @@ export interface VerticalWeights {
 
 export interface HorizontalWeights {
   crossBase: number;
-  cross2Extra: number;
-  cross4Extra: number;
+  crossOffset: number;
+  crossLift: number;
+  crossLeverage: number;
+  pivotDistance: number;
+  underReach: number;
+  spanMobility: number;
   crossWideThreshold: number;
   crossWideSlope: number;
   crossMax: number;
@@ -49,15 +52,14 @@ export interface HorizontalWeights {
   sameFingerVelocity: number;
   sameKeyRepeatFast: number;
   sameKeyRepeatFastThreshold: number;
-  sameKeyNewFingerReward: number;
   sameKeyNewFingerSlowPenalty: number;
   stretchLinear: number;
   crampLinear: number;
   stretchDeviation: number;
   stretchDeviationThreshold: number;
   fastOverSpanBase: number;
-  fastOverSpanSlope: number;
   fastWideStretch: number;
+  repositionSec: number;
   chordSameFingerThumbBase: number;
   chordSameFingerThumbDist: number;
   chordSameFingerOtherBase: number;
@@ -93,7 +95,7 @@ function toFingerMap(record: Record<string, number>): FingerWeightMap {
 }
 
 /**
- * Externalized SOTA ergonomic weights calibrated from:
+ * Baseline ergonomic weights that informed the motion model
  * - `shafranek-js/pianomotion-studio` (`W_TEXTBOOK` + `LEARNED_W`, tuned on PIG 031-150; MIT w/ attribution)
  * - `marcomusy/pianoplayer` per-finger strength and black-key comfort factors (MIT)
  * - Nakamura, Saito & Yoshii (2020) PIG-trained FHMM1 transition priors (e.g. `3<->4` IFR guard)

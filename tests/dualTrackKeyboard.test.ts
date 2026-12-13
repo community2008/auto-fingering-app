@@ -446,7 +446,7 @@ describe("App UnifiedPiano88 bottom-dock integration", () => {
 
       const dock = container.querySelector('[data-testid="unified-piano-88"]')!;
       expect(dock).not.toBeNull();
-      expect(dock.textContent).toContain("切片 1/3");
+      expect(dock.querySelector('[data-testid="step-position"]')?.textContent).toContain("1/2 步");
       expect(dock.querySelector('[data-testid="hand-overlay-RH"]')).not.toBeNull();
       expect(dock.querySelector('[data-testid="hand-overlay-LH"]')).not.toBeNull();
 
@@ -458,11 +458,8 @@ describe("App UnifiedPiano88 bottom-dock integration", () => {
       await act(async () => {
         nextBtn.click();
       });
-      await act(async () => {
-        nextBtn.click();
-      });
-
-      expect(dock.textContent).toContain("切片 3/3");
+      expect(nextBtn.disabled).toBe(true);
+      expect(dock.querySelector('[data-testid="step-position"]')?.textContent).toContain("2/2 步");
       expect(dock.querySelector('[data-midi="64"]')?.getAttribute("data-key-rh")).toBe("active");
       expect(dock.querySelector('[data-midi="48"]')?.getAttribute("data-key-lh")).toBe("held");
 

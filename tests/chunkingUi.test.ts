@@ -903,9 +903,13 @@ describe("Slice 5: App root chunking integration (worker + persistence + cross-m
     expect(refreshedChip.textContent).not.toBe(secondInstanceTextBefore);
 
     // 5. Reload (unmount + remount with same storage) -> PieceProfile overrides survive reload
-    const profilesBeforeReload = await storage.all("pieceProfiles");
-    expect(profilesBeforeReload[0]?.chunkOverrides).toBeDefined();
-    expect(profilesBeforeReload[0]?.performanceCueOverrides).toBeDefined();
+    // The initial score compression and the two edits share an async queue.
+    // The updated chip can paint before the durable writes finish.
+    await vi.waitFor(async () => {
+      const [profile] = await storage.all("pieceProfiles");
+      expect(profile?.chunkOverrides).toBeDefined();
+      expect(profile?.performanceCueOverrides).toBeDefined();
+    });
 
     act(() => {
       mountedRoot!.unmount();

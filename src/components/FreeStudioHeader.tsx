@@ -29,6 +29,7 @@ export interface FreeStudioHeaderProps {
   onEnterGuidedLaunch: () => void;
   onBrowse: () => void;
   onExample: (score: ExampleScore) => void;
+  onOpenStudy: () => void;
   optionsId: string;
   children?: ReactNode;
   onOpenBackup: () => void;
@@ -64,6 +65,7 @@ export function FreeStudioHeader({
   onEnterGuidedLaunch,
   onBrowse,
   onExample,
+  onOpenStudy,
   optionsId,
   children,
   onOpenBackup,
@@ -101,7 +103,9 @@ export function FreeStudioHeader({
               onChange={event => {
                 const value = event.target.value;
                 const example = exampleScores.find(score => score.title === value);
-                if (example) {
+                if (value === "study") {
+                  onOpenStudy();
+                } else if (example) {
                   onExample(example);
                 } else if (value) {
                   onLibrarySelect(value);
@@ -109,6 +113,7 @@ export function FreeStudioHeader({
               }}
             >
               <option value="" disabled>乐谱库</option>
+              <option value="study">基本功练习 · 音阶与琶音</option>
               {library.length > 0 && (
                 <optgroup label="已上传乐谱">
                   {library.map(name => <option key={name} value={name}>{name}</option>)}

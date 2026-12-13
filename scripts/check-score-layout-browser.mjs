@@ -59,12 +59,13 @@ try {
     ignoreHTTPSErrors: true,
     viewport: { width: 1920, height: 950 },
   });
-  // Keep this check local and deterministic; no MIDI, model, or audio downloads.
-  await context.route("**/*", (route) =>
-    new URL(route.request().url()).origin === appUrl.origin
+  // Keep the synthetic fixture out of the user's score library.
+  await context.route("**/*", (route) => {
+    const url = new URL(route.request().url());
+    return url.origin === appUrl.origin && !url.pathname.startsWith("/api/scores")
       ? route.continue()
-      : route.abort(),
-  );
+      : route.abort();
+  });
   const page = await context.newPage();
   page.setDefaultTimeout(30000);
   const pageErrors = [];

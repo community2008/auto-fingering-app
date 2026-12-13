@@ -96,17 +96,14 @@ export function findAbLoopStepRange(
 ): { startStepIndex: number; endStepIndex: number } | null {
   if (!abLoop?.enabled || steps.length === 0) return null;
   const norm = normalizeAbLoopBounds(abLoop);
-  let startStepIndex = -1;
-  let endStepIndex = -1;
-  for (let i = 0; i < steps.length; i++) {
-    const m = steps[i].measureIndex;
-    if (m >= norm.startMeasureIndex && m <= norm.endMeasureIndex) {
-      if (startStepIndex === -1) startStepIndex = i;
-      endStepIndex = i;
-    }
-  }
-  if (startStepIndex === -1 || endStepIndex === -1) return null;
+  const startStepIndex = firstStepAtOrAfterMeasure(steps, norm.startMeasureIndex);
+  const endStepIndex = firstStepAtOrAfterMeasure(steps, norm.endMeasureIndex + 1) - 1;
+  if (startStepIndex > endStepIndex) return null;
   return { startStepIndex, endStepIndex };
+}
+
+export function firstStepAtOrAfterMeasure(steps: PracticeStep[], measureIndex: number): number {
+  return lowerBound(steps, step => step.measureIndex < measureIndex);
 }
 
 function isTargetHand(hand: NoteEvent["hand"], mode: PracticeMode): boolean {
@@ -115,25 +112,24 @@ function isTargetHand(hand: NoteEvent["hand"], mode: PracticeMode): boolean {
   return hand === "LH";
 }
 
-function resolvePrimarySliceId(
-  slices: OnsetSlice[],
-  measureIndex: number,
-  onsetTick: number,
-  isGrace: boolean,
-  preferredHand?: NoteEvent["hand"]
-): string | null {
-  const matching = slices.filter(
-    (s) =>
-      s.measureIndex === measureIndex &&
-      s.onsetTick === onsetTick &&
-      s.isGrace === isGrace
-  );
-  if (matching.length === 0) return null;
-  if (preferredHand) {
-    const handMatch = matching.find((s) => s.hand === preferredHand);
-    if (handMatch) return handMatch.sliceId;
+/** Lower bound in rehearsal order, including when a selected note is accompaniment only. */
+export function practiceStepAtOrAfter(steps: PracticeStep[], slice: OnsetSlice): number {
+  const order = slice.isGrace ? slice.notes[0]?.graceOrder ?? 0 : Infinity;
+  return lowerBound(steps, step => {
+    const stepOrder = step.isGrace ? step.graceOrder ?? 0 : Infinity;
+    return step.onsetTick < slice.onsetTick || (step.onsetTick === slice.onsetTick && stepOrder < order);
+  });
+}
+
+function lowerBound(steps: PracticeStep[], before: (step: PracticeStep) => boolean) {
+  let lo = 0;
+  let hi = steps.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (before(steps[mid])) lo = mid + 1;
+    else hi = mid;
   }
-  return matching[0].sliceId;
+  return lo;
 }
 
 /**
@@ -162,7 +158,6 @@ export function buildPracticeSteps(
 
   for (const ev of scoreDoc.noteEvents) {
     if (ev.isTieStop) continue;
-    if (skipGraceNotes && ev.isGrace) continue;
 
     const graceOrder = ev.isGrace ? (ev.graceOrder ?? 0) : undefined;
     const key = `${ev.onsetTick}|${ev.isGrace ? 1 : 0}|${graceOrder ?? ""}`;
@@ -187,11 +182,15 @@ export function buildPracticeSteps(
     return (a.graceOrder ?? 0) - (b.graceOrder ?? 0);
   });
 
-  const preferredHand =
-    practiceMode === "rh-only" ? "RH" : practiceMode === "lh-only" ? "LH" : undefined;
+  // Index by note identity once. Grace notes can share both tick and hand.
+  const sliceByUid = new Map<string, string>();
+  for (const slice of scoreDoc.onsetSlices) {
+    for (const note of slice.notes) sliceByUid.set(note.noteUid, slice.sliceId);
+  }
 
   const rawSteps: Array<Omit<PracticeStep, "expectedDurationSec">> = [];
-  for (const bucket of sortedBuckets) {
+  for (const [scoreStepIndex, bucket] of sortedBuckets.entries()) {
+    if (skipGraceNotes && bucket.isGrace) continue;
     const expectedNotes: NoteEvent[] = [];
     const accompanimentNotes: NoteEvent[] = [];
 
@@ -211,6 +210,7 @@ export function buildPracticeSteps(
 
     rawSteps.push({
       stepIndex: rawSteps.length,
+      scoreStepIndex,
       onsetTick: bucket.onsetTick,
       onsetSec: bucket.onsetSec,
       measureIndex: bucket.measureIndex,
@@ -219,13 +219,7 @@ export function buildPracticeSteps(
       expectedMidis,
       expectedNotes,
       accompanimentNotes,
-      primarySliceId: resolvePrimarySliceId(
-        scoreDoc.onsetSlices,
-        bucket.measureIndex,
-        bucket.onsetTick,
-        bucket.isGrace,
-        preferredHand
-      ),
+      primarySliceId: sliceByUid.get(expectedNotes[0].noteUid) ?? null,
     });
   }
 

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { OpenSheetMusicDisplay, PointF2D, type Cursor } from "opensheetmusicdisplay";
+import type { Cursor, OpenSheetMusicDisplay } from "opensheetmusicdisplay";
 import type { CursorSyncTarget, PlaybackClockAnchor, PlaybackFrame } from "../audio/playbackEngine";
 import type { MetronomeBeatEvent } from "../audio/metronome";
 import type { Finger, Hand, NoteEvent, PracticeStep, ScoreCoord, ScoreDocument } from "../domain/types";
@@ -25,6 +25,7 @@ import type {
   VariantDiffCoord,
 } from "../chunking/types";
 import type { NoteDiffEntry } from "../store/useStudioStore";
+import { StudioIcon } from "./StudioIcon";
 import { midiToPitchLabel } from "../solver/keyboard";
 import { ChunkCueEditorTrigger, VariantDiffBanner } from "./ChunkCueEditorStrip";
 import {
@@ -35,6 +36,7 @@ import {
 import type { PopoverAnchorRect } from "./NoteAnchorPopover";
 
 export type ScoreLayoutMode = "horizontal" | "page";
+export type ReadingMode = "normal" | "focused" | "unmarked";
 
 export interface AnchorMarkerInfo {
   noteUid: string;
@@ -54,6 +56,7 @@ export interface OsmdNoteHit {
   beatOffsetInMeasure?: number;
   measureDurationWholeNotes?: number;
   isTieContinuation?: boolean;
+  isGrace?: boolean;
 }
 
 export interface AbLoopHighlightRange {
@@ -73,6 +76,10 @@ export interface FadingScaffoldingVisual {
   preservedNoteUids: readonly string[];
   preservedMeasureIndices: readonly number[];
 }
+
+const unmarkedScore: FadingScaffoldingVisual = {
+  level: 3, peekActive: false, preservedNoteUids: [], preservedMeasureIndices: [],
+};
 
 export type { EhsVisualInspection } from "./ehsOsmdOverlay";
 
@@ -122,6 +129,7 @@ export interface ScoreRendererHandle {
   markDiffNotes?(diffs: NoteDiffEntry[]): void;
   highlightVariantDiffs?(diffs: VariantDiffCoord[] | null): void;
   highlightSelectedNote?(note: NoteEvent | null): void;
+  markPracticeNotes?(notes?: NoteEvent[], hits?: ReadonlySet<number>): void;
   hitTestNoteAtClientPoint?(clientX: number, clientY: number): OsmdNoteHit | null;
   hitTestMeasureAtClientPoint?(clientX: number, clientY: number): number | null;
   getCursorOffsetX?(): number | null;
@@ -149,7 +157,7 @@ function cursorMatchesTargetMidis(cursor: Cursor, targetMidis: number[]): boolea
 
 /**
  * Maps an OSMD graphical note hit onto the exact domain NoteEvent by
- * measureIndex, MIDI pitch, tie-continuation state, staff, and normalized beat offset.
+ * measureIndex, MIDI pitch, tie/grace state, staff, and written beat.
  */
 export function matchHitToNoteEvent(
   hit: OsmdNoteHit,
@@ -170,10 +178,26 @@ export function matchHitToNoteEvent(
     if (staffMatched.length > 0) candidates = staffMatched;
   }
 
+  if (hit.isGrace !== undefined) {
+    const graceMatched = candidates.filter((n) => n.isGrace === hit.isGrace);
+    if (graceMatched.length > 0) candidates = graceMatched;
+  }
+
   if (candidates.length === 1 || hit.beatOffsetInMeasure === undefined) {
     return candidates[0];
   }
 
+  // OSMD counts whole notes from the barline. A rest before the first note
+  // never moves that origin. ScoreCoord measures the same offset in quarters.
+  const beat = hit.beatOffsetInMeasure * 4;
+  if (candidates.every(n => n.scoreCoord)) {
+    const distance = ({ beatNum, beatDen }: ScoreCoord) => Math.abs(beatNum / beatDen - beat);
+    return candidates.reduce((best, n) =>
+      distance(n.scoreCoord!) < distance(best.scoreCoord!) ? n : best
+    );
+  }
+
+  // Legacy documents without coordinates only provide a span of sounding ticks.
   const measureEvents = noteEvents.filter((n) => n.measureIndex === hit.measureIndex);
   const minTick = measureEvents.reduce((min, n) => Math.min(min, n.onsetTick), Infinity);
   const maxEndTick = measureEvents.reduce(
@@ -220,6 +244,7 @@ interface GraphicalNoteEntry {
   timestamp: number;
   isTieContinuation: boolean;
   noteSvg: SVGGElement;
+  headIndex: number;
   sourceNote: unknown;
   order: number;
 }
@@ -276,6 +301,7 @@ function collectMeasureGraphicalNotes(row: unknown[]): GraphicalNoteEntry[] {
               ParentStaffEntry?: { Timestamp?: { RealValue?: number } };
             };
             getSVGGElement?: () => SVGGElement | undefined;
+            vfnoteIndex?: number;
           };
           const src = gn?.sourceNote;
           if (!src || src.isRest?.() || !src.Pitch?.getHalfTone) continue;
@@ -293,6 +319,7 @@ function collectMeasureGraphicalNotes(row: unknown[]): GraphicalNoteEntry[] {
             timestamp,
             isTieContinuation: isSourceNoteTieContinuation(src),
             noteSvg,
+            headIndex: gn.vfnoteIndex ?? 0,
             sourceNote: src,
             order: order++,
           });
@@ -352,7 +379,7 @@ export function matchMeasureGraphicalNotes<T extends MatchableScoreItem>(
   items: T[],
   noteEvents: NoteEvent[],
   includeTieStops: boolean,
-  onMatch: (item: T, noteSvg: SVGGElement) => void
+  onMatch: (item: T, noteSvg: SVGGElement, headIndex: number) => void
 ): void {
   if (!measureList || items.length === 0) return;
 
@@ -406,7 +433,7 @@ export function matchMeasureGraphicalNotes<T extends MatchableScoreItem>(
         const matchedItem = pendingByUid.get(ev.noteUid);
         if (matchedItem) {
           pendingByUid.delete(ev.noteUid);
-          onMatch(matchedItem, gEntries[idx].noteSvg);
+          onMatch(matchedItem, gEntries[idx].noteSvg, gEntries[idx].headIndex);
         }
       }
     }
@@ -427,7 +454,7 @@ export function matchMeasureGraphicalNotes<T extends MatchableScoreItem>(
         );
         if (idx === -1) continue;
         used.add(idx);
-        onMatch(item, gEntries[idx].noteSvg);
+        onMatch(item, gEntries[idx].noteSvg, gEntries[idx].headIndex);
       }
     }
   }
@@ -439,8 +466,11 @@ export function matchMeasureGraphicalNotes<T extends MatchableScoreItem>(
  */
 export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHandle {
   let activeLayoutMode: ScoreLayoutMode = "page";
+  let generation = 0;
+  let library: typeof import("opensheetmusicdisplay");
+  let osmd: OpenSheetMusicDisplay;
   const buildOsmd = (mode: ScoreLayoutMode) =>
-    new OpenSheetMusicDisplay(container, {
+    new library.OpenSheetMusicDisplay(container, {
       // ScoreViewer also refreshes the risk gutter, ruler and overlays after a reflow.
       autoResize: false,
       backend: "svg",
@@ -455,9 +485,10 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
       drawCredits: mode === "page",
     });
 
-  let osmd = buildOsmd(activeLayoutMode);
-  let lastCursorKey: { measureIndex: number; onsetTick: number; isGrace: boolean } | null = null;
+  let lastCursorKey: CursorSyncTarget | null = null;
   let currentNoteEvents: NoteEvent[] = [];
+  let practiceNotes: NoteEvent[] | undefined;
+  const practiceHeads = new Map<SVGGraphicsElement, number>();
   let currentScoreDoc: ScoreDocument | null = null;
   let cachedFingeringNodes: IndexedFingeringNode[] | null = null;
   let cachedEhsGeometry: EhsExtractedGeometry | null = null;
@@ -592,14 +623,19 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
   const iterateMeasureGraphicalNotes = <T extends MatchableScoreItem>(
     items: T[],
     includeTieStops: boolean,
-    onMatch: (item: T, noteSvg: SVGGElement) => void
+    onMatch: (item: T, group: SVGGElement, head: SVGGraphicsElement) => void
   ) => {
     matchMeasureGraphicalNotes(
       osmd.GraphicSheet?.MeasureList,
       items,
       currentNoteEvents,
       includeTieStops,
-      onMatch
+      (item, group, index) => {
+        // VexFlow shares a group between the heads, stem and accidentals of
+        // the entire chord. Target the individual head for color and geometry.
+        const head = group.querySelectorAll<SVGGraphicsElement>(".vf-notehead")[index];
+        onMatch(item, group, head ?? group);
+      }
     );
   };
 
@@ -650,6 +686,8 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
 
   const reflow = () => {
     osmd.render();
+    practiceNotes = undefined;
+    practiceHeads.clear();
     cachedFingeringNodes = null;
     cachedEhsGeometry = null;
     ehsApplier.reset();
@@ -661,11 +699,18 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
   return {
     reflow,
     async render(xmlString: string, options?: { layoutMode?: ScoreLayoutMode; zoom?: number }) {
+      const request = ++generation;
+      // Keep the engraver out of the welcome screen and ignore stale loads
+      // when the pianist changes score or layout while the module is loading.
+      library ??= await import("opensheetmusicdisplay");
+      if (request !== generation) return { measureCount: 0, measureGeometry: [] };
       const nextMode = options?.layoutMode ?? activeLayoutMode;
-      if (nextMode !== activeLayoutMode) {
+      if (!osmd || nextMode !== activeLayoutMode) {
         activeLayoutMode = nextMode;
-        osmd.AutoResizeEnabled = false;
-        (osmd as unknown as { dispose?: () => void }).dispose?.();
+        if (osmd) {
+          osmd.AutoResizeEnabled = false;
+          (osmd as unknown as { dispose?: () => void }).dispose?.();
+        }
         container.innerHTML = "";
         osmd = buildOsmd(nextMode);
       }
@@ -685,7 +730,14 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
         osmd.EngravingRules.SheetTitleHeight = 2.8;
         osmd.EngravingRules.PageBottomMargin = 4;
       }
+      // Slightly more space and weight for fingering numbers on small screens.
+      osmd.EngravingRules.FingeringLabelFontHeight = 1.9;
+      osmd.EngravingRules.FingeringTextSize = 1.75;
       await osmd.load(xmlString);
+      if (request !== generation) return { measureCount: 0, measureGeometry: [] };
+      // Let short exercises fill one line without stretching the coda of longer pieces.
+      osmd.EngravingRules.StretchLastSystemLine =
+        activeLayoutMode === "page" && (osmd.Sheet?.SourceMeasures?.length ?? Infinity) <= 4;
       osmd.Zoom = options?.zoom ?? 0.85;
       const measureGeometry = reflow();
       return { measureCount: osmd.GraphicSheet?.MeasureList?.length ?? 0, measureGeometry };
@@ -784,10 +836,8 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
             rect.setAttribute("width", String(Math.max(12, box.width + 8)));
             rect.setAttribute("height", String(Math.max(24, box.height + 12)));
             rect.setAttribute("rx", "6");
-            rect.setAttribute("fill", "rgba(37, 99, 235, 0.08)");
-            rect.setAttribute("stroke", "#2563eb");
-            rect.setAttribute("stroke-width", "1.5");
-            rect.setAttribute("stroke-dasharray", "4,3");
+            rect.setAttribute("fill", "rgba(13, 148, 136, 0.075)");
+            rect.setAttribute("pointer-events", "none");
             g.insertBefore(rect, g.firstChild);
           } catch {
             // SVG getBBox unavailable in non-layout environments
@@ -852,11 +902,11 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
 
     markAnchoredNotes(anchors: AnchorMarkerInfo[]) {
       clearElementsByAttr("data-studio-anchor-marker", "data-anchor-note");
-      iterateMeasureGraphicalNotes(anchors, false, (matched, noteSvg) => {
-        noteSvg.setAttribute("data-anchor-note", matched.noteUid);
-        if (typeof noteSvg.getBBox === "function") {
+      iterateMeasureGraphicalNotes(anchors, false, (matched, noteSvg, head) => {
+        head.setAttribute("data-anchor-note", matched.noteUid);
+        if (typeof head.getBBox === "function") {
           try {
-            const box = noteSvg.getBBox();
+            const box = head.getBBox();
             const svgNs = "http://www.w3.org/2000/svg";
             const dot = container.ownerDocument.createElementNS(svgNs, "circle");
             dot.setAttribute("data-studio-anchor-marker", "true");
@@ -876,11 +926,11 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
 
     markDiffNotes(diffs: NoteDiffEntry[]) {
       clearElementsByAttr("data-studio-diff-marker", "data-diff-note");
-      iterateMeasureGraphicalNotes(diffs, false, (matched, noteSvg) => {
-        noteSvg.setAttribute("data-diff-note", matched.noteUid);
-        if (typeof noteSvg.getBBox === "function") {
+      iterateMeasureGraphicalNotes(diffs, false, (matched, noteSvg, head) => {
+        head.setAttribute("data-diff-note", matched.noteUid);
+        if (typeof head.getBBox === "function") {
           try {
-            const box = noteSvg.getBBox();
+            const box = head.getBBox();
             const svgNs = "http://www.w3.org/2000/svg";
             const badge = container.ownerDocument.createElementNS(svgNs, "rect");
             badge.setAttribute("data-studio-diff-marker", "true");
@@ -933,14 +983,32 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
       }
     },
 
+    markPracticeNotes(notes, hits) {
+      if (notes !== practiceNotes) {
+        for (const head of practiceHeads.keys()) {
+          head.removeAttribute("data-practice-hand");
+          head.removeAttribute("data-practice-hit");
+        }
+        practiceHeads.clear();
+        practiceNotes = notes;
+        if (notes) iterateMeasureGraphicalNotes(notes, true, (note, _group, head) => {
+          head.setAttribute("data-practice-hand", note.hand);
+          practiceHeads.set(head, note.midi);
+        });
+      }
+      for (const [head, midi] of practiceHeads) {
+        head.toggleAttribute("data-practice-hit", hits?.has(midi) ?? false);
+      }
+    },
+
     highlightSelectedNote(note: NoteEvent | null) {
       clearElementsByAttr("data-studio-selected-note", "data-selected-note");
       if (!note) return;
-      iterateMeasureGraphicalNotes([note], true, (matched, noteSvg) => {
-        noteSvg.setAttribute("data-selected-note", matched.noteUid);
-        if (typeof noteSvg.getBBox === "function") {
+      iterateMeasureGraphicalNotes([note], true, (matched, noteSvg, head) => {
+        head.setAttribute("data-selected-note", matched.noteUid);
+        if (typeof head.getBBox === "function") {
           try {
-            const box = noteSvg.getBBox();
+            const box = head.getBBox();
             const svgNs = "http://www.w3.org/2000/svg";
             const ring = container.ownerDocument.createElementNS(svgNs, "circle");
             ring.setAttribute("data-studio-selected-note", "true");
@@ -948,7 +1016,8 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
             ring.setAttribute("cy", String(box.y + box.height / 2));
             ring.setAttribute("r", String(Math.max(10, Math.max(box.width, box.height) * 0.65)));
             ring.setAttribute("fill", "none");
-            ring.setAttribute("stroke", "#2563eb");
+            ring.setAttribute("stroke", matched.hand === "RH" ? "#08796f" : "#5344bd");
+            ring.setAttribute("pointer-events", "none");
             ring.setAttribute("stroke-width", "2");
             noteSvg.appendChild(ring);
           } catch {
@@ -959,12 +1028,12 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
     },
 
     hitTestNoteAtClientPoint(clientX: number, clientY: number): OsmdNoteHit | null {
-      const graphicSheet = osmd.GraphicSheet;
+      const graphicSheet = osmd?.GraphicSheet;
       if (!graphicSheet) return null;
       try {
-        const svgPt = graphicSheet.domToSvg(new PointF2D(clientX, clientY));
+        const svgPt = graphicSheet.domToSvg(new library.PointF2D(clientX, clientY));
         const osmdPt = graphicSheet.svgToOsmd(svgPt);
-        const gNote = graphicSheet.GetNearestNote(osmdPt, new PointF2D(10, 10));
+        const gNote = graphicSheet.GetNearestNote(osmdPt, new library.PointF2D(10, 10));
         if (!gNote || !gNote.sourceNote || gNote.sourceNote.isRest?.() || !gNote.sourceNote.Pitch) {
           return null;
         }
@@ -984,6 +1053,7 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
           beatOffsetInMeasure: src.ParentStaffEntry?.Timestamp?.RealValue,
           measureDurationWholeNotes: src.SourceMeasure?.Duration?.RealValue,
           isTieContinuation,
+          isGrace: src.IsGraceNote ?? src.ParentVoiceEntry?.IsGrace,
         };
       } catch {
         return null;
@@ -994,7 +1064,7 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
       const noteHit = this.hitTestNoteAtClientPoint?.(clientX, clientY);
       if (noteHit) return noteHit.measureIndex;
 
-      const measureList = osmd.GraphicSheet?.MeasureList;
+      const measureList = osmd?.GraphicSheet?.MeasureList;
       if (!measureList || measureList.length === 0) return null;
       for (let m = 0; m < measureList.length; m++) {
         const els = getMeasureSvgElements(m);
@@ -1123,6 +1193,7 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
 
       if (
         lastCursorKey &&
+        lastCursorKey.sliceId === target.sliceId &&
         lastCursorKey.measureIndex === target.measureIndex &&
         lastCursorKey.onsetTick === target.onsetTick &&
         lastCursorKey.isGrace === target.isGrace &&
@@ -1160,35 +1231,55 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
         steps += 1;
       }
 
-      if (
-        !movedBackwards &&
-        lastCursorKey !== null &&
-        lastCursorKey.measureIndex === target.measureIndex &&
-        !iter.EndReached &&
-        iter.CurrentMeasureIndex === target.measureIndex
-      ) {
-        cursor.next();
-        steps += 1;
-      }
-
-      while (
-        !iter.EndReached &&
-        iter.CurrentMeasureIndex === target.measureIndex &&
-        !cursorMatchesTargetMidis(cursor, target.midis) &&
-        steps < MAX_STEPS
-      ) {
-        cursor.next();
-        steps += 1;
-      }
-
-      lastCursorKey = {
-        measureIndex: target.measureIndex,
-        onsetTick: target.onsetTick,
-        isGrace: target.isGrace,
+      // Repeated pitches and chords sharing notes cannot identify an onset.
+      // OSMD timestamps are fractions of a whole note, local to the measure.
+      // Grace notes can share their host's iterator stop. The selected note
+      // ring still identifies each individual grace note at that stop.
+      const startTick = currentScoreDoc?.measureTimelines[target.measureIndex]?.startTick;
+      const wholeNoteTicks = (currentScoreDoc?.ticksPerQuarter ?? 0) * 4;
+      const atTarget = () => {
+        const position = iter.CurrentRelativeInMeasureTimestamp?.RealValue;
+        if (startTick !== undefined && wholeNoteTicks && Number.isFinite(position)) {
+          return Math.round(position * wholeNoteTicks) >= target.onsetTick - startTick;
+        }
+        return cursorMatchesTargetMidis(cursor, target.midis);
       };
+      while (
+        !iter.EndReached && iter.CurrentMeasureIndex === target.measureIndex &&
+        steps < MAX_STEPS && !atTarget()
+      ) {
+        cursor.next();
+        steps++;
+      }
+
+      // OSMD positions its bar relative to the voice entry, which can be
+      // offset by flags or a displaced second. Use the visible chord's center
+      // in step practice. Continuous playback keeps its own cursor timing.
+      const element = cursor.cursorElement;
+      if (element && practiceNotes?.some(n => n.measureIndex === target.measureIndex &&
+          n.onsetTick === target.onsetTick && n.isGrace === target.isGrace)) {
+        let left = Infinity;
+        let right = -Infinity;
+        for (const head of practiceHeads.keys()) {
+          const box = head.getBoundingClientRect();
+          if (!box.width) continue;
+          left = Math.min(left, box.left);
+          right = Math.max(right, box.right);
+        }
+        if (right > left) {
+          const bar = element.getBoundingClientRect();
+          const correction = (left + right - bar.left - bar.right) / 2;
+          element.style.left = `${element.offsetLeft + correction}px`;
+        }
+      }
+      lastCursorKey = target;
     },
 
     dispose() {
+      generation++;
+      practiceNotes = undefined;
+      practiceHeads.clear();
+      if (!osmd) return;
       osmd.AutoResizeEnabled = false;
       (osmd as unknown as { dispose?: () => void }).dispose?.();
       osmd.cursor?.hide();
@@ -1218,9 +1309,13 @@ export interface ScoreViewerProps {
   selectedMeasureIndex?: number | null;
   selectedSliceId?: string | null;
   selectedNoteUid?: string | null;
+  practiceStep?: PracticeStep;
+  practiceHits?: ReadonlySet<number>;
   cursorTarget?: CursorSyncTarget | null;
   playbackFrame?: PlaybackFrame | null;
   layoutMode?: ScoreLayoutMode;
+  readingMode?: ReadingMode;
+  onReadingModeChange?: (mode: ReadingMode) => void;
   abLoopRange?: AbLoopHighlightRange | null;
   abPickStep?: AbPickStep;
   spotlightChunk?: ChunkSpotlightRange | null;
@@ -1270,13 +1365,17 @@ export function ScoreViewer({
   selectedMeasureIndex = null,
   selectedSliceId = null,
   selectedNoteUid = null,
+  practiceStep,
+  practiceHits,
   cursorTarget = null,
   playbackFrame = null,
   layoutMode = "page",
+  readingMode = "normal",
+  onReadingModeChange,
   abLoopRange = null,
   abPickStep = "idle",
   spotlightChunk = null,
-  fadingScaffolding = null,
+  fadingScaffolding: guidedScaffolding = null,
   ehsRuntime = null,
   motorChunks = [],
   chunkJunctions = [],
@@ -1306,6 +1405,9 @@ export function ScoreViewer({
   onCloseInspectCluster,
   rendererFactory = createOsmdScoreRenderer,
 }: ScoreViewerProps) {
+  const reading = readingMode !== "normal";
+  const hideFingers = readingMode === "unmarked";
+  const fadingScaffolding = hideFingers ? unmarkedScore : guidedScaffolding;
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const osmdContainerRef = useRef<HTMLDivElement | null>(null);
   const rendererRef = useRef<ScoreRendererHandle | null>(null);
@@ -1317,7 +1419,18 @@ export function ScoreViewer({
   // A new geometry array also signals that OSMD replaced the SVG and its markers.
   const [measureGeometry, setMeasureGeometry] = useState<MeasureGeometry[]>();
   const [manualScrollPaused, setManualScrollPaused] = useState<boolean>(false);
-  const [scoreZoom, setScoreZoom] = useState<number>(0.85);
+  const [scoreZoomOverride, setScoreZoom] = useState<number | null>(null);
+  const [widePage] = useState(() =>
+    typeof matchMedia === "function" ? matchMedia("(min-width: 1280px) and (min-height: 820px)") : null
+  );
+  const [wide, setWide] = useState(widePage?.matches ?? false);
+  useEffect(() => {
+    if (!widePage) return;
+    const update = () => setWide(widePage.matches);
+    widePage.addEventListener("change", update);
+    return () => widePage.removeEventListener("change", update);
+  }, [widePage]);
+  const scoreZoom = scoreZoomOverride ?? (wide ? 1.05 : 0.85);
 
   // Build per-measure [startSec, endSec] lookup for smooth intra-measure continuous horizontal scrolling
   const measureTimeBounds = useRef<Map<number, { startSec: number; endSec: number }>>(new Map());
@@ -1359,6 +1472,7 @@ export function ScoreViewer({
     let cancelled = false;
     setRenderError(null);
     setMeasureGeometry(undefined);
+    lastScrolledMeasureRef.current = null;
 
     const renderScore = async () => {
       try {
@@ -1420,6 +1534,23 @@ export function ScoreViewer({
     };
   }, [measureGeometry, layoutMode, onMeasureGeometryChange]);
 
+  // Zooming the keyboard can change only the height of the music viewport.
+  // Keep both staves in view even while the cursor waits on the same measure.
+  const visibleMeasure = cursorTarget?.measureIndex ?? selectedMeasureIndex;
+  useEffect(() => {
+    const scroller = scrollContainerRef.current;
+    if (!measureGeometry || !scroller || layoutMode !== "page" || visibleMeasure == null ||
+        typeof ResizeObserver === "undefined") return;
+    let height = scroller.clientHeight;
+    const observer = new ResizeObserver(() => {
+      if (height === scroller.clientHeight) return;
+      height = scroller.clientHeight;
+      rendererRef.current?.scrollToMeasure(visibleMeasure, scroller);
+    });
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [measureGeometry, layoutMode, visibleMeasure]);
+
   useEffect(() => {
     return () => {
       rendererRef.current?.dispose();
@@ -1448,6 +1579,11 @@ export function ScoreViewer({
         : null;
     rendererRef.current.highlightSelectedNote?.(selectedNote);
   }, [measureGeometry, selectedNoteUid, noteEvents]);
+
+  useEffect(() => {
+    if (!measureGeometry) return;
+    rendererRef.current?.markPracticeNotes?.(practiceStep?.expectedNotes, practiceHits);
+  }, [measureGeometry, practiceStep, practiceHits]);
 
   useEffect(() => {
     if (!measureGeometry || !rendererRef.current) return;
@@ -1744,7 +1880,7 @@ export function ScoreViewer({
         className="mb-1 flex shrink-0 items-center justify-between gap-1.5 border-b border-slate-100 pb-1 text-xs"
       >
         <div className="flex items-center gap-2 text-slate-600">
-          <span className="shrink-0 whitespace-nowrap font-semibold text-slate-800">乐谱画布</span>
+          <span className="score-heading shrink-0 whitespace-nowrap font-semibold text-slate-800">乐谱画布</span>
           <ChunkCueEditorTrigger
             motorChunks={motorChunks}
             chunkJunctions={chunkJunctions}
@@ -1776,7 +1912,7 @@ export function ScoreViewer({
             变更
           </span>
           <span className="hidden shrink-0 truncate text-[11px] text-slate-500 2xl:inline">
-            点击任意音符可编辑指法
+            {hideFingers ? "点击音符跳到对应位置" : "点击任意音符可编辑指法"}
           </span>
         </div>
 
@@ -1803,25 +1939,29 @@ export function ScoreViewer({
               aria-label="缩小乐谱"
               disabled={scoreZoom <= 0.5}
               onClick={() =>
-                setScoreZoom((z) => Math.max(0.5, Math.round((z - 0.1) * 100) / 100))
+                setScoreZoom(Math.max(0.5, Math.round((scoreZoom - 0.1) * 100) / 100))
               }
               className="rounded px-1.5 py-0.5 text-slate-700 hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
             >
               -
             </button>
-            <span
+            <button
+              type="button"
               data-testid="score-zoom-label"
-              className="min-w-[34px] text-center text-[11px] text-slate-700"
+              title="恢复自动缩放"
+              aria-label={`乐谱缩放 ${Math.round(scoreZoom * 100)}%，恢复自动缩放`}
+              onClick={() => setScoreZoom(null)}
+              className="min-w-[34px] rounded py-0.5 text-center text-[11px] text-slate-700 hover:bg-white"
             >
               {Math.round(scoreZoom * 100)}%
-            </span>
+            </button>
             <button
               type="button"
               data-testid="score-zoom-in-btn"
               aria-label="放大乐谱"
               disabled={scoreZoom >= 1.4}
               onClick={() =>
-                setScoreZoom((z) => Math.min(1.4, Math.round((z + 0.1) * 100) / 100))
+                setScoreZoom(Math.min(1.4, Math.round((scoreZoom + 0.1) * 100) / 100))
               }
               className="rounded px-1.5 py-0.5 text-slate-700 hover:bg-white disabled:cursor-not-allowed disabled:opacity-40"
             >
@@ -1864,6 +2004,22 @@ export function ScoreViewer({
             </div>
           )}
 
+          {reading && onReadingModeChange && (
+            <button type="button" data-testid="reading-fingers" className="reading-mode"
+              title="在谱面和练习提示中一同切换指法，不会修改乐谱"
+              onClick={() => onReadingModeChange(hideFingers ? "focused" : "unmarked")}>
+              {hideFingers ? "显示指法" : "隐藏指法"}
+            </button>
+          )}
+          {onReadingModeChange && (
+            <button type="button" data-testid="reading-mode" className="reading-mode"
+              aria-label={reading ? "退出专注读谱" : "专注读谱"}
+              aria-pressed={reading} onClick={() => onReadingModeChange(reading ? "normal" : "focused")}
+              title={reading ? "退出专注读谱（Esc）" : "收起键盘和工具栏，扩大读谱区域"}>
+              <StudioIcon name={reading ? "collapse" : "expand"} size={15} />
+              <span>{reading ? "退出专注" : "专注读谱"}</span>
+            </button>
+          )}
           {selectedMeasureIndex !== null && (
             <span
               data-testid="active-measure-badge"
@@ -1881,7 +2037,7 @@ export function ScoreViewer({
         onCloseInspectCluster={onCloseInspectCluster}
       />
 
-      {anchoredNotes.length > 0 && (
+      {!hideFingers && anchoredNotes.length > 0 && (
         <div
           data-testid="anchor-indicators"
           className="mb-1 flex shrink-0 items-center gap-1.5 overflow-x-auto rounded-lg border border-red-100 bg-red-50/50 px-2.5 py-0.5 text-xs"
@@ -1927,6 +2083,7 @@ export function ScoreViewer({
         <div
           ref={scrollContainerRef}
           data-testid="score-scroll-container"
+          aria-busy={!measureGeometry && !renderError}
           onWheel={markManualScroll}
           onPointerDown={markManualScroll}
           onScroll={handleContainerScroll}
@@ -1969,6 +2126,11 @@ export function ScoreViewer({
             onClick={handleSurfaceClick}
             className={layoutMode === "horizontal" ? "min-w-full cursor-pointer" : "min-w-0 flex-1 cursor-pointer"}
           />
+          {!measureGeometry && !renderError && (
+            <div className="absolute inset-x-0 top-12 text-center text-sm text-teal-800" role="status">
+              正在排版乐谱…
+            </div>
+          )}
 
           {blindCurtainActive && !blindPeeking && (
             <div

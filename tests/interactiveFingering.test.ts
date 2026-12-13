@@ -64,6 +64,24 @@ const SCORE_WITH_TIE_AND_CHORD = `<?xml version="1.0" encoding="UTF-8"?>
 </score-partwise>`;
 
 describe("Seam 3a: ScoreViewer OSMD note hit-testing & purple Diff badges", () => {
+  it("uses written beats for repeated notes after rests, including a grace note at the same beat", () => {
+    const { DOMParser } = new JSDOM("").window;
+    const doc = parseMusicXml(SCORE_WITH_TIE_AND_CHORD.replace(
+      /<note>[\s\S]*?<backup>/,
+      `<note><rest/><duration>2</duration></note>
+       <note><grace/><pitch><step>C</step><octave>4</octave></pitch></note>
+       <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note>
+       <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note>
+       <backup>`,
+    ), { DOMParser });
+    const notes = doc.noteEvents.filter(note => note.midi === 60);
+    const hit = { measureIndex: 0, midi: 60, beatOffsetInMeasure: 0.5, measureDurationWholeNotes: 1 };
+    expect(matchHitToNoteEvent(hit, notes.filter(n => !n.isGrace))?.onsetTick).toBe(2);
+    expect(matchHitToNoteEvent({ ...hit, isGrace: false }, notes)).toBe(notes[1]);
+    expect(matchHitToNoteEvent({ ...hit, isGrace: true }, notes)).toBe(notes[0]);
+    expect(matchHitToNoteEvent({ ...hit, beatOffsetInMeasure: 0.75 }, notes)).toBe(notes[2]);
+  });
+
   it("maps OSMD hit-test coordinates to exact pitched NoteEvent and TieContinuation, and renders purple Diff badges", async () => {
     const { DOMParser } = new JSDOM("").window;
     const doc = parseMusicXml(SCORE_WITH_TIE_AND_CHORD, { DOMParser });

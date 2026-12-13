@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { JSDOM } from "jsdom";
 import { parseMusicXml } from "../src/musicxml/parser";
+import { createTemporalPrior } from "../src/prior/temporal";
 import { solveFingering } from "../src/solver/solveFingering";
 import { localResolveFingering } from "../src/solver/localResolve";
 import { DEFAULT_HAND_SPAN_PROFILE, type Finger } from "../src/domain/types";
@@ -91,14 +92,15 @@ describe("Seam 1: localResolveFingering", () => {
     }
   });
 
-  it("completes phrase-mode local anchor re-solve on test-corpus/05-realworld-wuchang.musicxml in <= 20 ms", () => {
+  it.each(["classic", "temporal"])("completes %s phrase-mode local anchor re-solve on test-corpus/05-realworld-wuchang.musicxml in <= 20 ms", (mode) => {
     const { DOMParser } = new JSDOM("").window;
     const xml05 = readFileSync(
       resolve(__dirname, "../test-corpus/05-realworld-wuchang.musicxml"),
       "utf-8"
     );
     const doc = parseMusicXml(xml05, { DOMParser });
-    const initial = solveFingering(doc.onsetSlices, DEFAULT_HAND_SPAN_PROFILE);
+    const priorModel = mode === "temporal" ? createTemporalPrior(readFileSync("public/models/temporal-v1.bin")) : null;
+    const initial = solveFingering(doc.onsetSlices, DEFAULT_HAND_SPAN_PROFILE, { priorModel });
 
     const rhTarget = doc.noteEvents.find(
       (n) => !n.isTieStop && n.hand === "RH" && n.measureIndex >= 20 && n.measureIndex <= 30
@@ -112,6 +114,7 @@ describe("Seam 1: localResolveFingering", () => {
     );
     if (warmupTarget) {
       localResolveFingering({
+        priorModel,
         onsetSlices: doc.onsetSlices,
         priorFingerByNoteUid: initial.fingerByNoteUid,
         targetNoteUid: warmupTarget.noteUid,
@@ -123,6 +126,7 @@ describe("Seam 1: localResolveFingering", () => {
 
     const t0 = performance.now();
     const updated = localResolveFingering({
+      priorModel,
       onsetSlices: doc.onsetSlices,
       priorFingerByNoteUid: initial.fingerByNoteUid,
       targetNoteUid: rhTarget.noteUid,
@@ -132,6 +136,7 @@ describe("Seam 1: localResolveFingering", () => {
     });
     const elapsedMs = performance.now() - t0;
 
+    expect(updated.priorUsed).toBe(priorModel ? true : undefined);
     expect(updated.fingerByNoteUid[rhTarget.noteUid]).toBe(overrideFinger);
     expect(elapsedMs).toBeLessThanOrEqual(perfBudget(20));
     expect(updated.solveTimeMs).toBeLessThanOrEqual(perfBudget(20));

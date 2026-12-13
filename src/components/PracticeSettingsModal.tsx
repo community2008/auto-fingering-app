@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { DEFAULT_PRIOR_MODE, defaultStrength, isBundledPriorDisabled } from "../prior/types";
 import {
   DEFAULT_PIANO_TIMBRE,
   PIANO_TIMBRE_PRESETS,
@@ -164,8 +165,8 @@ export function PracticeSettingsModal({
   showPianoOverhead = true,
   showFullPalm = true,
   handSpanProfile,
-  priorMode = "model-assist",
-  priorLambda = 0.85,
+  priorMode = DEFAULT_PRIOR_MODE,
+  priorLambda = defaultStrength(priorMode),
   priorLoading = false,
   priorProgress = null,
   priorFallbackReason = null,
@@ -290,7 +291,7 @@ export function PracticeSettingsModal({
               <div>
                 <div className="font-semibold text-slate-800">MIDI 本地发声</div>
                 <p className="mt-0.5 text-[11px] text-slate-500">
-                  将外接硬件 MIDI 键盘的 NoteOn/NoteOff 事件路由到浏览器电钢/钢琴音源。若使用自带扬声器的电钢琴练习，建议保持关闭。
+                  使用浏览器音源播放 MIDI 输入。进入等待模式时默认关闭，此时也控制虚拟键盘和电脑键盘的按键声。电钢琴自带扬声器时可保持关闭。
                 </p>
               </div>
             </label>
@@ -890,7 +891,9 @@ export function PracticeSettingsModal({
                     <div>
                       <div className="font-semibold text-slate-800">指法风格</div>
                       <div className="text-[11px] text-slate-500">
-                        模型辅助仅在物理合规候选间作软先验重排，P0 物理跨度与锚点保持一票否决
+                        {isBundledPriorDisabled()
+                          ? "此版本未内置模型。使用 Lumikey 需提供权重地址。"
+                          : "三种方式都在本机计算，保留可行的锁指并检查跨度。"}
                       </div>
                     </div>
                     <div
@@ -899,53 +902,43 @@ export function PracticeSettingsModal({
                       role="group"
                       aria-label="指法风格"
                     >
-                      <button
-                        type="button"
-                        data-testid="prior-mode-classic-btn"
-                        aria-pressed={priorMode === "classic"}
-                        onClick={() => onChangePriorMode("classic")}
-                        className={`rounded-md px-2.5 py-1 transition ${
-                          priorMode === "classic"
-                            ? "bg-slate-900 text-white shadow-xs"
-                            : "text-slate-600 hover:text-slate-900"
-                        }`}
-                      >
-                        经典
-                      </button>
-                      <button
-                        type="button"
-                        data-testid="prior-mode-assist-btn"
-                        aria-pressed={priorMode === "model-assist"}
-                        onClick={() => onChangePriorMode("model-assist")}
-                        className={`rounded-md px-2.5 py-1 transition ${
-                          priorMode === "model-assist"
-                            ? "bg-slate-900 text-white shadow-xs"
-                            : "text-slate-600 hover:text-slate-900"
-                        }`}
-                      >
-                        模型辅助(Beta)
-                      </button>
+                      {([
+                        ["temporal", "temporal", "轻量网络"],
+                        ["model-assist", "assist", "Lumikey"],
+                        ["classic", "classic", "经典"],
+                      ] as const).filter(([mode]) => mode !== "temporal" || !isBundledPriorDisabled()).map(([mode, testName, label]) => (
+                        <button key={mode} type="button"
+                          data-testid={`prior-mode-${testName}-btn`}
+                          aria-pressed={priorMode === mode}
+                          onClick={() => onChangePriorMode(mode)}
+                          className={`rounded-md px-2.5 py-1.5 transition ${
+                            priorMode === mode ? "bg-teal-700 text-white shadow-xs" : "text-slate-600 hover:bg-slate-100"
+                          }`}
+                        >{label}</button>
+                      ))}
                     </div>
                   </div>
 
-                  {priorMode === "model-assist" && (
+                  {priorMode !== "classic" && (
                     <div
                       data-testid="prior-assist-controls"
                       className="space-y-2 rounded-lg border border-slate-200 bg-white p-2.5"
                     >
+                      <p className="text-xs text-slate-600">
+                        {priorMode === "temporal"
+                          ? "轻量网络同时参考前后音符，适合长曲和反复修改指法。首次载入约 120 KB。"
+                          : "Lumikey 根据先前的手指位置预测下一个音，长曲计算较慢。首次载入约 790 KB。"}
+                      </p>
                       <div className="flex items-center justify-between">
                         <label htmlFor="prior-lambda-slider" className="font-medium text-slate-900">
-                          模型先验强度 (λ)
+                          模型影响程度
                         </label>
                         <span
                           data-testid="prior-lambda-label"
                           className="text-[11px] font-semibold text-slate-700"
                         >
-                          {priorLambda <= 0.5
-                            ? "轻度辅助"
-                            : priorLambda <= 1.1
-                              ? "辅助(默认)"
-                              : "模型主导"}{" "}
+                          {priorLambda === defaultStrength(priorMode) ? "默认" :
+                            priorLambda < defaultStrength(priorMode) ? "较弱" : "较强"}{" "}
                           · λ={priorLambda.toFixed(2)}
                         </span>
                       </div>
@@ -963,13 +956,13 @@ export function PracticeSettingsModal({
                         className="w-full accent-blue-600"
                       />
 
-                      {(priorLoading || priorProgress) && (
+                      {!priorFallbackReason && (priorLoading || priorProgress) && (
                         <div
                           data-testid="prior-download-progress"
                           className="text-[11px] text-slate-600"
                         >
                           {priorLoading
-                            ? `正在加载预训练指法先验权重 (~0.8 MB)... ${
+                            ? `正在加载指法模型… ${
                                 priorProgress && priorProgress.totalBytes > 0
                                   ? `${Math.round(
                                       (priorProgress.loadedBytes / priorProgress.totalBytes) * 100
@@ -979,7 +972,7 @@ export function PracticeSettingsModal({
                                   : ""
                               }`
                             : priorProgress
-                              ? `预训练指法先验已就绪 (${Math.round(
+                              ? `指法模型已就绪 (${Math.round(
                                   priorProgress.totalBytes / 1024
                                 )} KB)`
                               : null}
@@ -991,17 +984,17 @@ export function PracticeSettingsModal({
                           data-testid="prior-fallback-alert"
                           className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800"
                         >
-                          模型先验加载失败，已静默回退至经典启发式求解：{priorFallbackReason}
+                          已切换为经典算法。{priorFallbackReason}
                         </div>
                       )}
 
-                      {onChangeCustomModelBaseUrl && (
+                      {priorMode === "model-assist" && onChangeCustomModelBaseUrl && (
                         <div className="pt-1">
                           <label
                             htmlFor="prior-custom-url-input"
                             className="block text-[11px] font-medium text-slate-600"
                           >
-                            自定义模型权重地址（可选，留空使用内置权重）
+                            {isBundledPriorDisabled() ? "Lumikey 模型权重地址" : "自定义模型权重地址（可选，留空使用内置权重）"}
                           </label>
                           <input
                             id="prior-custom-url-input"

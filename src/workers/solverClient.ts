@@ -55,6 +55,7 @@ export interface SolverClient {
   ): Promise<SolveResult>;
   resolveLocal?(input: LocalResolveClientInput): Promise<SolveResult>;
   preloadPrior?(options?: {
+    priorMode?: Exclude<PriorMode, "classic">;
     customModelBaseUrl?: string;
     onProgress?: (progress: PriorLoadProgress) => void;
   }): Promise<void>;
@@ -201,6 +202,7 @@ export function createSolverClient(
         (requestId) => ({
           type: "load-prior",
           requestId,
+          priorMode: options?.priorMode,
           onsetSlices: [],
           profile: { preset: "M", avoidThumbOnBlack: true, preferStablePosition: false },
           ...(options?.customModelBaseUrl

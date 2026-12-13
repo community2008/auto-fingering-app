@@ -1,16 +1,20 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { usePianoKeys } from "../hooks/usePianoKeys";
+import type { TypingRange } from "../hooks/useStudioKeyboardShortcuts";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PlaybackFrame } from "../audio/playbackEngine";
 import {
   DEFAULT_HAND_SPAN_PROFILE,
   type Hand,
   type HandSpanProfile,
   type PracticeMode,
+  type PracticeStep,
   type ScoreDocument,
   type SolveResult,
   type TransitionCue,
   type WaitingResetReason,
 } from "../domain/types";
 import type { BridgeHandPositionPreview } from "../guided/bridgeWindow";
+import { QWERTY_TO_MIDI } from "../midi/webMidi";
 import { isBlackKey, midiToPitchLabel } from "../solver/keyboard";
 import { whiteKeyIndexToMidi } from "./dualTrackModel";
 import {
@@ -19,8 +23,8 @@ import {
   PIANO_WHITE_KEY_COUNT,
   buildHandPostureIndex,
   computeDualHandPostureFrameAtTime,
+  graceNoteFrame,
   midiToWhiteUnitX,
-  type DualHandPostureFrame,
   type HandPosture,
 } from "./handPostureModel";
 
@@ -50,6 +54,11 @@ export interface UnifiedPiano88Props {
   handSpanProfile?: HandSpanProfile;
   playbackFrame?: PlaybackFrame | null;
   practiceMode?: PracticeMode;
+  practiceGuide?: ReactNode;
+  practiceStep?: PracticeStep;
+  typingRange?: TypingRange;
+  waitingSound?: boolean;
+  onToggleWaitingSound?: () => void;
   showOverhead?: boolean;
   showFullPalm?: boolean;
   /** When true (L2/L3 or hide-keyboard-early), hides target highlights, hand skeleton, and overhead lanes, keeping calm key-press echo only. */
@@ -79,6 +88,7 @@ const SVG_W = PIANO_WHITE_KEY_COUNT * WHITE_KEY_W; // 1248
 const RH_LANE_Y = 6;
 const LH_LANE_Y = 25;
 const FALLBOARD_Y = PIANO_KEYS_Y - 4;
+const ZOOM_OVERHEAD_TOP = FALLBOARD_Y - LH_LANE_Y - 21;
 const KEYS_Y = PIANO_KEYS_Y;
 const SVG_BOTTOM_Y = PIANO_KEYBED_BOTTOM_Y + 2;
 
@@ -281,6 +291,11 @@ export function UnifiedPiano88({
   handSpanProfile = DEFAULT_HAND_SPAN_PROFILE,
   playbackFrame = null,
   practiceMode = "both",
+  practiceGuide,
+  practiceStep,
+  typingRange,
+  waitingSound,
+  onToggleWaitingSound,
   showOverhead = true,
   showFullPalm = true,
   scaffoldingHideTargets = false,
@@ -301,9 +316,7 @@ export function UnifiedPiano88({
 }: UnifiedPiano88Props) {
   const dimRh = practiceMode === "lh-only";
   const dimLh = practiceMode === "rh-only";
-  const [auditionMidi, setAuditionMidi] = useState<number | null>(null);
-  const pointerDownMidisRef = useRef<Set<number>>(new Set());
-  const pointerReleaseTimerRef = useRef<number | null>(null);
+  const keys = usePianoKeys({ onVirtualNoteOn, onVirtualNoteOff, onAuditionMidi });
 
   const postureIndex = useMemo(() => {
     if (!scoreDoc || !solveResult || scoreDoc.onsetSlices.length === 0) return null;
@@ -312,16 +325,28 @@ export function UnifiedPiano88({
 
   const [skin, setSkin] = useState(false);
   const [zoom, setZoom] = useState(false);
+  const [showTypingKeys, setShowTypingKeys] = useState(false);
+  const showLayout = showTypingKeys && !scaffoldingHideTargets && (!scoreDoc || Boolean(typingRange && practiceGuide));
+  const transpose = typingRange?.transpose ?? 0;
+  const typingKeys = useMemo(() => {
+    const labels = new Map<number, string>();
+    if (showLayout) {
+      for (const [letter, base] of Object.entries(QWERTY_TO_MIDI)) {
+        const midi = base + transpose;
+        if (midi >= PIANO_MIN_MIDI && midi <= PIANO_MAX_MIDI) labels.set(midi, letter.toUpperCase());
+      }
+    }
+    return labels;
+  }, [showLayout, transpose]);
+  const typingToggle = {
+    "data-testid": "typing-labels",
+    "aria-pressed": showTypingKeys,
+    "aria-label": "显示电脑键位",
+    title: "在琴键上显示对应的电脑键位",
+    onClick: () => setShowTypingKeys(value => !value),
+  };
   const enlarged = zoom && scoreDoc !== null && !scaffoldingHideTargets;
   const scroll = useRef<HTMLDivElement>(null);
-  const displayFrame = useMemo<DualHandPostureFrame>(() => {
-    const slice =
-      postureIndex?.scoreDoc.onsetSlices[postureIndex.sliceIndexById.get(selectedSliceId ?? "") ?? 0];
-    const time =
-      playbackFrame?.scoreSec ??
-      (slice ? slice.onsetSec + Math.min(0.04, ...slice.notes.map((n) => n.durationSec / 2)) : 0);
-    return computeDualHandPostureFrameAtTime(postureIndex, time, handSpanProfile.preset);
-  }, [playbackFrame?.scoreSec, postureIndex, selectedSliceId, handSpanProfile.preset]);
   const motion = useMemo(
     () =>
       postureIndex && !scaffoldingHideTargets
@@ -329,35 +354,54 @@ export function UnifiedPiano88({
         : null,
     [postureIndex, scaffoldingHideTargets]
   );
-  const physical = useMemo(() => {
-    if (!motion) return null;
-    const world = motion.at(displayFrame.scoreSec);
-    return { world, check: motion.check(displayFrame.scoreSec, world) };
-  }, [motion, displayFrame.scoreSec]);
+  const { displayFrame, physical } = useMemo(() => {
+    if (practiceStep && postureIndex) {
+      if (practiceStep.isGrace) return { displayFrame: graceNoteFrame(postureIndex, practiceStep), physical: null };
+      const duration = Math.min(practiceStep.expectedDurationSec, ...practiceStep.expectedNotes.map(n => n.durationSec));
+      const still = motion?.practiceFrame(practiceStep.onsetSec, duration);
+      return {
+        displayFrame: computeDualHandPostureFrameAtTime(postureIndex, still?.time ?? practiceStep.onsetSec),
+        physical: still,
+      };
+    }
+    const slice =
+      postureIndex?.scoreDoc.onsetSlices[postureIndex.sliceIndexById.get(selectedSliceId ?? "") ?? 0];
+    const time = playbackFrame?.scoreSec ??
+      (slice ? slice.onsetSec + Math.min(0.04, ...slice.notes.map((n) => n.durationSec / 2)) : 0);
+    const displayFrame = computeDualHandPostureFrameAtTime(postureIndex, time, handSpanProfile.preset);
+    const world = motion?.at(time);
+    return { displayFrame, physical: motion && world ? { world, check: motion.check(time, world) } : null };
+  }, [practiceStep, playbackFrame?.scoreSec, postureIndex, selectedSliceId, handSpanProfile.preset, motion]);
   const check = physical?.check;
   const badges = contactBadges(displayFrame, physical?.world, check?.invalidHands);
   const dim = { LH: dimLh, RH: dimRh };
   const keyDepth = (midi: number) =>
     physical && !physical.check.extra.includes(midi) ? physical.world.keys[midi - 21].depth : 0;
-  // Keep the zoom centered on the notes selected when the user zoomed in.
-  const [zoomCenter, setZoomCenter] = useState(SVG_W / 2);
-  const toggleZoom = () => {
-    const xs = badges.map(b => b.x);
-    setZoomCenter(xs.length ? (Math.min(...xs) + Math.max(...xs)) / 2 : SVG_W / 2);
-    setZoom(value => !value);
-  };
+  // Recenter on zoom or resize, then follow only when an expected key leaves view.
+  const targetXs = (practiceStep?.expectedMidis ?? Array.from(displayFrame.activeKeyHighlights.keys()))
+    .map(midi => midiToWhiteUnitX(midi) / PIANO_WHITE_KEY_COUNT);
+  const left = targetXs.length ? Math.min(...targetXs) : 0.5;
+  const right = targetXs.length ? Math.max(...targetXs) : 0.5;
+  const targetCenter = useRef(0.5);
+  targetCenter.current = (left + right) / 2;
   useLayoutEffect(() => {
     const box = scroll.current;
     if (!box || !enlarged) return;
-    const center = () => {
-      box.scrollLeft = (box.scrollWidth * zoomCenter) / SVG_W - box.clientWidth / 2;
-    };
+    const center = () => { box.scrollLeft = box.scrollWidth * targetCenter.current - box.clientWidth / 2; };
     center();
     if (typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(center);
     observer.observe(box);
     return () => observer.disconnect();
-  }, [enlarged, zoomCenter]);
+  }, [enlarged, scoreDoc]);
+  useLayoutEffect(() => {
+    const box = scroll.current;
+    if (!box || !enlarged || !targetXs.length) return;
+    if (left * box.scrollWidth < box.scrollLeft + 24 ||
+        right * box.scrollWidth > box.scrollLeft + box.clientWidth - 24) {
+      box.scrollLeft = box.scrollWidth * targetCenter.current - box.clientWidth / 2;
+    }
+  }, [enlarged, left, right, targetXs.length]);
 
   // Precompute fixed physical 88-key layout (52 white + 36 black)
   const keysLayout = useMemo(() => {
@@ -389,44 +433,8 @@ export function UnifiedPiano88({
   const rhHandPos = displayFrame.rh.handPosition;
   const lhHandPos = displayFrame.lh.handPosition;
 
-  const handleKeyPress = (midi: number) => {
-    // If pointerDown already triggered this note and pointerUp released it, avoid duplicate click firing
-    if (pointerDownMidisRef.current.has(midi)) {
-      pointerDownMidisRef.current.delete(midi);
-      return;
-    }
-    if (pointerReleaseTimerRef.current !== null) {
-      window.clearTimeout(pointerReleaseTimerRef.current);
-      pointerReleaseTimerRef.current = null;
-    }
-    setAuditionMidi(midi);
-    onVirtualNoteOn?.(midi, 96);
-    onAuditionMidi?.(midi);
-    pointerReleaseTimerRef.current = window.setTimeout(() => {
-      pointerReleaseTimerRef.current = null;
-      setAuditionMidi((prev) => (prev === midi ? null : prev));
-      onVirtualNoteOff?.(midi);
-    }, 180);
-  };
-
-  const handleKeyPointerDown = (midi: number) => {
-    if (pointerReleaseTimerRef.current !== null) {
-      window.clearTimeout(pointerReleaseTimerRef.current);
-      pointerReleaseTimerRef.current = null;
-    }
-    pointerDownMidisRef.current.add(midi);
-    setAuditionMidi(midi);
-    onVirtualNoteOn?.(midi, 96);
-    onAuditionMidi?.(midi);
-  };
-
-  const handleKeyPointerUp = (midi: number) => {
-    if (!pointerDownMidisRef.current.has(midi)) return;
-    setAuditionMidi((prev) => (prev === midi ? null : prev));
-    onVirtualNoteOff?.(midi);
-  };
-
-  const viewBoxTop = !scoreDoc || scaffoldingHideTargets ? FALLBOARD_Y : showOverhead ? -62 : -16;
+  const overheadTop = enlarged ? ZOOM_OVERHEAD_TOP : -62;
+  const viewBoxTop = !scoreDoc || scaffoldingHideTargets ? FALLBOARD_Y : showOverhead ? overheadTop : enlarged ? FALLBOARD_Y : -16;
   const viewBoxBottom = scoreDoc && showFullPalm && !scaffoldingHideTargets ? PIANO_SVG_H : SVG_BOTTOM_Y;
   const viewBoxHeight = viewBoxBottom - viewBoxTop;
   const showUpcomingPreview = !playbackFrame && !scaffoldingHideTargets;
@@ -440,7 +448,7 @@ export function UnifiedPiano88({
         showFullPalm && !scaffoldingHideTargets ? "pb-1" : "pb-0"
       }`}
     >
-      <div className="mx-auto max-w-[1600px]">
+      <div className="mx-auto max-w-[1600px]" data-step-guide={Boolean(practiceGuide) || undefined}>
         {!scoreDoc ? (
           <div className="keyboard-intro">
             <h2 className="welcome-heading">
@@ -448,6 +456,9 @@ export function UnifiedPiano88({
             </h2>
             <p>
               点击琴键或按 <kbd>Z–M</kbd> / <kbd>Q–I</kbd> 试听
+              <button type="button" className="typing-labels" {...typingToggle}>
+                {showTypingKeys ? "隐藏键位" : "显示键位"}
+              </button>
             </p>
             {sustainPedalPressed && (
               <span data-testid="midi-sustain-indicator" className="text-xs text-amber-800">延音踏板</span>
@@ -465,7 +476,7 @@ export function UnifiedPiano88({
                   <button
                     type="button"
                     data-testid="piano-zoom"
-                    onClick={toggleZoom}
+                    onClick={() => setZoom(!enlarged)}
                     aria-pressed={enlarged}
                     className="shrink-0 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
                   >
@@ -480,13 +491,20 @@ export function UnifiedPiano88({
                   >
                     {skin ? "双色手型" : "自然肤色"}
                   </button>
+                  {onToggleWaitingSound && (
+                    <button type="button" className="waiting-sound" data-testid="waiting-sound"
+                      aria-pressed={waitingSound} onClick={onToggleWaitingSound}
+                      title="等待模式下，用浏览器为虚拟键盘、电脑键盘和 MIDI 按键发声">
+                      按键发声{waitingSound ? "开" : "关"}
+                    </button>
+                  )}
                   {check && check.invalidHands.size > 0 && (
                     <span
                       data-testid="simulation-unavailable"
                       data-hidden-hands={[...check.hiddenHands].join(" ")}
                       className="shrink-0 text-[11px] text-amber-800"
                     >
-                      {[...check.invalidHands]
+                      手型模拟 · {[...check.invalidHands]
                         .map(
                           (hand) =>
                             (hand === "LH" ? "左手" : "右手") +
@@ -494,13 +512,15 @@ export function UnifiedPiano88({
                               ? "琶音顺序未定"
                               : check.hiddenHands.has(hand)
                                 ? "仅示目标"
-                                : "触键时间有偏差")
+                                : "触键时序近似")
                         )
                         .join("、")}
                     </span>
                   )}
                 </>
               )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
               {scaffoldingHideTargets ? (
                 <span
                   data-testid="piano-scaffolding-hidden-badge"
@@ -524,7 +544,19 @@ export function UnifiedPiano88({
                       ? `${midiToPitchLabel(whiteKeyIndexToMidi(Math.min(rhHandPos.thumbKey, rhHandPos.pinkyKey)))}–${midiToPitchLabel(whiteKeyIndexToMidi(Math.max(rhHandPos.thumbKey, rhHandPos.pinkyKey)))}`
                       : "休止"}
                   </span>
-                  {selectedSlice && (
+                  {typingRange && practiceGuide && (
+                    <div className="typing-range" title="电脑键盘 Z–M / Q–I 弹奏，按 [ 或 ] 切换八度">
+                      <button type="button" aria-label="电脑键盘降低八度" aria-keyshortcuts="[" data-testid="typing-down"
+                        disabled={typingRange.lowMidi === PIANO_MIN_MIDI} onClick={() => typingRange.shift(-1)}>−</button>
+                      <button className="typing-labels" type="button" {...typingToggle}>
+                        电脑键位<br/>
+                        <span aria-live="polite">{midiToPitchLabel(typingRange.lowMidi)}–{midiToPitchLabel(typingRange.highMidi)}</span>
+                      </button>
+                      <button type="button" aria-label="电脑键盘升高八度" aria-keyshortcuts="]" data-testid="typing-up"
+                        disabled={typingRange.highMidi === PIANO_MAX_MIDI} onClick={() => typingRange.shift(1)}>+</button>
+                    </div>
+                  )}
+                  {selectedSlice && !practiceGuide && (
                     <span
                       data-testid="piano-slice-summary"
                       className="max-w-[180px] truncate text-[11px] text-slate-500 lg:max-w-[280px]"
@@ -536,9 +568,6 @@ export function UnifiedPiano88({
                   )}
                 </>
               )}
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
               {waitingIsHolding && (
                 <span
                   data-testid="waiting-hold-progress-badge"
@@ -580,11 +609,12 @@ export function UnifiedPiano88({
               <span className="hidden whitespace-nowrap text-[11px] text-slate-400 2xl:inline">
                 点击琴键或按 Z–M / Q–I 键试听
               </span>
-              {slices.length > 0 && (
+              {slices.length > 0 && !practiceGuide && (
                 <>
                   <span className="ml-1 text-[11px] text-slate-500">
                     切片 {currentIdx + 1}/{slices.length}
                   </span>
+                  {onSelectSlice && <>
                   <button
                     type="button"
                     data-testid="slice-prev-btn"
@@ -611,12 +641,13 @@ export function UnifiedPiano88({
                   >
                     下一步
                   </button>
+                  </>}
                 </>
               )}
             </div>
           </div>
         )}
-        <div ref={scroll} className="keyboard-scroll overflow-x-auto">
+        <div ref={scroll} className="keyboard-scroll overflow-x-auto" data-enlarged={enlarged || undefined}>
           {bridgeHandPreview && !scaffoldingHideTargets && (
             <div
               data-testid="bridge-hand-position-preview"
@@ -654,11 +685,12 @@ export function UnifiedPiano88({
             height={viewBoxHeight}
             viewBox={`0 ${viewBoxTop} ${SVG_W} ${viewBoxHeight}`}
             preserveAspectRatio="xMidYMid meet"
+            style={enlarged ? { width: `min(1800px, 180dvh, ${31 * SVG_W / viewBoxHeight}dvh)` } : undefined}
             className={
               !scoreDoc
                 ? "block h-auto w-full select-none"
                 : enlarged
-                  ? "block h-auto w-[min(1800px,180dvh)] min-w-full max-w-none select-none"
+                  ? "mx-auto block h-auto max-w-none select-none"
                   : `mx-auto block h-auto w-full select-none ${
                       showOverhead && !scaffoldingHideTargets
                         ? "max-h-[min(260px,24dvh)] xl:max-h-[min(260px,27dvh)]"
@@ -705,7 +737,7 @@ export function UnifiedPiano88({
 
             {/* Overhead Dual Lanes: RH Top, LH Bottom */}
             {showOverhead && !scaffoldingHideTargets && (
-              <g transform="translate(0 -62)">
+              <g transform={`translate(0 ${overheadTop})`}>
                 <OverheadHandLane
                   posture={displayFrame.rh}
                   laneY={RH_LANE_Y}
@@ -731,7 +763,7 @@ export function UnifiedPiano88({
                   ? undefined
                   : displayFrame.activeKeyHighlights.get(midi);
                 const isPressed = Boolean(pressedMidis?.has(midi));
-                const isAudition = auditionMidi === midi || isPressed;
+                const isAudition = keys.sounding.has(midi) || isPressed;
                 const isWrong = wrongMidis?.has(midi) ?? false;
                 const isHit = scaffoldingHideTargets ? false : (hitMidis?.has(midi) ?? false);
                 const isAccompanimentOnly = Boolean(
@@ -780,15 +812,7 @@ export function UnifiedPiano88({
                     data-hit-note={isHit ? "true" : undefined}
                     data-accompaniment-dimmed={isAccompanimentOnly ? "true" : undefined}
                     data-key-pressed={isPressed ? "true" : undefined}
-                    onMouseDown={() => handleKeyPointerDown(midi)}
-                    onMouseUp={() => handleKeyPointerUp(midi)}
-                    onMouseLeave={() => {
-                      if (pointerDownMidisRef.current.has(midi)) {
-                        handleKeyPointerUp(midi);
-                        pointerDownMidisRef.current.delete(midi);
-                      }
-                    }}
-                    onClick={() => handleKeyPress(midi)}
+                    {...keys.handlers(midi)}
                     className="cursor-pointer"
                   >
                     <rect
@@ -871,7 +895,7 @@ export function UnifiedPiano88({
                   ? undefined
                   : displayFrame.activeKeyHighlights.get(midi);
                 const isPressed = Boolean(pressedMidis?.has(midi));
-                const isAudition = auditionMidi === midi || isPressed;
+                const isAudition = keys.sounding.has(midi) || isPressed;
                 const isWrong = wrongMidis?.has(midi) ?? false;
                 const isHit = scaffoldingHideTargets ? false : (hitMidis?.has(midi) ?? false);
                 const isAccompanimentOnly = Boolean(
@@ -917,15 +941,7 @@ export function UnifiedPiano88({
                     data-hit-note={isHit ? "true" : undefined}
                     data-accompaniment-dimmed={isAccompanimentOnly ? "true" : undefined}
                     data-key-pressed={isPressed ? "true" : undefined}
-                    onMouseDown={() => handleKeyPointerDown(midi)}
-                    onMouseUp={() => handleKeyPointerUp(midi)}
-                    onMouseLeave={() => {
-                      if (pointerDownMidisRef.current.has(midi)) {
-                        handleKeyPointerUp(midi);
-                        pointerDownMidisRef.current.delete(midi);
-                      }
-                    }}
-                    onClick={() => handleKeyPress(midi)}
+                    {...keys.handlers(midi)}
                     className="cursor-pointer"
                   >
                     <rect
@@ -1003,7 +1019,7 @@ export function UnifiedPiano88({
             <g pointerEvents="none" fontSize={scoreDoc ? 8 : 10} fill="#42556a" textAnchor="middle">
               {keysLayout.whites.map(
                 ({ midi, x, label }) =>
-                  label &&
+                  label && !typingKeys.has(midi) &&
                   (scaffoldingHideTargets || !displayFrame.activeKeyHighlights.has(midi)) && (
                     <text key={midi} x={x + WHITE_KEY_W / 2} y={KEYS_Y + WHITE_KEY_H - 6}>
                       {label}
@@ -1011,6 +1027,21 @@ export function UnifiedPiano88({
                   )
               )}
             </g>
+            {showLayout && (
+              <g data-layer="typing-keys" pointerEvents="none" textAnchor="middle" fontWeight="600" aria-hidden="true">
+                {Array.from(typingKeys, ([midi, letter]) => {
+                  const black = isBlackKey(midi);
+                  return (
+                    <text key={midi} data-testid={`typing-key-${midi}`}
+                      x={midiToWhiteUnitX(midi) * WHITE_KEY_W}
+                      y={KEYS_Y + (black ? 22 : WHITE_KEY_H - 8)}
+                      fill={black ? "#fff" : "#152d36"} fontSize={black ? 12 : 14}
+                      paintOrder="stroke" stroke={black ? "#16282d" : "#fff"} strokeWidth={2}
+                    >{letter}</text>
+                  );
+                })}
+              </g>
+            )}
             {showUpcomingPreview && <UpcomingMarkers frame={displayFrame} dim={dim} />}
             {!scaffoldingHideTargets && <FingerLabels badges={badges} dim={dim} />}
 
@@ -1075,7 +1106,8 @@ export function UnifiedPiano88({
             )}
           </svg>
         </div>
-        {!scaffoldingHideTargets && badges.length > 0 && (
+        {practiceGuide}
+        {!practiceGuide && !scaffoldingHideTargets && badges.length > 0 && (
           <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 py-0.5 text-[11px] text-slate-600">
             {(["LH", "RH"] as const).map((hand) => {
               const entries = badges.filter((b) => b.hand === hand);

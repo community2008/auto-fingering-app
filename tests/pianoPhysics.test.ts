@@ -16,6 +16,29 @@ function motion(rh: Stroke[], lh: Stroke[] = [], preset: SpanPreset = "M") {
 }
 
 describe("articulated piano simulation", () => {
+  it("freezes a real contact before the finger lifts for a fast repeat, without retiming playback", () => {
+    const play = motion([note(60, 1, 0.3, 0.38), note(60, 1, 0.38, 0.6)]);
+    const release = play.at(0.34).keys[39].depth;
+    expect(play.check(0.34, play.at(0.34)).missing).toHaveLength(1);
+    const still = play.practiceFrame(0.3, 0.08);
+    expect(still.time).toBeGreaterThanOrEqual(0.3);
+    expect(still.time).toBeLessThan(0.34);
+    expect(still.check.invalidHands.size).toBe(0);
+    expect(still.world.keys[39].depth).toBeGreaterThanOrEqual(0.6 * travel(false));
+    expect(play.at(0.34).keys[39].depth).toBeCloseTo(release, 8);
+    expect(play.practiceFrame(0.3, 0.08).time).toBe(still.time);
+  });
+
+  it("keeps the reference frame when the grip is stable or the roll is ambiguous", () => {
+    const held = motion([note(60, 1, 0.1, 0.5)]);
+    expect(held.practiceFrame(0.1, 0.4).time).toBeCloseTo(0.14);
+    const roll = motion([note(60, 1, 0, 0.2), { ...note(76, 5, 0.2, 0.6), ambiguous: true }]);
+    const still = roll.practiceFrame(0.2, 0.4);
+    expect(still.time).toBeCloseTo(0.24);
+    expect(still.check.unorderedHands).toEqual(new Set(["RH"]));
+    expect(still.check.hiddenHands).toEqual(new Set(["RH"]));
+  });
+
   it.each(["S", "M", "L"] as const)(
     "keeps the middle phalanx open and the striking pad nearly vertical (%s)",
     (preset) => {

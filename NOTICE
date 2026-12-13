@@ -6,7 +6,15 @@ Auto-Fingering project (https://github.com/sunstrikes/auto-fingering).
 
 ---
 
-Third-Party Notices (Optional Pretrained Fingering Prior)
+Local temporal model (public/models/temporal-v1.bin)
+
+The project trains these weights from selected CC0-1.0 scores in the Mutopia Project,
+with additional weak labels from this project's classic fingering solver.
+https://github.com/MutopiaProject/MutopiaProject/tree/af5f362f7544c78691b66f72d1529ffa68c7e6cb/ftp
+See scripts/fingering/sources.tsv for the exact splits and docs/practice-and-fingering.md
+for provenance and reproduction. No training scores are bundled with the weights.
+
+Third-Party Notices (optional Lumikey model)
 
 1. @lumikey/piano-fingering-model (v0.3.0)
    Source: https://github.com/lumikey/piano-fingering-model
@@ -24,4 +32,4 @@ Third-Party Notices (Optional Pretrained Fingering Prior)
    redistributed in this repository. Because upstream has not formally clarified whether the
    derived model weights are subject to PIG dataset terms, the pretrained prior can be disabled
    or unbundled at build time via `VITE_BUNDLE_PRIOR=0` (or pointed to a user-supplied model URL).
-   See `docs/adr/0003-pretrained-fingering-prior.md` for details.
+   This flag excludes both model families from the build. See docs/practice-and-fingering.md.

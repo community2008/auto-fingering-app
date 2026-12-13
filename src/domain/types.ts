@@ -33,6 +33,8 @@ export interface NoteEvent {
   onsetSec: number;
   durationSec: number;
   midi: number;
+  /** MusicXML spelling for display, e.g. F♯4 rather than the MIDI fallback G♭4. */
+  writtenPitch?: string;
   hand: Hand;
   /** Source staff/part hand before any whole-score hand inference. */
   writtenHand?: Hand;
@@ -91,6 +93,8 @@ export interface TransitionCue {
   severity: "info" | "warn" | "danger";
   cost: number;
   label: string;
+  /** A stationary grip, a held contact and a rapid leap need different advice. */
+  spanContext?: "held" | "release" | "successive";
 }
 
 export interface HandPosition {
@@ -298,7 +302,10 @@ export type PracticeMode = "both" | "rh-only" | "lh-only";
 export type WaitingResetReason = "wrong-note" | "early-release" | null;
 
 export interface PracticeStep {
+  /** Dense cursor position for this hand and grace-note selection. */
   stepIndex: number;
+  /** Stable onset position before practice filters, for cross-mode statistics. */
+  scoreStepIndex?: number;
   onsetTick: number;
   onsetSec: number;
   measureIndex: number;

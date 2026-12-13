@@ -102,7 +102,16 @@ interface MeasurePassProgress {
   lastPassHesitated: boolean;
 }
 
+export interface PracticePassSummary {
+  steps: number;
+  cleanSteps: number;
+  retryMeasureIndex: number | null;
+}
+
 export interface PracticeAnalyticsState {
+  passSteps: number;
+  passCleanSteps: number;
+  lastPass: PracticePassSummary | null;
   currentPassIndex: number;
   completedPasses: number;
   totalStepsCompleted: number;
@@ -121,6 +130,9 @@ export interface PracticeAnalyticsState {
 export function createPracticeAnalyticsState(): PracticeAnalyticsState {
   return {
     currentPassIndex: 0,
+    passSteps: 0,
+    passCleanSteps: 0,
+    lastPass: null,
     completedPasses: 0,
     totalStepsCompleted: 0,
     firstTryCleanSteps: 0,
@@ -141,6 +153,9 @@ export function resetCurrentPracticePass(analytics: PracticeAnalyticsState): Pra
   return {
     ...analytics,
     currentPassIndex: analytics.currentPassIndex + 1,
+    passSteps: 0,
+    passCleanSteps: 0,
+    lastPass: null,
     currentStepHadFaultInPass: false,
     currentPassFaultSteps: new Set<number>(),
     currentPassMeasuresTouched: new Set<number>(),
@@ -202,11 +217,14 @@ export function recordPracticeStepFault(
 ): PracticeAnalyticsState {
   if (!step) return analytics;
 
+  // Both hands, either single hand and optional grace notes have different
+  // cursor indices. Keep their errors attached to the original score onset.
+  const index = step.scoreStepIndex ?? step.stepIndex;
   const prevStats =
-    analytics.stepStatsByIndex[step.stepIndex] ??
-    createEmptyStepErrorStats(step.stepIndex, step.measureIndex);
+    analytics.stepStatsByIndex[index] ??
+    createEmptyStepErrorStats(index, step.measureIndex);
 
-  const isFirstFaultThisPass = !analytics.currentPassFaultSteps.has(step.stepIndex);
+  const isFirstFaultThisPass = !analytics.currentPassFaultSteps.has(index);
   const nextFaultedMidis = new Set(prevStats.faultedMidis);
   if (typeof faultMidi === "number") {
     nextFaultedMidis.add(faultMidi);
@@ -225,14 +243,14 @@ export function recordPracticeStepFault(
   };
 
   const nextPassFaultSteps = new Set(analytics.currentPassFaultSteps);
-  nextPassFaultSteps.add(step.stepIndex);
+  nextPassFaultSteps.add(index);
 
   return {
     ...analytics,
     currentStepHadFaultInPass: true,
     stepStatsByIndex: {
       ...analytics.stepStatsByIndex,
-      [step.stepIndex]: nextStats,
+      [index]: nextStats,
     },
     currentPassFaultSteps: nextPassFaultSteps,
     currentPassFaultWeightByMeasure: {
@@ -297,12 +315,13 @@ export function recordPracticeStepCompleted(
       expectedTransitionGapSec * FLUENCY_HESITATION_RATIO_THRESHOLD +
         FLUENCY_MIN_EXTRA_LATENCY_SEC
     ) {
+      const index = completedStep.scoreStepIndex ?? completedStep.stepIndex;
       const prevStats =
-        nextStepStatsByIndex[completedStep.stepIndex] ??
-        createEmptyStepErrorStats(completedStep.stepIndex, completedStep.measureIndex);
+        nextStepStatsByIndex[index] ??
+        createEmptyStepErrorStats(index, completedStep.measureIndex);
       nextStepStatsByIndex = {
         ...nextStepStatsByIndex,
-        [completedStep.stepIndex]: {
+        [index]: {
           ...prevStats,
           hesitationCount: prevStats.hesitationCount + 1,
         },
@@ -317,13 +336,22 @@ export function recordPracticeStepCompleted(
   }
 
   const practiceMode = options.practiceMode ?? "both";
+  const steps = analytics.passSteps + 1;
+  const cleanSteps = analytics.passCleanSteps + Number(wasClean);
+  let lastPass = analytics.lastPass;
   let measureProgressByMode = analytics.measureProgressByMode;
   if (passCompleted) {
+    let retryMeasureIndex: number | null = nextPassHesitationMeasures.values().next().value ?? null;
+    let largestWeight = 0;
     const progress = { ...measureProgressByMode[practiceMode] };
     for (const mIdx of nextPassMeasuresTouched) {
       const previous = progress[mIdx];
       const hesitated = nextPassHesitationMeasures.has(mIdx);
       const faultWeight = analytics.currentPassFaultWeightByMeasure[mIdx] ?? 0;
+      if (faultWeight > largestWeight) {
+        retryMeasureIndex = mIdx;
+        largestWeight = faultWeight;
+      }
       // A smooth clean pass is enough. An isolated pitch slip earns partial credit;
       // a shaky pass earns none but never erases earlier progress.
       const earned = hesitated ? 0 : Math.max(0, FLUENCY_CREDIT_TARGET - faultWeight);
@@ -336,10 +364,14 @@ export function recordPracticeStepCompleted(
       };
     }
     measureProgressByMode = { ...measureProgressByMode, [practiceMode]: progress };
+    lastPass = { steps, cleanSteps, retryMeasureIndex };
   }
 
   return {
     ...analytics,
+    lastPass,
+    passSteps: passCompleted ? 0 : steps,
+    passCleanSteps: passCompleted ? 0 : cleanSteps,
     currentPassIndex: passCompleted ? analytics.currentPassIndex + 1 : analytics.currentPassIndex,
     completedPasses: passCompleted ? analytics.completedPasses + 1 : analytics.completedPasses,
     totalStepsCompleted: analytics.totalStepsCompleted + 1,

@@ -379,6 +379,15 @@ function computeFrameFeatures(
   };
 }
 
+function sameFrameVector(values: Float32Array, i: number, j: number, size: number): boolean {
+  const a = i * size;
+  const b = j * size;
+  for (let k = 0; k < size; k++) {
+    if (values[a + k] !== values[b + k]) return false;
+  }
+  return true;
+}
+
 function computeSsmAndNovelty(
   features: ReturnType<typeof computeFrameFeatures>,
   framesPerMeasure: number,
@@ -401,6 +410,8 @@ function computeSsmAndNovelty(
   }
 
   const noveltyRadius = 4; // 4 half-measure frames (or 4 measures if degraded)
+  const frameByChroma = new Map<number, number>();
+  const chromaBits = new Uint32Array(chroma.buffer);
 
   for (let i = 0; i < T; i++) {
     ssmSim[i * T + i] = hasNotes[i] ? 1 : 0;
@@ -408,6 +419,31 @@ function computeSsmAndNovelty(
     const ci = i * CHROMA_SIZE;
     const ii = i * INTERVAL_BINS;
     const ri = i * RHYTHM_SIZE;
+    const rowI = i * T;
+    // Index by pitch content, but verify all three normalized vectors before
+    // sharing any results. Hash collisions can only produce a cache miss.
+    let key = 0;
+    for (let k = 0; k < CHROMA_SIZE; k++) key = Math.imul(key ^ chromaBits[ci + k], 16777619);
+    const previous = frameByChroma.get(key);
+    let end = T;
+    if (previous === undefined ||
+        !sameFrameVector(chroma, previous, i, CHROMA_SIZE) ||
+        !sameFrameVector(intervalHist, previous, i, INTERVAL_BINS) ||
+        !sameFrameVector(rhythm, previous, i, RHYTHM_SIZE)) {
+      frameByChroma.set(key, i);
+    } else {
+      // Near the diagonal, low-chroma pairs use a different similarity formula.
+      // Always recompute that band, even for identical frames.
+      end = Math.min(T, i + 2 * noveltyRadius + 1);
+      const row = previous * T;
+      for (let j = end; j < T; j++) {
+        const sim = ssmSim[row + j];
+        const shift = ssmDelta[row + j];
+        ssmSim[rowI + j] = ssmSim[j * T + i] = sim;
+        ssmDelta[rowI + j] = shift;
+        ssmDelta[j * T + i] = -shift;
+      }
+    }
     const a0 = chroma[ci];
     const a1 = chroma[ci + 1];
     const a2 = chroma[ci + 2];
@@ -420,10 +456,9 @@ function computeSsmAndNovelty(
     const a9 = chroma[ci + 9];
     const a10 = chroma[ci + 10];
     const a11 = chroma[ci + 11];
-    const rowI = i * T;
     const iHasInterval = intervalHasEnergy[i];
 
-    for (let j = i + 1; j < T; j++) {
+    for (let j = i + 1; j < end; j++) {
       if (!hasNotes[j]) continue;
       const cj = j * CHROMA_SIZE;
       const b0 = chroma[cj];

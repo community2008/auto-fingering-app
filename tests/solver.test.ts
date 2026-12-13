@@ -4,12 +4,13 @@ import { resolve } from "node:path";
 import { JSDOM } from "jsdom";
 import { parseMusicXml } from "../src/musicxml/parser";
 import { readMxlContainer } from "../src/musicxml/mxl";
-import { solveFingering } from "../src/solver/solveFingering";
+import { derivePositionsAndCues, solveFingering } from "../src/solver/solveFingering";
 import {
   IMPOSSIBLE_COST,
   computeHorizontalCost,
   computePairwiseSpanCost,
   computeVerticalCost,
+  evaluateDirectedNoteTransition,
   generateSliceCandidates,
 } from "../src/solver/costModel";
 import { analyzeHandHeldNotes } from "../src/solver/heldNotes";
@@ -20,6 +21,86 @@ import { DEFAULT_HAND_SPAN_PROFILE, type Finger } from "../src/domain/types";
 import { perfBudget } from "./perfBudget";
 
 describe("solver seam: solveFingering", () => {
+  it("prices the wrist motion beyond a grip continuously across the 200 ms warning threshold", () => {
+    const move = (seconds: number) => evaluateDirectedNoteTransition(
+      60, 2, 72, 5, "RH", 1, seconds, DEFAULT_HAND_SPAN_PROFILE, DEFAULT_COST_WEIGHTS, true
+    );
+    expect(move(0.19999).hasUnreachableSpan).toBe(true);
+    expect(move(0.20001).hasUnreachableSpan).toBe(false);
+    expect(Math.abs(move(0.19999).cost - move(0.20001).cost)).toBeLessThan(0.01);
+    expect(move(0.125).cost).toBeGreaterThan(move(0.2).cost);
+    expect(move(0.2).cost).toBeGreaterThan(move(0.5).cost);
+  });
+
+  it("prefers moving just beyond an octave to jumping the entire interval in reverse finger order", () => {
+    const { DOMParser } = new JSDOM("").window;
+    const xml = readFileSync(resolve(__dirname, "../test-corpus/01-single-staff-melody.musicxml"), "utf-8");
+    const [a, b] = parseMusicXml(xml, { DOMParser }).onsetSlices;
+    a.notes[0].midi = 73;
+    b.notes[0].midi = 60;
+    for (const dt of [0.15, 0.2, 0.25]) {
+      b.onsetSec = a.onsetSec + dt;
+      const move = (from: Finger, to: Finger) =>
+        computeHorizontalCost(a, [from], b, [to], DEFAULT_HAND_SPAN_PROFILE).cost;
+      expect(move(5, 1)).toBeLessThan(move(2, 3));
+    }
+  });
+
+  it("allows more time to move a reused finger after a short detached note", () => {
+    const { DOMParser } = new JSDOM("").window;
+    const xml = readFileSync(resolve(__dirname, "../test-corpus/01-single-staff-melody.musicxml"), "utf-8");
+    const [a, b] = parseMusicXml(xml, { DOMParser }).onsetSlices;
+    a.notes[0].midi = 68;
+    b.notes[0].midi = 69;
+    b.onsetSec = a.onsetSec + 0.15;
+    const move = (durationSec: number, finger: Finger) => {
+      a.notes[0].durationSec = durationSec;
+      return computeHorizontalCost(a, [1], b, [finger], DEFAULT_HAND_SPAN_PROFILE).cost;
+    };
+    expect(move(0.15, 1)).toBeGreaterThan(move(0.06, 1));
+    expect(move(0.15, 2)).toBe(move(0.06, 2));
+    expect(move(0.15, 1)).toBe(move(0.3, 1));
+  });
+
+  it("grades reach by available time without a cost step at the warning boundary", () => {
+    const move = (seconds: number) => evaluateDirectedNoteTransition(
+      64, 2, 69, 3, "RH", 1, seconds, DEFAULT_HAND_SPAN_PROFILE, DEFAULT_COST_WEIGHTS, true
+    );
+    const fast = move(0.3999);
+    const slow = move(0.4001);
+    expect(fast.hasWideStretch).toBe(true);
+    expect(slow.hasWideStretch).toBe(false);
+    expect(Math.abs(fast.cost - slow.cost)).toBeLessThan(0.01);
+    expect(move(0.25).cost).toBeGreaterThan(slow.cost);
+    expect(slow.cost).toBeGreaterThan(move(0.7).cost);
+  });
+
+  it("prices stretch by remaining reach, without a cliff for the same fingers around an octave", () => {
+    const strain = (span: number) => computePairwiseSpanCost(1, 0, 4, span, 1).cost;
+    expect(strain(6.8001) - strain(6.7999)).toBeLessThan(0.05);
+    expect(strain(7) - strain(6.9)).toBeGreaterThan(strain(6.7) - strain(6.6));
+    expect(strain(7)).toBeGreaterThan(computePairwiseSpanCost(1, 0, 5, 7, 1).cost);
+  });
+
+  it("agrees on reachable key edges in the solver and the practice cues, also when slowing down", () => {
+    const { DOMParser } = new JSDOM("").window;
+    const xml = readFileSync(resolve(__dirname, "../test-corpus/01-single-staff-melody.musicxml"), "utf-8");
+    const [a, b] = parseMusicXml(xml, { DOMParser }).onsetSlices;
+    const profile = { ...DEFAULT_HAND_SPAN_PROFILE, preset: "S" as const };
+    b.notes[0].midi = a.notes[0].midi + 12;
+    const fingers = { [a.notes[0].noteUid]: 1, [b.notes[0].noteUid]: 5 } as const;
+    for (const seconds of [0.15, 0.17, 0.19, 0.25]) {
+      b.onsetSec = a.onsetSec + seconds;
+      const move = computeHorizontalCost(a, [1], b, [5], profile);
+      const { transitionCues } = derivePositionsAndCues([a, b], fingers, profile, new Set());
+      expect(move.hasUnreachableSpan).toBe(false);
+      expect(transitionCues.some(c => c.type === "unreachable-span")).toBe(false);
+      expect(transitionCues.some(c => c.type === "wide-stretch")).toBe(true);
+    }
+    // Simultaneous notes still require a physically possible grip.
+    expect(computePairwiseSpanCost(1, 0, 5, 7, getSpanScale(profile)).hasUnreachableSpan).toBe(true);
+  });
+
   it("produces valid 1-5 assignments for every pitched note and idiomatic thumb-under 1-2-3-1-2-3-4-5 on C-major ascending scale", () => {
     const xmlText = readFileSync(
       resolve(__dirname, "../test-corpus/01-single-staff-melody.musicxml"),
@@ -1602,6 +1683,24 @@ describe("solver seam: solveFingering", () => {
       ? doc.onsetSlices[0].notes.map((n) => res.fingerByNoteUid[n.noteUid])
       : doc.noteEvents.map((n) => res.fingerByNoteUid[n.noteUid]);
   };
+
+  it("keeps crossings on the same scale degrees across octaves and on the way back", () => {
+    const line = [60, 62, 64, 65, 67, 69, 71, 72, 74, 76, 77, 79, 81, 83, 84];
+    const thereAndBack = (up: number[]) => [...up, ...up.slice(0, -1).reverse()];
+    const right = [1, 2, 3, 1, 2, 3, 4, 1, 2, 3, 1, 2, 3, 4, 5];
+    const left = [5, 4, 3, 2, 1, 3, 2, 1, 4, 3, 2, 1, 3, 2, 1];
+    expect(solveSyntheticNotes(thereAndBack(line), "RH", false)).toEqual(thereAndBack(right));
+    expect(solveSyntheticNotes(thereAndBack(line.map(n => n - 12)), "LH", false)).toEqual(thereAndBack(left));
+    expect(solveSyntheticNotes([...line].reverse(), "LH", false)).toEqual([...left].reverse());
+  });
+
+  it("moves the hand once at the octave in a two-octave broken triad, even with a raised third", () => {
+    for (const root of [60, 62, 64, 67, 69]) {
+      const up = [0, 4, 7, 12, 16, 19, 24].map(semitones => root + semitones);
+      expect(solveSyntheticNotes(up, "RH", false), `tonic ${root}`).toEqual([1, 2, 3, 1, 2, 3, 5]);
+      expect(solveSyntheticNotes(up.slice().reverse(), "RH", false), `tonic ${root}`).toEqual([5, 3, 2, 1, 3, 2, 1]);
+    }
+  });
 
   it("solves 12-key major/minor triads (root, 1st, 2nd inv) and 4-note octave/7th chords with idiomatic outer frames and voicing geometry", () => {
     const solveChord = (midis: number[], hand: "RH" | "LH"): Finger[] =>

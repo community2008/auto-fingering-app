@@ -17,6 +17,7 @@ import { computeCandidatePriorCost } from "../prior/types";
 import {
   computeHandRoot,
   computeHorizontalCost,
+  evaluateDirectedNoteTransition,
   computeVerticalCost,
   generateSliceCandidates,
   resolveDepartureFingers,
@@ -30,6 +31,7 @@ import {
   whiteKeyIndex,
 } from "./keyboard";
 import { analyzeScoreRepairSuggestions } from "./scoreRepair";
+import { recurringRunFingers } from "./recurringRuns";
 import { DEFAULT_COST_WEIGHTS } from "./weights";
 
 export const BEAM_WIDTH = 28; // SPEC 4.1: BEAM = 24-32
@@ -225,6 +227,7 @@ export function resolveActiveNoteFingers(
 }
 
 export interface AnchorLookahead {
+  priorCosts: number[][];
   hFuture: number[][];
   vertical: number[][];
   horizontal: number[][][];
@@ -238,7 +241,8 @@ export function computeAnchorLookahead(
   candidatesBySlice: Finger[][][],
   profile: HandSpanProfile,
   ignoreExistingFingerings = false,
-  prior?: PriorTable | null
+  prior?: PriorTable | null,
+  shared: ReadonlyMap<string, Finger> = recurringRunFingers(slices, profile)
 ): AnchorLookahead {
   const nSlices = slices.length;
   const emptyHeld = new Map<Finger, number>();
@@ -246,12 +250,18 @@ export function computeAnchorLookahead(
   const vertical = candidatesBySlice.map((cands, t) =>
     cands.map(cand => computeVerticalCost(slices[t], cand, emptyHeld, profile))
   );
+  // Share the same finite preferences across backward DP, A* and local edits.
+  const priorCosts = candidatesBySlice.map((cands, t) => {
+    const preferred = shared.get(slices[t].sliceId);
+    return cands.map(cand => computeCandidatePriorCost(slices[t], cand, prior) +
+      (preferred && cand[0] !== preferred ? DEFAULT_COST_WEIGHTS.vertical.repeatDeviation : 0));
+  });
   // The prior and neighbouring notes may only rank reachable shapes. Preserve
   // the original diagnostic path when the score itself has no feasible shape.
   const baseVertCosts = vertical.map((scores, t) => {
     const anyFeasible = scores.some(score => !score.hasUnreachableSpan);
     return scores.map((score, i) => anyFeasible && score.hasUnreachableSpan
-      ? Infinity : score.cost + computeCandidatePriorCost(slices[t], candidatesBySlice[t][i], prior));
+      ? Infinity : score.cost + priorCosts[t][i]);
   });
   const horizontal: number[][][] = Array.from({length:nSlices}, () => []);
 
@@ -323,7 +333,7 @@ export function computeAnchorLookahead(
     }
   }
 
-  return { hFuture, backward, bestNextChoice, reservationsByNoteUid, vertical: baseVertCosts, horizontal };
+  return { hFuture, backward, bestNextChoice, reservationsByNoteUid, vertical: baseVertCosts, horizontal, priorCosts };
 }
 
 export function resolveCrossSliceAnchorConflicts(
@@ -449,7 +459,8 @@ export function prepareSegmentBeamContext(
   profile: HandSpanProfile,
   anchorConflictSliceIds: Set<string>,
   ignoreExistingFingerings = false,
-  prior?: PriorTable | null
+  prior?: PriorTable | null,
+  shared?: ReadonlyMap<string, Finger>
 ): SegmentBeamContext {
   const candidatesBySlice: Finger[][][] = [];
   let hasAnyAnchors = false;
@@ -481,7 +492,8 @@ export function prepareSegmentBeamContext(
           candidatesBySlice,
           profile,
           ignoreExistingFingerings,
-          prior
+          prior,
+          shared
         )
       : null;
 
@@ -526,9 +538,9 @@ export function advanceBeamLayer(opts: AdvanceBeamLayerOptions): BeamNode[] {
 
   const slice = slices[t];
   const nextBeam: BeamNode[] = [];
-  const cachedPriorCosts = prior
+  const cachedPriorCosts = lookahead?.priorCosts[t] ?? (prior
     ? candidates.map((cand) => computeCandidatePriorCost(slice, cand, prior))
-    : null;
+    : null);
 
   if (t === 0) {
     const heldFingerByUid = buildHeldFingerByUidFromBeam(
@@ -884,8 +896,7 @@ function solvePhraseSegmentAStar(
   candidatesBySlice: Finger[][][],
   lookahead: AnchorLookahead,
   profile: HandSpanProfile,
-  rollReleasableUids: Set<string> = EMPTY_ROLL_UIDS,
-  prior?: PriorTable | null
+  rollReleasableUids: Set<string> = EMPTY_ROLL_UIDS
 ): SegmentSolveOutput | null {
   const nSlices = slices.length;
   const maxExpansions = Math.max(
@@ -893,12 +904,6 @@ function solvePhraseSegmentAStar(
     nSlices * ASTAR_MAX_EXPANSIONS_PER_SLICE
   );
   const emptyHeld = EMPTY_HELD_MAP;
-
-  const cachedPriorCosts: Array<number[] | null> = slices.map((s, t) =>
-    prior
-      ? candidatesBySlice[t].map((cand) => computeCandidatePriorCost(s, cand, prior))
-      : null
-  );
 
   const nextHeldUidsBySlice: string[][] = slices.map((_, t) =>
     t + 1 < nSlices ? slices[t + 1].heldNotes.map((h) => h.noteUid) : []
@@ -982,7 +987,7 @@ function solvePhraseSegmentAStar(
         : [{ heldFingers: emptyHeld, releaseCost: 0 } as HeldReleaseOption];
 
     const cachedVert = lookahead.vertical[nextT];
-    const cachedPrior = cachedPriorCosts[nextT];
+    const cachedPrior = lookahead.priorCosts[nextT];
     const nextHeldUids = nextHeldUidsBySlice[nextT];
     const bestLayerMap = bestNodeByLayer[nextT];
 
@@ -991,7 +996,7 @@ function solvePhraseSegmentAStar(
         const cand = currCands[cIdx];
         if (!Number.isFinite(cachedVert[cIdx])) continue;
         const vertical = relOpt.heldFingers.size
-          ? jointCost(currSlice, cand, relOpt.heldFingers, profile) + (cachedPrior?.[cIdx] ?? 0)
+          ? jointCost(currSlice, cand, relOpt.heldFingers, profile) + cachedPrior[cIdx]
           : cachedVert[cIdx];
         if (!Number.isFinite(vertical)) continue;
         const losses = node.losses + (relOpt.releasedUids?.length ?? 0);
@@ -1114,8 +1119,22 @@ export function recordStaticHeldReleases(
   }
 }
 
+// The optional fingering model can refine the same phrase more than once. Only the
+// per-note likelihoods change between passes, not ties, spans or recurrence.
+function preparePhrase(slices: OnsetSlice[], profile: HandSpanProfile) {
+  const heldAnalysis = analyzeHandHeldNotes(slices, profile);
+  return {
+    slices,
+    heldAnalysis,
+    effectiveSlices: applyEffectiveHeldNotes(slices, heldAnalysis),
+    shared: recurringRunFingers(slices, profile),
+  };
+}
+
+type Phrase = ReturnType<typeof preparePhrase>;
+
 function solvePhraseSegment(
-  slices: OnsetSlice[],
+  { slices, effectiveSlices, heldAnalysis, shared }: Phrase,
   profile: HandSpanProfile,
   fingerByNoteUid: Record<string, Finger>,
   repairedAnchorUids: string[],
@@ -1126,16 +1145,15 @@ function solvePhraseSegment(
 ): number {
   if (slices.length === 0) return 0;
 
-  const heldAnalysis = analyzeHandHeldNotes(slices, profile);
   recordStaticHeldReleases(slices, heldAnalysis.releasedHeldBySlice, earlyReleasesByNoteUid);
-  const effectiveSlices = applyEffectiveHeldNotes(slices, heldAnalysis);
 
   const { candidatesBySlice, lookahead } = prepareSegmentBeamContext(
     effectiveSlices,
     profile,
     anchorConflictSliceIds,
     ignoreExistingFingerings,
-    prior
+    prior,
+    shared
   );
 
   const hasHeldNotes = effectiveSlices.some((s) => s.heldNotes.length > 0);
@@ -1162,8 +1180,7 @@ function solvePhraseSegment(
       candidatesBySlice,
       lookahead,
       profile,
-      heldAnalysis.rollReleasableUids,
-      prior
+      heldAnalysis.rollReleasableUids
     );
   }
 
@@ -1323,7 +1340,7 @@ export function derivePositionsAndCues(
               cost: dist - maxSpan,
               label: pairArpeggiated ? "Arpeggiated span" : "Unreachable span",
             });
-          } else if (dist >= comfortSpan * 0.85 - 1e-6) {
+          } else if (dist >= comfortSpan * DEFAULT_COST_WEIGHTS.vertical.wideStretchThreshold - 1e-6) {
             transitionCues.push({
               sliceId: slice.sliceId,
               hand,
@@ -1351,8 +1368,9 @@ export function derivePositionsAndCues(
               severity: "danger",
               cost: dist - maxSpan,
               label: "Unreachable span (held)",
+              spanContext: "held",
             });
-          } else if (dist >= comfortSpan * 0.85 - 1e-6) {
+          } else if (dist >= comfortSpan * DEFAULT_COST_WEIGHTS.vertical.wideStretchThreshold - 1e-6) {
             transitionCues.push({
               sliceId: slice.sliceId,
               hand,
@@ -1361,6 +1379,7 @@ export function derivePositionsAndCues(
               severity: "warn",
               cost: dist / comfortSpan,
               label: "Wide stretch (held)",
+              spanContext: "held",
             });
           }
         }
@@ -1376,6 +1395,7 @@ export function derivePositionsAndCues(
         transitionCues.push({
           sliceId: slice.sliceId, hand, measureIndex: slice.measureIndex,
           type: "unreachable-span", severity: release.reason === "roll" ? "info" : "danger",
+          spanContext: "release",
           cost: h.endTick - slice.onsetTick,
           label: `${pitch} · ${fingerByNoteUid[h.noteUid]} 指提前松键（${reason}）`,
         });
@@ -1393,62 +1413,40 @@ export function derivePositionsAndCues(
         const dt = Math.max(0.05, slice.onsetSec - prev.onsetSec);
 
         if (prev.notes.length === 1 && slice.notes.length === 1) {
-          const d =
-            toHandFramePos(slice.notes[0].midi, hand) -
-            toHandFramePos(prev.notes[0].midi, hand);
+          // Use the solver's contact geometry, including key-edge reach for
+          // successive attacks. Chords and held notes use simultaneous spans.
+          const from = prev.notes[0].midi;
+          const to = slice.notes[0].midi;
           const fPrev = prevFingers[0];
           const fCurr = fingers[0];
-
-          if (d > 0.2 && Math.abs(d) <= 3.5 * scale && fCurr === 1 && fPrev >= 2 && fPrev <= 4) {
+          const motion = evaluateDirectedNoteTransition(
+            from, fPrev, to, fCurr, hand, scale, dt, profile, DEFAULT_COST_WEIGHTS, true, false,
+            prev.notes[0].durationSec
+          );
+          if (motion.isThumbUnder || motion.isCrossOver) {
             hadCrossingOrShift = true;
             transitionCues.push({
               sliceId: slice.sliceId,
               hand,
               measureIndex: slice.measureIndex,
-              type: "thumb-under",
+              type: motion.isThumbUnder ? "thumb-under" : "cross-over",
               severity: "info",
               cost: 1.5,
-              label: `Thumb-under (${fPrev}→1)`,
+              label: `${motion.isThumbUnder ? "Thumb-under" : "Cross-over"} (${fPrev}→${fCurr})`,
             });
-          } else if (d < -0.2 && Math.abs(d) <= 3.5 * scale && fPrev === 1 && fCurr >= 2 && fCurr <= 4) {
-            hadCrossingOrShift = true;
+          } else if (motion.hasUnreachableSpan || motion.hasWideStretch) {
+            const over = motion.hasUnreachableSpan;
+            const dist = Math.abs(toHandFramePos(to, hand) - toHandFramePos(from, hand));
             transitionCues.push({
               sliceId: slice.sliceId,
               hand,
               measureIndex: slice.measureIndex,
-              type: "cross-over",
-              severity: "info",
-              cost: 1.5,
-              label: `Cross-over (1→${fCurr})`,
+              type: over ? "unreachable-span" : "wide-stretch",
+              severity: over ? "danger" : "warn",
+              cost: over ? dist - getMaxSpan(fPrev, fCurr, scale) : dist / getComfortSpan(fPrev, fCurr, scale),
+              label: over ? "Unreachable span" : "Wide stretch",
+              spanContext: "successive",
             });
-          } else if (
-            fPrev !== fCurr &&
-            Math.abs(d) > 0.2 &&
-            ((d > 0 && fCurr > fPrev) || (d < 0 && fCurr < fPrev))
-          ) {
-            const maxSpan = getMaxSpan(fPrev, fCurr, scale);
-            const comfortSpan = getComfortSpan(fPrev, fCurr, scale);
-            if (Math.abs(d) > maxSpan + 1e-6 && dt < 0.2) {
-              transitionCues.push({
-                sliceId: slice.sliceId,
-                hand,
-                measureIndex: slice.measureIndex,
-                type: "unreachable-span",
-                severity: "danger",
-                cost: Math.abs(d) - maxSpan,
-                label: "Unreachable span",
-              });
-            } else if (Math.abs(d) >= comfortSpan * 0.85 - 1e-6 && dt < 0.4) {
-              transitionCues.push({
-                sliceId: slice.sliceId,
-                hand,
-                measureIndex: slice.measureIndex,
-                type: "wide-stretch",
-                severity: "warn",
-                cost: Math.abs(d) / comfortSpan,
-                label: "Wide stretch",
-              });
-            }
           }
         }
 
@@ -1576,8 +1574,7 @@ function fingerMapsEqual(
 }
 
 function runSinglePassSegments(
-  segmentOrder: readonly string[],
-  segmentMap: ReadonlyMap<string, OnsetSlice[]>,
+  phrases: Phrase[],
   profile: HandSpanProfile,
   ignoreExistingFingerings: boolean,
   prior?: PriorTable | null
@@ -1588,8 +1585,7 @@ function runSinglePassSegments(
   const earlyReleasesByNoteUid: Record<string, HeldNoteRelease> = {};
   let totalCost = 0;
 
-  for (const key of segmentOrder) {
-    const segment = segmentMap.get(key)!;
+  for (const segment of phrases) {
     totalCost += solvePhraseSegment(
       segment,
       profile,
@@ -1612,10 +1608,10 @@ function runSinglePassSegments(
 }
 
 /**
- * Pure TypeScript Beam Search DP solver over OnsetSlices (zero DOM dependencies).
- * Supports an optional soft prior (`options.prior` or `options.priorModel` with
- * two-round teacher-forced refinement). If the prior fails or throws, silently
- * falls back to the heuristic solver.
+ * Solve each hand and phrase using dynamic programming, with A* or bounded
+ * beam search for held-note dependencies. Score-only priors run once. History-
+ * conditioned models can refine a playable first pass. Report model failures
+ * alongside a solution computed without the prior.
  */
 export function solveFingering(
   onsetSlices: OnsetSlice[],
@@ -1627,7 +1623,6 @@ export function solveFingering(
 
   // Group slices into independent (hand, phraseId) segments
   const segmentMap = new Map<string, OnsetSlice[]>();
-  const segmentOrder: string[] = [];
 
   for (const slice of onsetSlices) {
     const key = `${slice.hand}:${slice.phraseId}`;
@@ -1635,10 +1630,13 @@ export function solveFingering(
     if (!seg) {
       seg = [];
       segmentMap.set(key, seg);
-      segmentOrder.push(key);
     }
     seg.push(slice);
   }
+
+  const phrases = Array.from(segmentMap.values(), slices => preparePhrase(slices, profile));
+  const solvePass = (prior: PriorTable | null) =>
+    runSinglePassSegments(phrases, profile, ignoreExistingFingerings, prior);
 
   let chosenPass: SinglePassSolveState | null = null;
   let priorUsed = false;
@@ -1648,24 +1646,25 @@ export function solveFingering(
   const priorPerNoteCap = options?.priorPerNoteCap;
 
   if (options?.prior && options.prior.lambda > 0) {
-    chosenPass = runSinglePassSegments(
-      segmentOrder,
-      segmentMap,
-      profile,
-      ignoreExistingFingerings,
-      options.prior
-    );
+    chosenPass = solvePass(options.prior);
     priorUsed = true;
+  } else if (options?.priorModel?.scoreOnly && (priorLambda === undefined || priorLambda > 0)) {
+    try {
+      const table = buildPriorTableForSlices(onsetSlices, options.priorModel, {
+        ignoreExistingFingerings,
+        lambda: priorLambda,
+        perNoteCap: priorPerNoteCap,
+      });
+      chosenPass = solvePass(table);
+      priorUsed = true;
+    } catch (err) {
+      priorFallbackReason = err instanceof Error ? err.message : String(err);
+    }
   } else if (options?.priorModel && (priorLambda === undefined || priorLambda > 0)) {
     try {
-      // Round 0: instant heuristic solve (~15ms) provides a physically feasible per-finger trajectory
-      const heuristicPass = runSinglePassSegments(
-        segmentOrder,
-        segmentMap,
-        profile,
-        ignoreExistingFingerings,
-        null
-      );
+      // Round 0 supplies a playable history even when the model is unavailable.
+      const heuristicPass = solvePass(null);
+      chosenPass = heuristicPass;
 
       // Round 1: single teacher-forced forward pass conditioned on heuristicPass.fingerByNoteUid
       const priorTable1 = buildPriorTableForSlices(onsetSlices, options.priorModel, {
@@ -1675,13 +1674,7 @@ export function solveFingering(
         perNoteCap: priorPerNoteCap,
       });
 
-      const pass1 = runSinglePassSegments(
-        segmentOrder,
-        segmentMap,
-        profile,
-        ignoreExistingFingerings,
-        priorTable1
-      );
+      const pass1 = solvePass(priorTable1);
 
       if (
         fingerMapsEqual(heuristicPass.fingerByNoteUid, pass1.fingerByNoteUid) ||
@@ -1696,31 +1689,18 @@ export function solveFingering(
           lambda: priorLambda,
           perNoteCap: priorPerNoteCap,
         });
-        const pass2 = runSinglePassSegments(
-          segmentOrder,
-          segmentMap,
-          profile,
-          ignoreExistingFingerings,
-          priorTable2
-        );
+        const pass2 = solvePass(priorTable2);
         chosenPass = pass2.totalCost <= pass1.totalCost ? pass2 : pass1;
       }
       priorUsed = true;
     } catch (err) {
       priorFallbackReason = err instanceof Error ? err.message : String(err);
-      chosenPass = null;
       priorUsed = false;
     }
   }
 
   if (!chosenPass) {
-    chosenPass = runSinglePassSegments(
-      segmentOrder,
-      segmentMap,
-      profile,
-      ignoreExistingFingerings,
-      null
-    );
+    chosenPass = solvePass(null);
   }
 
   const {

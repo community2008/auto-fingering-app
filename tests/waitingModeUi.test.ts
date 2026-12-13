@@ -271,6 +271,208 @@ function createFakeAudioDeps() {
 }
 
 describe("<App /> PracticeMode & WaitingMode end-to-end", () => {
+  it("keeps audition failures recoverable without moving the step or scoring a note", async () => {
+    const { triggeredMidis, audioDeps } = createFakeAudioDeps();
+    const container = mount(createElement(App, {
+      solverClientFactory: createInProcessSolverClientFactory(),
+      scoreRendererFactory: () => ({
+        render: async () => ({ measureCount: 1, measureGeometry: [] }),
+        highlightMeasure() {}, markAnchoredNotes() {}, scrollToMeasure() {}, syncCursor() {}, dispose() {},
+      }),
+      audioDeps: { ...audioDeps, getAudioContext: vi.fn(audioDeps.getAudioContext).mockImplementationOnce(() => {
+        throw new Error("Web Audio unavailable");
+      }) },
+    }));
+    await uploadXml(container, TWO_HAND_SCORE_XML);
+    const preview = container.querySelector<HTMLButtonElement>('[data-testid="step-preview"]')!;
+    await act(async () => preview.click());
+    expect(preview.textContent).toContain("重试");
+    await act(async () => preview.click());
+    expect(triggeredMidis).toEqual([48, 60, 64]);
+    expect(preview.textContent).toContain("听本步");
+    expect(container.querySelector('[data-testid="step-position"]')?.textContent).toContain("1/2");
+  });
+
+  it("lights only the current grace note and releases simultaneous touch contacts independently", async () => {
+    const { audioDeps } = createFakeAudioDeps();
+    const container = mount(createElement(App, {
+      solverClientFactory: createInProcessSolverClientFactory(),
+      scoreRendererFactory: () => ({
+        render: async () => ({ measureCount: 1, measureGeometry: [] }),
+        highlightMeasure() {}, markAnchoredNotes() {}, scrollToMeasure() {}, syncCursor() {}, dispose() {},
+      }),
+      audioDeps,
+    }));
+    await uploadXml(container, TWO_HAND_SCORE_XML.replace("</direction>", `</direction>
+      <note><grace/><pitch><step>A</step><octave>3</octave></pitch><type>eighth</type><staff>1</staff></note>
+      <note><grace/><pitch><step>B</step><octave>3</octave></pitch><type>eighth</type><staff>1</staff></note>`));
+    const find = (id: string) => container.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+    const key = (midi: number) => find(`piano-key-${midi}`);
+    const touch = (midi: number, type: string) => act(() => {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.assign(event, { pointerType: "touch", pointerId: midi });
+      key(midi).dispatchEvent(event);
+    });
+    expect(find("step-current").textContent).toContain("A3");
+    expect(key(57).dataset.keyRh).toBe("active");
+    expect(key(60).dataset.keyRh).toBeUndefined();
+    act(() => find("waiting-mode-toggle-btn").click());
+    touch(57, "pointerdown");
+    touch(57, "pointerup");
+    expect(key(59).dataset.keyRh).toBe("active");
+    touch(59, "pointerdown");
+    touch(59, "pointerup");
+    expect(key(60).dataset.keyRh).toBe("active");
+    touch(60, "pointerdown");
+    touch(64, "pointerdown");
+    expect(find("step-remaining").textContent).toContain("2/3");
+    touch(60, "pointercancel");
+    expect(key(60).dataset.keyPressed).toBeUndefined();
+    expect(key(64).dataset.keyPressed).toBe("true");
+    touch(64, "pointerup");
+    expect(key(64).dataset.keyPressed).toBeUndefined();
+    touch(48, "pointerdown");
+    touch(48, "pointerup");
+    expect(find("step-position").textContent).toContain("4/4");
+  });
+
+  it("steps over simultaneous hands together, auditions without scoring, and keeps the waiting cursor aligned", async () => {
+    const { triggeredMidis, audioDeps } = createFakeAudioDeps();
+    const syncCursor = vi.fn();
+    const container = mount(createElement(App, {
+      solverClientFactory: createInProcessSolverClientFactory(),
+      scoreRendererFactory: () => ({
+        render: async () => ({ measureCount: 1, measureGeometry: [] }),
+        highlightMeasure() {}, markAnchoredNotes() {}, scrollToMeasure() {}, syncCursor, dispose() {},
+      }),
+      audioDeps,
+    }));
+    await uploadXml(container, TWO_HAND_SCORE_XML);
+    const find = (id: string) => container.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+    const click = (id: string) => act(() => find(id).click());
+    const play = (midi: number) => act(() => {
+      const key = find(`piano-key-${midi}`);
+      key.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      key.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    });
+    expect(find("step-position")?.textContent).toContain("1/2");
+    expect(find("step-current").textContent).toContain("C3");
+    expect(find("step-current").textContent).toContain("C4");
+    expect(find("step-next").textContent).toContain("G3");
+    click("slice-next-btn");
+    expect(find("step-position").textContent).toContain("2/2");
+    expect(find("piano-key-55").dataset.keyLh).toBe("active");
+    click("waiting-mode-toggle-btn");
+    expect(find("waiting-sound").getAttribute("aria-pressed")).toBe("false");
+    play(61);
+    expect(find("step-error").textContent).toContain("误按");
+    expect(find("practice-report-toggle-btn")).toBeNull();
+    click("audio-play-btn");
+    expect(syncCursor).toHaveBeenLastCalledWith(expect.objectContaining({ midis: [55, 64] }));
+    click("slice-prev-btn");
+    expect(syncCursor).toHaveBeenLastCalledWith(expect.objectContaining({ midis: [48, 60, 64] }));
+    await act(async () => find("step-preview").click());
+    expect(triggeredMidis).toEqual([48, 60, 64]);
+    expect(find("step-remaining").textContent).toContain("0/3");
+    play(60);
+    expect(find("step-remaining").textContent).toContain("1/3");
+    expect(find("step-current").querySelector('[data-step-pitch="60"]')?.getAttribute("data-hit")).toBe("true");
+    play(61);
+    expect(find("step-error").textContent).toContain("误按");
+    expect(find("practice-report-toggle-btn").textContent).not.toContain("100%");
+    expect(find("step-remaining").textContent).toContain("1/3");
+    // Shift into the bass register. Releasing a held key must use its original pitch.
+    const typeKey = (key: string, type = "keydown") => act(() => {
+      window.dispatchEvent(new KeyboardEvent(type, { key }));
+    });
+    expect(find("typing-key-60")).toBeNull();
+    click("typing-labels");
+    expect(find("typing-key-60").textContent).toBe("Z");
+    expect(find("typing-key-61").textContent).toBe("S");
+    expect(find("typing-key-72").textContent).toBe("Q");
+    typeKey("[");
+    expect(find("typing-key-48").textContent).toBe("Z");
+    expect(find("typing-key-60").textContent).toBe("Q");
+    expect(find("typing-key-84")).toBeNull();
+    typeKey("z");
+    expect(find("piano-key-48").dataset.keyPressed).toBe("true");
+    expect(find("step-remaining").textContent).toContain("2/3");
+    typeKey("]");
+    typeKey("z", "keyup");
+    click("typing-labels");
+    expect(find("typing-key-60")).toBeNull();
+    expect(find("piano-key-48").dataset.keyPressed).toBeUndefined();
+    play(64);
+    expect(find("step-position").textContent).toContain("2/2");
+    expect(find("practice-report-toggle-btn").textContent).toContain("一次准确率 0%");
+    expect(find("step-error")).toBeNull();
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft" })); });
+    expect(find("step-position").textContent).toContain("1/2");
+    click("practice-mode-rh-only");
+    expect(find("step-current").textContent).not.toContain("C3");
+    expect(find("step-next").textContent).not.toContain("G3");
+    play(61);
+    play(60);
+    play(64);
+    play(64);
+    expect(find("step-complete").textContent).toContain("完成");
+    expect(find("step-complete").textContent).toContain("1/2 步一次弹对");
+    expect(find("step-retry").textContent).toContain("第 1 小节");
+    click("step-restart");
+    expect(find("step-position").textContent).toContain("1/2");
+    click("audio-stop-btn");
+    expect(find("step-remaining").textContent).toContain("跟弹");
+    click("waiting-sound");
+    expect(find("waiting-sound").getAttribute("aria-pressed")).toBe("true");
+    click("audio-play-btn");
+    await act(async () => { play(60); });
+    expect(triggeredMidis.at(-1)).toBe(60);
+  });
+
+  it("keeps the waiting cursor inside the picked loop, including a silent hand and jump to start", async () => {
+    const { audioDeps } = createFakeAudioDeps();
+    const syncCursor = vi.fn();
+    const container = mount(createElement(App, {
+      solverClientFactory: createInProcessSolverClientFactory(),
+      scoreRendererFactory: () => ({
+        render: async () => ({ measureCount: 2, measureGeometry: [] }),
+        highlightMeasure() {}, markAnchoredNotes() {}, scrollToMeasure() {}, syncCursor, dispose() {},
+      }),
+      audioDeps,
+    }));
+    await uploadXml(container, TWO_HAND_SCORE_XML.replace("</part>", `
+      <measure number="2">
+        <note><pitch><step>D</step><octave>4</octave></pitch><duration>4</duration><type>quarter</type><staff>1</staff></note>
+      </measure></part>`));
+    const find = (id: string) => container.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+    const click = (id: string) => act(() => find(id).click());
+    click("step-loop");
+    expect(find("step-loop").getAttribute("aria-pressed")).toBe("true");
+    expect(find("step-position").textContent).toContain("1/2");
+    click("step-loop");
+    expect(find("step-position").textContent).toContain("1/3");
+    click("ab-loop-toggle-btn");
+    click("measure-ruler-item-1");
+    click("measure-ruler-item-1");
+    expect(find("step-position").textContent).toContain("1/1");
+    expect(find("step-current").textContent).toContain("D4");
+    click("transport-jump-start-btn");
+    expect(syncCursor).toHaveBeenLastCalledWith(expect.objectContaining({ midis: [62] }));
+    click("audio-stop-btn");
+    click("measure-ruler-item-0");
+    expect(syncCursor).toHaveBeenLastCalledWith(expect.objectContaining({ midis: [62] }));
+    click("practice-mode-lh-only");
+    expect(find("step-current")).toBeNull();
+    act(() => {
+      find("piano-key-60").dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+      find("piano-key-60").dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    });
+    expect(find("practice-report-toggle-btn")).toBeNull();
+    click("practice-mode-rh-only");
+    expect(find("step-position").textContent).toContain("1/1");
+    expect(find("step-current").textContent).toContain("D4");
+  });
+
   it("supports PracticeMode selection, single-staff locking, skipGraceNotes setting, and WaitingMode rehearsal flow", async () => {
     const syncCursor = vi.fn();
     let triggerNoteClick: ((noteUid: string) => void) | null = null;

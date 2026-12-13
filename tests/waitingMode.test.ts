@@ -19,6 +19,7 @@ import {
   evaluatePracticeProgression,
   recordPracticeStepCompleted,
   recordPracticeStepFault,
+  resetCurrentPracticePass,
 } from "../src/practice/practiceAnalytics";
 
 function makeNote(
@@ -69,6 +70,26 @@ function makeScoreDoc(noteEvents: NoteEvent[], onsetSlices: OnsetSlice[] = []): 
 }
 
 describe("PracticeStep projection (buildPracticeSteps)", () => {
+  it("keeps mistakes on the same score positions across hand filters and skipped grace notes", () => {
+    const doc = makeScoreDoc([
+      makeNote({ noteUid: "left", midi: 48, hand: "LH" }),
+      makeNote({ noteUid: "grace", midi: 59, hand: "RH", isGrace: true, onsetTick: 16, measureIndex: 1 }),
+      makeNote({ noteUid: "right", midi: 60, hand: "RH", onsetTick: 16, measureIndex: 1 }),
+    ]);
+    const [left] = buildPracticeSteps(doc, "lh-only");
+    const [grace, right] = buildPracticeSteps(doc, "rh-only");
+    const [noGrace] = buildPracticeSteps(doc, "rh-only", { skipGraceNotes: true });
+    expect([left.stepIndex, grace.stepIndex, noGrace.stepIndex]).toEqual([0, 0, 0]);
+    let state = createPracticeAnalyticsState();
+    for (const step of [left, grace, right, noGrace]) {
+      state = recordPracticeStepFault(resetCurrentPracticePass(state), step, "wrong-note", 61);
+    }
+    const summaries = buildMeasureErrorSummaries(state);
+    expect(summaries.get(0)?.pitchErrors).toBe(1);
+    expect(summaries.get(1)?.pitchErrors).toBe(3);
+    expect(summaries.get(1)?.recurrentPasses).toBe(2);
+  });
+
   it("merges simultaneous RH and LH non-TieContinuation notes, computes expectedDurationSec, and partitions by PracticeMode", () => {
     const notes: NoteEvent[] = [
       makeNote({ noteUid: "rh-1", midi: 64, hand: "RH", onsetTick: 0, onsetSec: 0, durationSec: 1.0, isTieStart: true }),
@@ -149,9 +170,13 @@ describe("PracticeStep projection (buildPracticeSteps)", () => {
       makeNote({ noteUid: "g1", midi: 61, hand: "RH", onsetTick: 4, onsetSec: 0.5, isGrace: true, graceOrder: 0 }),
       makeNote({ noteUid: "main", midi: 64, hand: "RH", onsetTick: 4, onsetSec: 0.5, isGrace: false }),
     ];
-    const doc = makeScoreDoc(notes);
+    const doc = makeScoreDoc(notes, notes.map(n => ({
+      sliceId: n.noteUid, hand: n.hand, measureIndex: 0, onsetTick: n.onsetTick, onsetSec: n.onsetSec,
+      isGrace: n.isGrace, phraseId: 0, notes: [n], heldNotes: [],
+    })));
 
     const withGrace = buildPracticeSteps(doc, "both", { skipGraceNotes: false });
+    expect(withGrace.map(s => s.primarySliceId)).toEqual(["g1", "g2", "main"]);
     expect(
       withGrace.map((s) => ({
         midis: s.expectedMidis,

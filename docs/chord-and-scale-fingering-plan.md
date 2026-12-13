@@ -1,6 +1,6 @@
 # 钢琴指法「柱式/分解和弦转位几何先验」与「12 调式音阶/琶音周期穿指」优化方案
 
-- **状态**：`draft / ready-for-review`
+> 历史方案。当前版本使用连续的手型与移动代价、重复音型联合求解和可选本地网络。实现及测量结果见[练习与指法说明](practice-and-fingering.md)。
 - **日期**：`2026-11-21`
 - **关联范围**：`src/solver/costModel.ts`、`src/solver/weights.ts`、`src/solver/weights.json`、`src/solver/solveFingering.ts`、`tests/solver.test.ts`
 - **前置方案**：[钢琴指法「纯八度上限极限惩罚」与「乐谱可演奏性自动诊断修复」优化方案](./octave-span-and-score-repair-plan.md)

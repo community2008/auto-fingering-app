@@ -197,8 +197,8 @@ export function argmax5(arr: ArrayLike<number>): Finger {
 
 /**
  * Build a `PriorTable` across both hands using `prior.logProbs(...)`.
- * If `history` is provided, performs a teacher-forced pass using `history` as the
- * chosen finger trajectory; otherwise performs a greedy rollout.
+ * History conditions autoregressive models only. Score-only models can
+ * reuse the same probabilities when a player edits a finger anchor.
  */
 export function buildPriorTableForSlices(
   onsetSlices: readonly OnsetSlice[],
@@ -211,7 +211,7 @@ export function buildPriorTableForSlices(
   }
 ): PriorTable {
   const ignoreExistingFingerings = Boolean(options?.ignoreExistingFingerings);
-  const lambda = options?.lambda ?? DEFAULT_PRIOR_LAMBDA;
+  const lambda = options?.lambda ?? prior.defaultLambda ?? DEFAULT_PRIOR_LAMBDA;
   const perNoteCap = options?.perNoteCap ?? DEFAULT_PRIOR_PER_NOTE_CAP;
   const noteLogProbsByUid: Record<string, Float32Array> = {};
 
@@ -219,12 +219,11 @@ export function buildPriorTableForSlices(
     const notes = slicesToPriorNotes(onsetSlices, hand, ignoreExistingFingerings);
     if (notes.length === 0) continue;
     const flatLogProbs = prior.logProbs(hand, notes, options?.history);
+    if (flatLogProbs.length !== notes.length * 5 || !flatLogProbs.every(Number.isFinite)) {
+      throw new Error("指法模型返回的概率表无效");
+    }
     for (let i = 0; i < notes.length; i++) {
-      const sliceProbs = new Float32Array(5);
-      for (let f = 0; f < 5; f++) {
-        sliceProbs[f] = flatLogProbs[i * 5 + f];
-      }
-      noteLogProbsByUid[notes[i].noteUid] = sliceProbs;
+      noteLogProbsByUid[notes[i].noteUid] = flatLogProbs.slice(5 * i, 5 * i + 5);
     }
   }
 

@@ -930,6 +930,32 @@ export class PianoMotion {
     }
     return state.world;
   }
+
+  /** A stopped practice step needs a readable contact, not an in-flight lift. */
+  practiceFrame(onset: number, duration: number) {
+    const sample = (time: number) => {
+      const world = this.at(time);
+      return { time, world, check: this.check(time, world) };
+    };
+    const frame = sample(onset + Math.min(0.04, duration / 2));
+    if (!frame.check.invalidHands.size || frame.check.ambiguous) return frame;
+
+    // Only inspect ticks with exactly the same intended contacts on both hands.
+    // Never borrow a pose from a previous step, substitution or rolled attack.
+    let start = onset;
+    for (const hand of ["RH", "LH"] as const) {
+      const pose = this.poses[hand][this.tracks[hand].at(frame.time)];
+      if (pose.conflict) return frame;
+      start = Math.max(start, pose.time);
+    }
+    const end = Math.floor(frame.time / STEP + 1e-7);
+    for (let tick = Math.ceil(start / STEP); tick < end; tick++) {
+      const candidate = sample(tick * STEP);
+      if (!candidate.check.invalidHands.size) return candidate;
+    }
+    return frame;
+  }
+
   check(time: number, world: PianoWorld): Validation {
     const missing: Stroke[] = [],
       extra: number[] = [];

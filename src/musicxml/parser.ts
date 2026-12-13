@@ -140,14 +140,18 @@ function computeDivisionsLcm(parts: Element[]): number {
   return currentLcm;
 }
 
-function pitchToMidi(pitchEl: Element): number {
+function readPitch(pitchEl: Element) {
   const step = (textOfChild(pitchEl, "step") ?? "C").toUpperCase();
   const alterText = textOfChild(pitchEl, "alter");
   const octaveText = textOfChild(pitchEl, "octave") ?? "4";
   const alter = alterText ? Number.parseFloat(alterText) : 0;
   const octave = Number.parseInt(octaveText, 10);
   const semitone = STEP_TO_SEMITONE[step] ?? 0;
-  return (octave + 1) * 12 + semitone + Math.round(alter);
+  const accidental = ["♭♭", "♭", "", "♯", "♯♯"][alter + 2];
+  return {
+    midi: (octave + 1) * 12 + semitone + Math.round(alter),
+    writtenPitch: accidental === undefined ? undefined : `${step}${accidental}${octave}`,
+  };
 }
 
 function extractAnchorFingers(elements: Element[]): {
@@ -763,7 +767,7 @@ export function parseMusicXml(xmlText: string, deps?: ParseMusicXmlOptions): Sco
             durationTick: scaledDur,
             onsetSec: 0,
             durationSec: 0,
-            midi: pitchToMidi(pitchEl),
+            ...readPitch(pitchEl),
             hand,
             writtenHand: isSingleStaff ? defaultSingleStaffHand : hand,
             voice,

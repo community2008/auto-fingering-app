@@ -45,10 +45,10 @@ export function useStudioScoreController({
   const [priorLoading, setPriorLoading] = useState<boolean>(false);
   const [priorProgress, setPriorProgress] = useState<PriorLoadProgress | null>(null);
   const [priorFallbackReason, setPriorFallbackReason] = useState<string | null>(null);
+  const modelRequest = useRef(0);
   const [repairPanelOpen, setRepairPanelOpen] = useState<boolean>(false);
   const [isApplyingRepair, setIsApplyingRepair] = useState<boolean>(false);
   const [dismissedRepairIds, setDismissedRepairIds] = useState<Set<string>>(() => new Set());
-  const [warningNavIndex, setWarningNavIndex] = useState<number>(-1);
 
   const rawXmlText = useStudioStore((s) => s.rawXmlText);
   const isSingleStaff = useStudioStore((s) => s.isSingleStaff);
@@ -71,10 +71,6 @@ export function useStudioScoreController({
   }, [solverClientFactory]);
 
   useEffect(() => {
-    setWarningNavIndex(-1);
-  }, [solveResult]);
-
-  useEffect(() => {
     setDismissedRepairIds(new Set());
   }, [rawXmlText]);
 
@@ -95,11 +91,11 @@ export function useStudioScoreController({
       ignoreAnchors,
     );
 
-    const isModelAssist = store.priorMode === "model-assist";
-    if (isModelAssist) {
-      setPriorLoading(true);
-      setPriorFallbackReason(null);
-    }
+    const request = ++modelRequest.current;
+    const isModelAssist = store.priorMode !== "classic" && store.priorLambda > 0;
+    setPriorLoading(isModelAssist);
+    setPriorFallbackReason(null);
+    setPriorProgress(null);
 
     let result;
     try {
@@ -110,21 +106,17 @@ export function useStudioScoreController({
               priorMode: store.priorMode,
               lambda: store.priorLambda,
               ...(store.customModelBaseUrl ? { customModelBaseUrl: store.customModelBaseUrl } : {}),
-              onPriorProgress: (prog) => setPriorProgress(prog),
+              onPriorProgress: (prog) => {
+                if (modelRequest.current === request) setPriorProgress(prog);
+              },
             }
           : {}),
       });
     } finally {
-      if (isModelAssist) {
-        setPriorLoading(false);
-      }
+      if (request === modelRequest.current) setPriorLoading(false);
     }
 
-    if (result.priorFallbackReason) {
-      setPriorFallbackReason(result.priorFallbackReason);
-    } else if (isModelAssist && result.priorUsed) {
-      setPriorFallbackReason(null);
-    }
+    if (request === modelRequest.current) setPriorFallbackReason(result.priorFallbackReason ?? null);
 
     return result;
   };
@@ -223,19 +215,27 @@ export function useStudioScoreController({
 
   const handlePriorModeChange = (nextMode: PriorMode) => {
     useStudioStore.getState().setPriorMode(nextMode);
+    const request = ++modelRequest.current;
+    setPriorLoading(false);
     setPriorFallbackReason(null);
-    if (nextMode === "model-assist" && !rawXmlText && solverClientRef.current?.preloadPrior) {
+    setPriorProgress(null);
+    if (nextMode !== "classic" && !rawXmlText && solverClientRef.current?.preloadPrior) {
       setPriorLoading(true);
       void solverClientRef.current
         .preloadPrior({
+          priorMode: nextMode,
           customModelBaseUrl: useStudioStore.getState().customModelBaseUrl || undefined,
-          onProgress: (prog) => setPriorProgress(prog),
+          onProgress: (prog) => {
+            if (request === modelRequest.current) setPriorProgress(prog);
+          },
         })
         .catch((err) => {
-          setPriorFallbackReason(err instanceof Error ? err.message : String(err));
+          if (!(err instanceof SolverCancelledError) && request === modelRequest.current) {
+            setPriorFallbackReason(err instanceof Error ? err.message : String(err));
+          }
         })
         .finally(() => {
-          setPriorLoading(false);
+          if (request === modelRequest.current) setPriorLoading(false);
         });
       return;
     }
@@ -252,7 +252,7 @@ export function useStudioScoreController({
 
   const handlePriorLambdaChange = (nextLambda: number) => {
     useStudioStore.getState().setPriorLambda(nextLambda);
-    if (rawXmlText && useStudioStore.getState().priorMode === "model-assist") {
+    if (rawXmlText && useStudioStore.getState().priorMode !== "classic") {
       void reSolveScore(
         rawXmlText,
         isSingleStaff,
@@ -294,7 +294,7 @@ export function useStudioScoreController({
 
     setIsResolving(true);
     try {
-      const isModelAssist = store.priorMode === "model-assist";
+      const isModelAssist = store.priorMode !== "classic";
       const input = {
         onsetSlices: store.scoreDoc.onsetSlices,
         profile: store.handSpanProfile,
@@ -319,6 +319,7 @@ export function useStudioScoreController({
         ? await solverClientRef.current.resolveLocal(input)
         : localResolveFingering(input);
 
+      if (isModelAssist) setPriorFallbackReason(result.priorFallbackReason ?? null);
       useStudioStore.getState().commitAnchorResolution({
         targetNoteUid: noteUid,
         override,
@@ -391,11 +392,6 @@ export function useStudioScoreController({
     () => sortWarningsForNavigation(solveResult?.warnings ?? [], onsetSlices),
     [solveResult?.warnings, onsetSlices],
   );
-  const dangerCount = useMemo(
-    () => sortedWarnings.filter((w) => w.severity === "danger").length,
-    [sortedWarnings],
-  );
-  const warnCount = sortedWarnings.length - dangerCount;
 
   const selectedNote = useMemo(() => {
     if (!selectedNoteUid) return null;
@@ -521,14 +517,6 @@ export function useStudioScoreController({
     closePopover();
   };
 
-  const handleStepWarning = (delta: -1 | 1) => {
-    if (sortedWarnings.length === 0) return;
-    const base = warningNavIndex >= 0 ? warningNavIndex : delta > 0 ? -1 : 0;
-    const nextIdx = (base + delta + sortedWarnings.length) % sortedWarnings.length;
-    setWarningNavIndex(nextIdx);
-    handleSelectWarning(sortedWarnings[nextIdx]);
-  };
-
   return {
     solverClientRef,
     isResolving,
@@ -540,15 +528,12 @@ export function useStudioScoreController({
     isApplyingRepair,
     visibleRepairSuggestions,
     hasHighRiskRepair,
-    warningNavIndex,
     onsetSlices,
     noteEvents,
     measureCount,
     measureRisks,
     anchoredNotes,
     sortedWarnings,
-    dangerCount,
-    warnCount,
     selectedNote,
     solveScore,
     handleSingleStaffHandToggle,
@@ -563,6 +548,6 @@ export function useStudioScoreController({
     handleDismissRepair,
     handleApplyRepairOption,
     handleApplyAllRepairs,
-    handleStepWarning,
+    handleSelectWarning,
   };
 }

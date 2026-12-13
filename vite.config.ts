@@ -1,10 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { defineConfig } from "vite";
+import { defineConfig, loadEnv, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import tailwindcss from "@tailwindcss/vite";
-import { scoreLibraryPlugin } from "./server/scoreLibrary";
+import { scoreLibraryPlugin } from "./server/scoreLibrary.ts";
 
 function ensureHttpsCert() {
   const certDir = path.resolve(import.meta.dirname, ".certs");
@@ -41,12 +41,31 @@ function ensureHttpsCert() {
 
 const httpsConfig = ensureHttpsCert();
 
-export default defineConfig({
-  plugins: [react(), tailwindcss(), scoreLibraryPlugin()],
-  // host: true => listen on 0.0.0.0 so other LAN devices can open the page
-  server: { host: true, port: 5173, https: httpsConfig },
-  preview: { host: true, port: 4173, https: httpsConfig },
-  worker: {
-    format: "es",
-  },
+// The runtime opt-out alone would still publish public/models in dist.
+function publicAssetsWithoutModels(): Plugin {
+  return {
+    name: "public-assets-without-models",
+    apply: "build",
+    generateBundle() {
+      const root = path.resolve(import.meta.dirname, "public");
+      for (const file of fs.readdirSync(root, { recursive: true, encoding: "utf8" })) {
+        const fileName = file.split(path.sep).join("/");
+        if (fileName.startsWith("models/") || !fs.statSync(path.join(root, file)).isFile()) continue;
+        this.emitFile({ type: "asset", fileName, source: fs.readFileSync(path.join(root, file)) });
+      }
+    },
+  };
+}
+
+export default defineConfig(({ mode }) => {
+  const flag = loadEnv(mode, process.cwd(), "VITE_BUNDLE_PRIOR").VITE_BUNDLE_PRIOR;
+  const includeModels = flag !== "0" && flag !== "false";
+  return {
+    plugins: [react(), tailwindcss(), scoreLibraryPlugin(), !includeModels && publicAssetsWithoutModels()],
+    build: { copyPublicDir: includeModels },
+    // host: true => listen on 0.0.0.0 so other LAN devices can open the page
+    server: { host: true, port: 5173, https: httpsConfig },
+    preview: { host: true, port: 4173, https: httpsConfig },
+    worker: { format: "es" },
+  };
 });

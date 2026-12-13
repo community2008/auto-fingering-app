@@ -1,6 +1,14 @@
 import type { Finger, Hand, OnsetSlice } from "../domain/types";
 
-export type PriorMode = "classic" | "model-assist";
+export type PriorMode = "classic" | "temporal" | "model-assist";
+export type ModelMode = Exclude<PriorMode, "classic">;
+export function isBundledPriorDisabled(): boolean {
+  const value = import.meta.env?.VITE_BUNDLE_PRIOR;
+  return value === "0" || value === "false";
+}
+
+export const DEFAULT_PRIOR_MODE: PriorMode = isBundledPriorDisabled() ? "classic" : "temporal";
+export const TEMPORAL_LAMBDA = 1.25;
 
 /**
  * Default hyperparameters for the soft prior cost term:
@@ -8,6 +16,10 @@ export type PriorMode = "classic" | "model-assist";
  */
 export const DEFAULT_PRIOR_LAMBDA = 0.85;
 export const DEFAULT_PRIOR_PER_NOTE_CAP = 6.0;
+
+export function defaultStrength(mode: PriorMode) {
+  return mode === "temporal" ? TEMPORAL_LAMBDA : DEFAULT_PRIOR_LAMBDA;
+}
 
 /**
  * Normalized note representation consumed by a `FingeringPrior` implementation.
@@ -49,6 +61,9 @@ export interface PriorTable {
  * or future HMM / motif-consistency models).
  */
 export interface FingeringPrior {
+  /** True for a non-autoregressive model that needs no predicted finger history. */
+  readonly scoreOnly?: boolean;
+  readonly defaultLambda?: number;
   /**
    * Compute log-probabilities `log P(finger = 1..5)` for an ordered single-hand note sequence.
    *

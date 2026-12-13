@@ -1,5 +1,5 @@
 import { StudioIcon } from "./StudioIcon";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { MetronomeBeatEvent } from "../audio/metronome";
 import {
   DEFAULT_PIANO_TIMBRE,
@@ -234,6 +234,18 @@ export function TransportPracticeBar({
     fallbackPerRow: 4,
   });
 
+  const rulerRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const ruler = rulerRef.current;
+    const active = ruler?.querySelector('[aria-current="step"]');
+    if (!active || !ruler || ruler.scrollWidth <= ruler.clientWidth) return;
+    const area = ruler.getBoundingClientRect();
+    const box = active.getBoundingClientRect();
+    if (box.left < area.left || box.right > area.right) {
+      ruler.scrollLeft += (box.left + box.right - area.left - area.right) / 2;
+    }
+  }, [activeMeasureIndex, measureGeometry, layoutMode]);
+
   const clusterByMeasure = new Map<
     number,
     { cluster: PassageCluster; instance: PassageInstance; label: string; palette: ClusterPaletteStyle }
@@ -302,6 +314,7 @@ export function TransportPracticeBar({
         {/* Top Row: Full-Width System-Segmented Measure Ruler + Collapsible Cluster Toggle */}
         <div className={hasScore ? "flex w-full items-center gap-1.5" : "hidden"}>
           <div
+            ref={rulerRef}
             data-testid="measure-ruler"
             aria-label="谱行与小节进度条"
             className="flex min-w-0 flex-1 items-center gap-1.5 overflow-x-auto py-0.5"
@@ -318,16 +331,16 @@ export function TransportPracticeBar({
                 <div
                   key={`sys-pill-${group.systemIndex}`}
                   data-testid={`system-pill-${group.systemIndex}`}
+                  className={`ruler-system relative flex h-6 items-stretch overflow-hidden rounded-md border transition ${
+                    containsActive
+                      ? "border-blue-500 ring-1 ring-blue-300"
+                      : "border-slate-200 bg-slate-100"
+                  }`}
                   style={{
                     flexGrow: group.measureIndices.length,
                     flexBasis: 0,
                     minWidth: `${Math.max(28, group.measureIndices.length * 12)}px`,
                   }}
-                  className={`relative flex h-6 items-stretch overflow-hidden rounded-md border transition ${
-                    containsActive
-                      ? "border-blue-500 ring-1 ring-blue-300"
-                      : "border-slate-200 bg-slate-100"
-                  }`}
                 >
                   <span
                     aria-hidden="true"
@@ -386,6 +399,7 @@ export function TransportPracticeBar({
                           type="button"
                           data-testid={`measure-ruler-item-${mIdx}`}
                           data-in-ab-loop={inAbLoop ? "true" : "false"}
+                          aria-current={isActive ? "step" : undefined}
                           data-severity={severity}
                           data-practice-errors={
                             errorCount > 0 && !isMastered ? String(errorCount) : undefined
@@ -425,6 +439,7 @@ export function TransportPracticeBar({
                                   : RISK_CELL_STYLE[severity]
                           }`}
                         >
+                          <span className="measure-number" aria-hidden="true">{mIdx + 1}</span>
                           {isMastered && (
                             <span
                               data-testid={`measure-ruler-mastered-dot-${mIdx}`}
@@ -599,7 +614,7 @@ export function TransportPracticeBar({
               }`}
             >
               <StudioIcon name={playbackState === "playing" ? "pause" : "play"} size={14} />
-              {playbackState === "playing" ? "暂停" : playbackState === "paused" ? "继续" : "播放"}
+              {playbackState === "playing" ? "暂停" : waitingModeEnabled ? "跟弹" : playbackState === "paused" ? "继续" : "播放"}
             </button>
 
             <button

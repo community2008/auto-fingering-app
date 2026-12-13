@@ -12,7 +12,7 @@ import {
   type SolveResult,
   type TransitionCue,
 } from "../domain/types";
-import { DEFAULT_PRIOR_LAMBDA } from "../prior/types";
+import { defaultStrength, DEFAULT_PRIOR_MODE } from "../prior/types";
 import type { MxlContainer } from "../musicxml/mxl";
 import type { XmlDomDeps } from "../musicxml/parser";
 import type { ExportFormat } from "../musicxml/scoreSession";
@@ -251,8 +251,8 @@ const INITIAL_DATA = {
   singleStaffHand: "RH" as Hand,
   handSpanProfile: DEFAULT_HAND_SPAN_PROFILE,
   ignoreExistingFingerings: false,
-  priorMode: "model-assist" as PriorMode,
-  priorLambda: DEFAULT_PRIOR_LAMBDA,
+  priorMode: DEFAULT_PRIOR_MODE,
+  priorLambda: defaultStrength(DEFAULT_PRIOR_MODE),
   customModelBaseUrl: "",
   scoreDoc: null as ScoreDocument | null,
   renderedXml: null as string | null,
@@ -280,7 +280,10 @@ const createStudioStateCreator: StateCreator<StudioState> = (set, get) => ({
   setSingleStaffHand: (singleStaffHand) => set({ singleStaffHand }),
   setHandSpanProfile: (handSpanProfile) => set({ handSpanProfile }),
   setIgnoreExistingFingerings: (ignoreExistingFingerings) => set({ ignoreExistingFingerings }),
-  setPriorMode: (priorMode) => set({ priorMode }),
+  setPriorMode: (priorMode) => set(s => s.priorMode === priorMode ? s : {
+    priorMode,
+    priorLambda: defaultStrength(priorMode),
+  }),
   setPriorLambda: (priorLambda) => set({ priorLambda }),
   setCustomModelBaseUrl: (customModelBaseUrl) => set({ customModelBaseUrl }),
   setStatus: (status) => set({ status }),

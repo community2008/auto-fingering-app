@@ -26,6 +26,12 @@ export const IMPOSSIBLE_COST = 1e6;
 
 const ALL_FINGERS: Finger[] = [1, 2, 3, 4, 5];
 
+// The cost depends on how much reach is used. Crossing the threshold
+// for displaying a warning should not change the optimum discontinuously.
+function reachLoad(distance: number, comfort: number): number {
+  return Math.min(1, distance / comfort) ** 8;
+}
+
 function generateMonotonicTuples(
   count: number,
   startIdx: number,
@@ -277,30 +283,21 @@ export function computePairwiseSpanCost(
     const over = dist - maxSpan;
     cost +=
       Math.max(vw.overSpanBase, vw.heldStealPenalty * 2) +
-      over * 120 +
+      over * vw.overSpanSlope +
       vw.overSpanTiebreaker * over;
     hasUnreachableSpan = true;
-  } else if (dist >= comfortSpan * vw.wideStretchThreshold - 1e-6) {
-    const nonThumbBias =
-      Math.min(fA, fB) >= 2 && dist >= comfortSpan * vw.wideStretchNonThumbThreshold
-        ? vw.wideStretchNonThumbBias
-        : 1.0;
-    cost +=
-      vw.wideStretchBase * (dist / comfortSpan) * shapeWeight * stretchBias * nonThumbBias;
-    hasWideStretch = true;
+  } else {
+    hasWideStretch = dist >= comfortSpan * vw.wideStretchThreshold - 1e-6;
   }
 
   const lowF = Math.min(fA, fB);
   const highF = Math.max(fA, fB);
-
-  // Strongly penalize 1-4 octaves under S, calibrated under M, relaxed under L
-  if (lowF === 1 && highF === 4 && dist >= 6.8) {
-    if (preset === "S") {
-      cost += vw.octave14SmallPenalty * shapeWeight;
-    } else if (preset === "M") {
-      cost += vw.octave14MediumPenalty * shapeWeight;
-    }
-  }
+  // Load rises smoothly as the pair uses up its reach. The warning threshold
+  // is a display choice and does not introduce a step in the objective.
+  const weight = lowF > 1 ? vw.nonThumbLoad : vw.thumbLoad;
+  // An eighth-power curve keeps ordinary reaches inexpensive and makes
+  // using the final 10% of reach about twice as costly as using 90%.
+  cost += weight * reachLoad(dist, comfortSpan) * shapeWeight * stretchBias;
 
   // Adjacent non-thumb finger spread penalty (2-3, 3-4, 4-5) from PIG-calibrated chord_stretch_adj
   const spreadRatio = dist / scale;
@@ -345,118 +342,6 @@ function evaluateHeldInversionCost(
   return { cost: weights.vertical.heldInversionThumb, hasUnreachableSpan: false };
 }
 
-function matchesFingerTuple(fingers: Finger[], target: readonly Finger[]): boolean {
-  if (fingers.length !== target.length) return false;
-  for (let i = 0; i < target.length; i++) {
-    if (fingers[i] !== target[i]) return false;
-  }
-  return true;
-}
-
-/**
- * Soft voicing geometry prior for 3-note and 4-note chords based on root/inversion
- * interval gaps, complementing pure 2D kinematics on black-key and inner-finger choices.
- */
-function computeChordVoicingPrior(
-  slice: OnsetSlice,
-  fingers: Finger[],
-  _weights: CostWeights = DEFAULT_COST_WEIGHTS
-): number {
-  const notes = slice.notes;
-  const k = notes.length;
-  if (k !== 3 && k !== 4) return 0;
-  const isRH = slice.hand === "RH";
-
-  if (k === 3) {
-    const m0 = notes[0].midi;
-    const m1 = notes[1].midi;
-    const m2 = notes[2].midi;
-    const outerSemitones = m2 - m0;
-    if (outerSemitones < 6 || outerSemitones > 9) return 0;
-
-    const dLow = m1 - m0;
-    const dHigh = m2 - m1;
-    const outerOk = isRH
-      ? fingers[0] === 1 && fingers[2] === 5
-      : fingers[0] === 5 && fingers[2] === 1;
-
-    // Root position triad (3rd + 3rd)
-    if (dLow >= 3 && dLow <= 4 && dHigh >= 3 && dHigh <= 4) {
-      if (!outerOk) return 2.6;
-      return fingers[1] === 3 ? 0 : 1.8;
-    }
-    // 1st inversion triad (3rd + 4th)
-    if (dLow >= 3 && dLow <= 4 && dHigh >= 5 && dHigh <= 6) {
-      if (isRH) {
-        if (matchesFingerTuple(fingers, [1, 2, 5])) return 0;
-        return outerOk ? 1.8 : 1.8 + 1.5;
-      }
-      const blackBottomWhiteTop =
-        isBlackKey(m0) && !isBlackKey(m1) && !isBlackKey(m2);
-      if (
-        matchesFingerTuple(fingers, [5, 3, 1]) ||
-        (blackBottomWhiteTop && matchesFingerTuple(fingers, [5, 2, 1]))
-      ) {
-        return 0;
-      }
-      return 1.6;
-    }
-    // 2nd inversion triad (4th + 3rd)
-    if (dLow >= 5 && dLow <= 6 && dHigh >= 3 && dHigh <= 4) {
-      const target = isRH ? ([1, 3, 5] as const) : ([5, 2, 1] as const);
-      return matchesFingerTuple(fingers, target) ? 0 : 1.8;
-    }
-    return 0;
-  }
-
-  // 4-note chord (octave triad inversions & 7th chords)
-  const m0 = notes[0].midi;
-  const m1 = notes[1].midi;
-  const m2 = notes[2].midi;
-  const m3 = notes[3].midi;
-  const outerSemitones = m3 - m0;
-  if (outerSemitones < 9 || outerSemitones > 12) return 0;
-
-  const outerOk = isRH
-    ? fingers[0] === 1 && fingers[3] === 5
-    : fingers[0] === 5 && fingers[3] === 1;
-  let prior = outerOk ? 0 : 2.8;
-
-  const d0 = m1 - m0;
-  const d1 = m2 - m1;
-  const d2 = m3 - m2;
-  if (Math.max(d0, d1, d2) >= 5) {
-    if (d2 >= 5 && d2 > d1 && d2 > d0) {
-      // Top 4th gap (e.g. root-position octave triad)
-      if (isRH) {
-        if (!matchesFingerTuple(fingers, [1, 2, 3, 5])) prior += 1.6;
-      } else {
-        const hasBlack = notes.some((n) => isBlackKey(n.midi));
-        const ok =
-          matchesFingerTuple(fingers, [5, 3, 2, 1]) ||
-          (!hasBlack && matchesFingerTuple(fingers, [5, 4, 2, 1]));
-        if (!ok) prior += 1.6;
-      }
-    } else if (d1 >= 5 && d1 > d0 && d1 > d2) {
-      // Middle 4th gap (e.g. 1st-inversion octave triad)
-      const target = isRH ? ([1, 2, 4, 5] as const) : ([5, 4, 2, 1] as const);
-      if (!matchesFingerTuple(fingers, target)) prior += 1.6;
-    } else if (d0 >= 5 && d0 > d1 && d0 > d2) {
-      // Bottom 4th gap (e.g. 2nd-inversion octave triad)
-      if (isRH) {
-        const ok =
-          matchesFingerTuple(fingers, [1, 2, 4, 5]) ||
-          (isBlackKey(m1) && matchesFingerTuple(fingers, [1, 3, 4, 5]));
-        if (!ok) prior += 1.6;
-      } else {
-        if (!matchesFingerTuple(fingers, [5, 3, 2, 1])) prior += 1.6;
-      }
-    }
-  }
-
-  return prior;
-}
-
 export function computeVerticalCost(
   slice: OnsetSlice,
   fingers: Finger[],
@@ -478,9 +363,11 @@ export function computeVerticalCost(
   const notes = slice.notes;
   const k = notes.length;
   const outerSemitones = k >= 2 ? notes[k - 1].midi - notes[0].midi : 0;
-  const isOuterChordFrame = k >= 3 && outerSemitones >= 5;
-  const thumbSideIdx = slice.hand === "RH" ? 0 : k - 1;
-  const pinkySideIdx = slice.hand === "RH" ? k - 1 : 0;
+  // A wider grip can share a depth adjustment across the other contacts.
+  // Minimizing (1 - support * tilt)^2 + tilt^2 yields this residual effort.
+  // Static reach and crowding are still checked for every contact below.
+  const support = (k - 1) * outerSemitones / vw.depthSpan;
+  const depthEffort = 1 / (1 + support * support);
   const contacts: KinematicContact[] = [];
   const activeNoteMidisByFinger = new Map<Finger, number>();
   for (let i = 0; i < notes.length; i++) {
@@ -529,20 +416,20 @@ export function computeVerticalCost(
     if (f === 4) cost += vw.finger4 * weakMultiplier;
     if (f === 5) cost += vw.finger5 * weakMultiplier;
 
-    // Black key thumb / pinky penalties (exempt outer 1/5 frame on 3+ note chords)
     if (isBlackKey(n.midi)) {
-      if (f === 1) {
-        cost +=
-          isOuterChordFrame && i === thumbSideIdx
-            ? vw.thumbBlackLearned
-            : thumbBlackCost;
-      }
-      if (f === 5) {
-        cost +=
-          isOuterChordFrame && i === pinkySideIdx
-            ? vw.pinkyBlack * 0.15
-            : vw.pinkyBlack;
-      }
+      if (f === 1) cost += vw.thumbBlackLearned + (thumbBlackCost - vw.thumbBlackLearned) * depthEffort;
+      if (f === 5) cost += vw.pinkyBlack * depthEffort;
+    }
+
+    // Distribute the inner voices by finger spacing. The four long fingers
+    // share a resting pitch, while the thumb can open independently. Use
+    // semitones for nominal spacing. Physical spans and pose still use the
+    // actual key centres and black-key depth.
+    if (k >= 3 && i > 0 && f > 1 && fingers[i - 1] > 1) {
+      const gap = n.midi - notes[i - 1].midi;
+      const naturalGap = Math.abs(f - fingers[i - 1]) * vw.fingerSpacing;
+      const strain = gap - naturalGap;
+      cost += vw.spacingWeight * strain * strain;
     }
 
     // Pairwise chord ergonomics
@@ -617,7 +504,6 @@ export function computeVerticalCost(
     cost += kin2d.crowdingEnergy + poseComfort * 0.15;
   }
 
-  cost += computeChordVoicingPrior(slice, fingers, weights);
   cost += softPriorBias;
 
   return { cost, hasUnreachableSpan, hasWideStretch };
@@ -648,40 +534,7 @@ export function resolveDepartureFingers(
   return changed ? resolved : fingers;
 }
 
-function computeCrossingExtra(
-  isThumbUnder: boolean,
-  nonThumbFinger: Finger,
-  prevIsBlack: boolean,
-  currIsBlack: boolean,
-  absD: number,
-  hw: CostWeights["horizontal"]
-): number {
-  if (isThumbUnder && prevIsBlack && !currIsBlack) {
-    // Black-key pivot to white-key thumb: 4->1 and 3->1 feel natural; short <1.0 2->1 is discouraged
-    return nonThumbFinger === 4
-      ? 0.45
-      : nonThumbFinger === 3
-        ? -0.35
-        : absD >= 1.0
-          ? hw.cross2Extra
-          : hw.cross2Extra + 1.4;
-  }
-  if (!isThumbUnder && !prevIsBlack && currIsBlack) {
-    // White-key thumb crossing onto raised black key (e.g. LH 1->4, 1->3)
-    return nonThumbFinger === 4
-      ? -1.1
-      : nonThumbFinger === 3
-        ? -0.25
-        : hw.cross2Extra;
-  }
-  if (!prevIsBlack && !currIsBlack && nonThumbFinger === 2 && absD <= 1.25) {
-    // Suppress pure white-key stepwise 2<->1 chopping
-    return hw.cross2Extra + 2.4;
-  }
-  return nonThumbFinger === 2 ? hw.cross2Extra : nonThumbFinger === 4 ? hw.cross4Extra : 0;
-}
-
-function evaluateDirectedNoteTransition(
+export function evaluateDirectedNoteTransition(
   prevMidi: number,
   prevFinger: Finger,
   currMidi: number,
@@ -692,7 +545,8 @@ function evaluateDirectedNoteTransition(
   profile: HandSpanProfile,
   weights: CostWeights,
   monoPair: boolean,
-  skipAirborneSameFinger = false
+  skipAirborneSameFinger = false,
+  soundingSec = 0
 ): {
   cost: number;
   isThumbUnder: boolean;
@@ -707,11 +561,18 @@ function evaluateDirectedNoteTransition(
   const absD = Math.abs(d);
   const prevIsBlack = isBlackKey(prevMidi);
   const currIsBlack = isBlackKey(currMidi);
+  // Estimate the free movement interval from the midpoint of the previous
+  // contact to the next attack. A rest gives more time without retiming notes.
+  const available = dt - 0.5 * Math.min(soundingSec, dt);
 
+  // Successive notes can pivot with a moving wrist. Scale the effort below
+  // without classifying the same move as a free leap for a smaller hand.
+  // Simultaneous and held contacts still use the scaled reach limits.
+  const withinPivot = absD <= hw.crossMax;
   const isThumbUnder =
-    d > 0.2 && absD <= hw.crossMax * scale && currFinger === 1 && prevFinger >= 2 && prevFinger <= 4;
+    withinPivot && d > 0.2 && currFinger === 1 && prevFinger >= 2 && prevFinger <= 4;
   const isCrossOver =
-    d < -0.2 && absD <= hw.crossMax * scale && prevFinger === 1 && currFinger >= 2 && currFinger <= 4;
+    withinPivot && d < -0.2 && prevFinger === 1 && currFinger >= 2 && currFinger <= 4;
 
   let cost = 0;
   let hasWideStretch = false;
@@ -720,7 +581,9 @@ function evaluateDirectedNoteTransition(
   if (prevFinger === currFinger) {
     if (prevMidi !== currMidi) {
       if (!(skipAirborneSameFinger && absD > hw.crossMax)) {
-        cost += hw.sameFingerBase + hw.sameFingerDist * absD + (absD / dt) * hw.sameFingerVelocity;
+        // Reusing a finger adds a lift and a new attack to lateral travel.
+        const travel = absD + 1;
+        cost += hw.sameFingerBase + hw.sameFingerDist * absD + (travel / available) * hw.sameFingerVelocity;
       }
     } else if (dt < hw.sameKeyRepeatFastThreshold) {
       // Fast same-key repetition favors finger alternation
@@ -737,26 +600,25 @@ function evaluateDirectedNoteTransition(
   }
 
   if (isThumbUnder || isCrossOver) {
-    const nonThumbFinger = isThumbUnder ? prevFinger : currFinger;
-    const extra = computeCrossingExtra(
-      isThumbUnder,
-      nonThumbFinger,
-      prevIsBlack,
-      currIsBlack,
-      absD,
-      hw
-    );
-    cost += hw.crossBase + extra;
+    // Moving under the palm consumes some reach. With a raised pivot a
+    // longer crossing favours a finger closer to the thumb.
+    const pivot = (isThumbUnder ? prevFinger : currFinger) - 3;
+    const raised = isThumbUnder ? prevIsBlack : currIsBlack;
+    const blackThumb = isThumbUnder ? currIsBlack : prevIsBlack;
+    const clearance = Number(raised) - Number(blackThumb);
+    const travel = absD + (isThumbUnder ? hw.underReach : 0);
+    cost += hw.crossBase + hw.crossOffset * pivot * pivot
+      - clearance * (hw.crossLift + hw.crossLeverage * pivot * (hw.pivotDistance - travel));
     if (absD > hw.crossWideThreshold * scale) {
       cost += (absD - hw.crossWideThreshold * scale) * hw.crossWideSlope;
     }
-    if (isThumbUnder && currIsBlack) {
+    if (isThumbUnder && clearance < 0) {
       cost += profile.avoidThumbOnBlack
         ? hw.crossThumbBlackAvoid
         : hw.crossThumbBlackLearned;
     }
   } else if (
-    absD <= hw.crossMax * scale &&
+    withinPivot &&
     ((d > 0.2 && currFinger < prevFinger) || (d < -0.2 && currFinger > prevFinger))
   ) {
     // Non-thumb crossing violation (IFR guard: 3<->4 reverse crossings carry extra prohibitive cost)
@@ -776,16 +638,29 @@ function evaluateDirectedNoteTransition(
     // Two successive single notes can use the near edges of their keys
     // when sharing a wrist position. Do not relax simultaneous spans.
     const width = absD * REAL_WHITE_KEY_WIDTH_MM;
-    const inset = monoPair && dt <= 0.16 && Math.abs(currMidi - prevMidi) <= 12
+    const inset = monoPair && Math.abs(currMidi - prevMidi) <= 12
       ? contactInsetMm(prevMidi, width, scale) + contactInsetMm(currMidi, width, scale)
       : 0;
-    if (absD - inset / REAL_WHITE_KEY_WIDTH_MM > maxSpan + 1e-6 && dt < 0.2) {
-      cost += hw.fastOverSpanBase + (absD - maxSpan) * hw.fastOverSpanSlope;
+    // Even at maximum opening the wrist must cover the remaining distance.
+    // Acceleration scales with distance / time². Cap this term as the
+    // wrist trajectory is already priced below. Warning thresholds do not
+    // affect the path cost.
+    const extra = Math.max(0, absD - inset / REAL_WHITE_KEY_WIDTH_MM - maxSpan);
+    if (extra > 0 && dt < hw.repositionSec) {
+      // Estimate the distance covered from rest at a constant acceleration,
+      // reaching the comfortable velocity after one repositioning interval.
+      const reach = 0.5 * hw.velocityThreshold * available ** 2 / hw.repositionSec;
+      const urgency = 1 - (dt / hw.repositionSec) ** 2;
+      cost += hw.fastOverSpanBase * urgency ** 2 * extra ** 2 / (extra ** 2 + reach ** 2);
+    }
+    if (extra > 1e-6 && dt < 0.2) {
       hasUnreachableSpan = true;
     } else if (absD >= comfortSpan * weights.vertical.wideStretchThreshold - 1e-6 && dt < 0.4) {
-      cost += hw.fastWideStretch;
       hasWideStretch = true;
     }
+    // Slowing down affords more time to reposition, even for a stretch
+    // above the warning threshold. Only simultaneous contacts bear full load.
+    cost += hw.fastWideStretch * reachLoad(absD, comfortSpan) / (1 + (dt / hw.repositionSec) ** 2);
     if (absD <= 4.0 * scale) {
       const expectedDist = Math.abs(currFinger - prevFinger) * scale;
       const rawDiff = absD - expectedDist;
@@ -836,19 +711,11 @@ export function computeHorizontalCost(
       dt,
       profile,
       weights,
-      true
+      true,
+      false,
+      prevSlice.notes[0].durationSec
     );
     cost += res.cost;
-    // Suppress same-finger stepwise slides (e.g. 5->5 / 1->1) in monophonic scale passages
-    const semitoneDiff = Math.abs(currMidi - prevMidi);
-    if (
-      effectivePrevFingers[0] === currFingers[0] &&
-      semitoneDiff >= 1 &&
-      semitoneDiff <= 2 &&
-      dt <= 0.35
-    ) {
-      cost += 2.5;
-    }
     hasCrossing = res.isThumbUnder || res.isCrossOver;
     if (res.hasWideStretch) hasWideStretch = true;
     if (res.hasUnreachableSpan) hasUnreachableSpan = true;
@@ -893,7 +760,8 @@ export function computeHorizontalCost(
         profile,
         weights,
         false,
-        skipAirborneSameFinger
+        skipAirborneSameFinger,
+        prevSlice.notes[bestIdx].durationSec
       );
       pairedCostSum += res.cost;
       if (!bothChords && (res.isThumbUnder || res.isCrossOver)) hasCrossing = true;
@@ -953,21 +821,25 @@ export function computeHorizontalCost(
   const currRoot = computeHandRoot(currSlice.notes, currFingers, hand);
   const rootShift = Math.abs(currRoot - prevRoot);
 
-  const is41Crossing =
-    isMonoPair &&
-    hasCrossing &&
-    ((effectivePrevFingers[0] === 4 && currFingers[0] === 1) ||
-      (effectivePrevFingers[0] === 1 && currFingers[0] === 4));
-  const freeShift = hasCrossing
-    ? is41Crossing
-      ? Math.max(hw.shiftFreeCross, 4.5)
-      : hw.shiftFreeCross
-    : hw.shiftFreeBase;
-  if (rootShift > freeShift) {
-    const shiftWeight = profile.preferStablePosition
-      ? hw.shiftCost * hw.shiftCostStableMultiplier
-      : hw.shiftCost;
-    cost += shiftWeight * (rootShift - freeShift);
+  // Rotation and opening the hand both reduce the lateral travel of the wrist.
+  let freeShift = hasCrossing ? hw.shiftFreeCross : hw.shiftFreeBase;
+  if (isMonoPair) {
+    const gap = currFingers[0] - effectivePrevFingers[0];
+    if (hasCrossing) {
+      freeShift += Math.max(0, Math.abs(gap) - 2);
+    } else if ((currRoot - prevRoot) * gap > 0) {
+      const reach = getComfortSpan(effectivePrevFingers[0], currFingers[0], scale);
+      freeShift += Math.min(1, hw.spanMobility * rootShift) * Math.max(0, reach - Math.abs(gap));
+    }
+  }
+  const excessShift = Math.max(0, rootShift - freeShift);
+  cost += hw.shiftCost * excessShift;
+  if (profile.preferStablePosition) {
+    // Charge both distance and the initiation of a movement. The latter
+    // approaches one smoothly, so splitting a leap into many small shifts
+    // does not make travel free. Units are white-key widths.
+    const initiation = 1 - Math.exp(-rootShift);
+    cost += hw.shiftCost * (hw.shiftCostStableMultiplier - 1) * (excessShift + initiation);
   }
 
   // Ergonomic per-finger travel economy (weighted by finger strength & black-key ease)
@@ -991,9 +863,8 @@ export function computeHorizontalCost(
   // High-speed hand leap penalty (for crossings, only excess shift beyond freeShift counts as a leap)
   const leapShift = hasCrossing ? Math.max(0, rootShift - freeShift) : rootShift;
   const velocity = leapShift / (dt + 0.1);
-  if (velocity > hw.velocityThreshold) {
-    cost += hw.velocitySlope * (velocity - hw.velocityThreshold);
-  }
+  const excess = Math.max(0, velocity - hw.velocityThreshold);
+  cost += hw.velocitySlope * excess;
 
   return { cost, hasWideStretch, hasUnreachableSpan };
 }

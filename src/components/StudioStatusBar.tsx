@@ -1,4 +1,7 @@
+import { useMemo, useState } from "react";
+import { movementHint } from "./warningUtils";
 import type {
+  PriorMode,
   ScoreRepairOption,
   ScoreRepairSuggestion,
   SolveResult,
@@ -21,13 +24,11 @@ export interface StudioStatusBarProps {
   isResolving: boolean;
   status: string;
   solveResult: SolveResult | null;
+  priorMode: PriorMode;
   priorLambda: number;
   priorFallbackReason: string | null;
-  dangerCount: number;
-  warnCount: number;
   sortedWarnings: TransitionCue[];
-  warningNavIndex: number;
-  onStepWarning: (delta: -1 | 1) => void;
+  onSelectWarning: (cue: TransitionCue) => void;
   visibleRepairSuggestions: ScoreRepairSuggestion[];
   hasHighRiskRepair: boolean;
   repairPanelOpen: boolean;
@@ -48,7 +49,6 @@ export interface StudioStatusBarProps {
   handsRejoinSpeed: { from: number; to: number } | null;
   practiceReportOpen: boolean;
   setPracticeReportOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  practiceAccuracyPercent: number;
   practiceProgression: PracticeProgressionEvaluation;
   repeatRecommendations: PracticeRepeatRecommendation[];
   onResetPracticeAnalytics: () => void;
@@ -70,13 +70,11 @@ export function StudioStatusBar({
   isResolving,
   status,
   solveResult,
+  priorMode,
   priorLambda,
   priorFallbackReason,
-  dangerCount,
-  warnCount,
   sortedWarnings,
-  warningNavIndex,
-  onStepWarning,
+  onSelectWarning,
   visibleRepairSuggestions,
   hasHighRiskRepair,
   repairPanelOpen,
@@ -97,7 +95,6 @@ export function StudioStatusBar({
   handsRejoinSpeed,
   practiceReportOpen,
   setPracticeReportOpen,
-  practiceAccuracyPercent,
   practiceProgression,
   repeatRecommendations,
   onResetPracticeAnalytics,
@@ -110,6 +107,18 @@ export function StudioStatusBar({
   setDiffDropdownOpen,
   onSelectNote,
 }: StudioStatusBarProps) {
+  const [activeWarning, setActiveWarning] = useState<TransitionCue | null>(null);
+  const dangerCount = useMemo(() => sortedWarnings.filter(w => w.severity === "danger").length, [sortedWarnings]);
+  const warnCount = sortedWarnings.length - dangerCount;
+  const selected = activeWarning ? sortedWarnings.indexOf(activeWarning) : -1;
+  const onStepWarning = (delta: -1 | 1) => {
+    const length = sortedWarnings.length;
+    if (!length) return;
+    const base = selected < 0 && delta === -1 ? 0 : selected;
+    const next = sortedWarnings[(base + delta + length) % length];
+    setActiveWarning(next);
+    onSelectWarning(next);
+  };
   return (
     <div
       data-testid="top-status-warning-bar"
@@ -143,7 +152,7 @@ export function StudioStatusBar({
             data-testid="prior-used-badge"
             className="hidden shrink-0 rounded-md bg-teal-50 px-2 py-1 text-[11px] font-medium text-teal-800 lg:inline"
           >
-            模型辅助 (λ={priorLambda.toFixed(2)})
+            {priorMode === "temporal" ? "轻量网络" : "Lumikey"} · λ={priorLambda.toFixed(2)}
           </span>
         )}
         {priorFallbackReason && (
@@ -151,7 +160,7 @@ export function StudioStatusBar({
             data-testid="status-prior-fallback-badge"
             className="shrink-0 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800"
           >
-            模型先验已回退经典求解
+            模型不可用，使用经典算法
           </span>
         )}
       </div>
@@ -185,13 +194,14 @@ export function StudioStatusBar({
                 >
                   &gt;
                 </button>
-                {warningNavIndex >= 0 && sortedWarnings[warningNavIndex] && (
+                {selected >= 0 && activeWarning && (
                   <span
                     data-testid="active-warning-label"
+                    title={activeWarning.spanContext === "release" ? activeWarning.label : undefined}
                     className="max-w-32 truncate font-medium text-slate-700"
                   >
-                    第{sortedWarnings[warningNavIndex].measureIndex + 1}小节{" "}
-                    {sortedWarnings[warningNavIndex].label}
+                    第{activeWarning.measureIndex + 1}小节 {activeWarning.hand === "LH" ? "左手" : "右手"}{" "}
+                    {movementHint(activeWarning)}
                   </span>
                 )}
               </>
@@ -321,7 +331,6 @@ export function StudioStatusBar({
             onReset={onResetPracticeAnalytics}
             practiceAnalytics={practiceAnalytics}
             totalPracticeFaults={totalPracticeFaults}
-            practiceAccuracyPercent={practiceAccuracyPercent}
             handsRejoinSpeed={handsRejoinSpeed}
             practiceProgression={practiceProgression}
             repeatRecommendations={repeatRecommendations}

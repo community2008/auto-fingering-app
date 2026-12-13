@@ -41,8 +41,10 @@ import {
   createWaitingModeState,
   doesNoteOnMatchPausedStep,
   findAbLoopStepRange,
+  firstStepAtOrAfterMeasure,
   handleWaitingNoteOffWithResult,
   handleWaitingNoteOn,
+  practiceStepAtOrAfter,
   type WaitingStepAdvanceResult,
 } from "../practice/waitingMode";
 import { useGuidedSessionStore } from "../store/useGuidedSessionStore";
@@ -96,6 +98,19 @@ export interface UseWaitingModePracticeOptions {
   setPopoverAnchorRect: React.Dispatch<React.SetStateAction<PopoverAnchorRect | null>>;
   requestAnimationFrame?: (cb: FrameRequestCallback) => number;
   cancelAnimationFrame?: (id: number) => void;
+}
+
+/** Keep selection, input and cue previews on the same hand-specific timeline. */
+function practiceWindow(steps: PracticeStep[], loop?: AbLoopBounds) {
+  const range = findAbLoopStepRange(steps, loop);
+  const first = range?.startStepIndex ?? 0;
+  const last = range?.endStepIndex ?? (loop?.enabled ? -1 : steps.length - 1);
+  const at = (index: number) => {
+    if (last < first) return undefined;
+    if (range && (index < first || index > last)) return steps[first];
+    return steps[Math.min(index, last)];
+  };
+  return { first, last, at };
 }
 
 export function useWaitingModePractice({
@@ -153,6 +168,7 @@ export function useWaitingModePractice({
     createWaitingModeState(0),
   );
   const waitingStateRef = useRef<WaitingModeState>(waitingState);
+  const [lastWrongMidi, setLastWrongMidi] = useState<number | null>(null);
   const setWaitingStateSync = (next: WaitingModeState) => {
     waitingStateRef.current = next;
     setWaitingState(next);
@@ -188,6 +204,49 @@ export function useWaitingModePractice({
     [scoreDoc, effectivePracticeMode, skipGraceNotes],
   );
 
+  const selectedSlice = useMemo(
+    () => onsetSlices.find(s => s.sliceId === selectedSliceId),
+    [onsetSlices, selectedSliceId],
+  );
+  const selection = selectedSlice ? practiceStepAtOrAfter(practiceSteps, selectedSlice)
+    : firstStepAtOrAfterMeasure(practiceSteps, selectedMeasureIndex ?? 0);
+  const rehearsal = practiceWindow(practiceSteps, waitingModeEnabled ? abLoop : undefined);
+  const { first: firstStep, last: lastStep } = rehearsal;
+  const emptyLoop = lastStep < firstStep;
+  const completed = waitingModeEnabled && !abLoop.enabled && playbackState === "stopped" &&
+    practiceSteps.length > 0 && waitingState.currentStepIndex === practiceSteps.length;
+  const currentStep = rehearsal.at(waitingModeEnabled && playbackState !== "stopped"
+    ? waitingState.currentStepIndex : selection);
+  const stepIndex = currentStep?.stepIndex ?? firstStep;
+  const nextStep = stepIndex < lastStep ? practiceSteps[stepIndex + 1]
+    : waitingModeEnabled && abLoop.enabled ? rehearsal.at(firstStep) : undefined;
+
+  const previewGeneration = useRef(0);
+  const [previewState, setPreviewState] = useState<"idle" | "loading" | "failed">("idle");
+  useEffect(() => {
+    setLastWrongMidi(null);
+    setPreviewState("idle");
+    return () => { previewGeneration.current++; };
+  }, [currentStep, waitingModeEnabled, playbackState]);
+
+  const previewStep = async () => {
+    const audio = audioEngineRef.current;
+    if (!audio || !currentStep || previewState === "loading") return;
+    const generation = ++previewGeneration.current;
+    setPreviewState("loading");
+    try {
+      await audio.prepare();
+      if (generation !== previewGeneration.current) return;
+      const time = audio.getAudioContext().currentTime;
+      // Audition the active hand(s) directly without generating practice input.
+      const duration = Math.max(0.25, Math.min(1, currentStep.expectedDurationSec / playbackSpeed));
+      for (const midi of currentStep.expectedMidis) audio.triggerNote({ midi, time, duration });
+      setPreviewState("idle");
+    } catch {
+      if (generation === previewGeneration.current) setPreviewState("failed");
+    }
+  };
+
   const measureErrorsByIndex = useMemo(
     () => buildMeasureErrorSummaries(practiceAnalytics, effectivePracticeMode),
     [practiceAnalytics, effectivePracticeMode],
@@ -220,13 +279,6 @@ export function useWaitingModePractice({
     return total;
   }, [measureErrorsByIndex]);
 
-  const practiceAccuracyPercent = useMemo(() => {
-    if (practiceAnalytics.totalStepsCompleted === 0) return 100;
-    return Math.round(
-      (practiceAnalytics.firstTryCleanSteps / practiceAnalytics.totalStepsCompleted) * 100,
-    );
-  }, [practiceAnalytics.totalStepsCompleted, practiceAnalytics.firstTryCleanSteps]);
-
   const practiceProgression = useMemo(
     () =>
       evaluatePracticeProgression(practiceAnalytics, {
@@ -251,6 +303,8 @@ export function useWaitingModePractice({
   );
 
   const resetPracticeProgress = () => {
+    setWaitingStateSync(createWaitingModeState());
+    setLastWrongMidi(null);
     setPracticeAnalytics(createPracticeAnalyticsState());
     setHandsRejoinSpeed(null);
     setPracticeReportOpen(false);
@@ -263,6 +317,47 @@ export function useWaitingModePractice({
     if (preservePlayingState) {
       updatePlaybackState("playing");
       playbackEngineRef.current?.setMetronomePaused(true);
+    }
+  };
+
+  const seekWaiting = (index: number) => {
+    cancelWaitingLoopGapIfActive(playbackState === "playing");
+    const target = rehearsal.at(index);
+    setWaitingStateSync(createWaitingModeState(target?.stepIndex));
+    setPracticeAnalytics(resetCurrentPracticePass);
+    if (playbackState !== "stopped") syncToPracticeStep(target ?? null, playbackState);
+    else if (target?.primarySliceId) useStudioStore.getState().selectSlice(target.primarySliceId);
+  };
+
+  const stepForMeasure = (measure: number, resume = false) => {
+    const index = firstStepAtOrAfterMeasure(practiceSteps, measure);
+    return waitingModeEnabled && abLoop.enabled && !resume ? rehearsal.at(index) : practiceSteps[index];
+  };
+
+  // The ruler and settings can change the loop while a chord is half played.
+  // Reposition before accepting the next note and discard the old partial pass.
+  useEffect(() => {
+    if (!waitingModeEnabled || guidedControllerRef.current?.studioMode === "guided") return;
+    seekWaiting(waitingStateRef.current.currentStepIndex);
+  }, [abLoop.enabled, abLoop.startMeasureIndex, abLoop.endMeasureIndex]);
+
+  const movePracticeStep = (delta: -1 | 1) => {
+    if (!currentStep || (!waitingModeEnabled && playbackState === "playing")) return;
+    const index = stepIndex + delta;
+    if (index < firstStep || index > lastStep) return;
+    setPopoverOpen(false);
+    cancelWaitingLoopGapIfActive(playbackState === "playing");
+    if (!waitingModeEnabled && playbackState === "paused") playbackEngineRef.current?.stop();
+    const state = waitingModeEnabled ? (playbackState === "playing" ? "playing" : "paused") : "stopped";
+    setWaitingStateSync(createWaitingModeState(index));
+    setPracticeAnalytics(resetCurrentPracticePass);
+    updatePlaybackState(state);
+    const target = practiceSteps[index];
+    if (state === "stopped") {
+      syncToPracticeStep(null, state);
+      if (target.primarySliceId) useStudioStore.getState().selectSlice(target.primarySliceId);
+    } else {
+      syncToPracticeStep(target, state);
     }
   };
 
@@ -366,7 +461,7 @@ export function useWaitingModePractice({
     const guided = guidedControllerRef.current;
     const isGuidedStage0 = guided?.studioMode === "guided" && guided.sessionPhase === "stage0";
     const activeSteps = isGuidedStage0 ? guided.activeChunkSteps : practiceSteps;
-    if ((!waitingModeEnabled && !isGuidedStage0) || activeSteps.length === 0) return;
+    if ((!isGuidedStage0 && (!waitingModeEnabled || emptyLoop)) || activeSteps.length === 0) return;
     if (!isGuidedStage0 && waitingLoopGapActiveRef.current) return;
 
     const currentWaiting = waitingStateRef.current;
@@ -374,6 +469,8 @@ export function useWaitingModePractice({
     if (!isGuidedStage0 && playbackState === "paused") {
       const currentStep = activeSteps[currentWaiting.currentStepIndex];
       if (!doesNoteOnMatchPausedStep(currentStep, midi)) {
+        // Show the player which pitch they tried, without scoring an idle input.
+        setLastWrongMidi(midi);
         return;
       }
       isPlayingNow = true;
@@ -394,6 +491,7 @@ export function useWaitingModePractice({
     });
     setWaitingStateSync(result.nextState);
 
+    if (!isGuidedStage0) setLastWrongMidi(result.faultReason === "wrong-note" ? midi : null);
     if (result.faultReason === "wrong-note") {
       if (isGuidedStage0 || !absoluteStrictnessEnabled) {
         // Keep quick grazes visible even if NoteOn and NoteOff render together.
@@ -445,7 +543,7 @@ export function useWaitingModePractice({
     const guided = guidedControllerRef.current;
     const isGuidedStage0 = guided?.studioMode === "guided" && guided.sessionPhase === "stage0";
     const activeSteps = isGuidedStage0 ? guided.activeChunkSteps : practiceSteps;
-    if ((!waitingModeEnabled && !isGuidedStage0) || activeSteps.length === 0) return;
+    if ((!isGuidedStage0 && (!waitingModeEnabled || emptyLoop)) || activeSteps.length === 0) return;
     const currentWaiting = waitingStateRef.current;
     const activeStep = activeSteps[currentWaiting.currentStepIndex];
     const res = handleWaitingNoteOffWithResult(currentWaiting, midi, {
@@ -471,6 +569,7 @@ export function useWaitingModePractice({
     if (
       !waitingModeEnabled ||
       playbackState !== "playing" ||
+      emptyLoop ||
       !waitingState.isHolding ||
       waitingState.tainted
     ) {
@@ -515,39 +614,36 @@ export function useWaitingModePractice({
     customCancelRaf,
   ]);
 
-  const handleAdvanceProgressionMeasures = (
-    startMeasureIndex: number,
-    endMeasureIndex: number,
-  ) => {
-    if (!scoreDoc) return;
-    const nextLoop = normalizeAbLoopBounds(
-      {
-        startMeasureIndex,
-        endMeasureIndex,
-        enabled: true,
-        loopGap: abLoop.loopGap,
-      },
-      measureCount,
-    );
-    setAbLoop(nextLoop);
-    setAbPickStep("idle");
-    setAbPickStartMeasure(null);
-    playbackEngineRef.current?.setAbLoop(nextLoop);
-
-    const nextSteps = buildPracticeSteps(scoreDoc, effectivePracticeMode, { skipGraceNotes });
-    const range = findAbLoopStepRange(nextSteps, nextLoop);
-    const startIdx = range ? range.startStepIndex : 0;
-
+  const beginWaiting = (step: PracticeStep | undefined, state: "playing" | "paused" = "playing") => {
     if (!waitingModeEnabled) {
+      playbackEngineRef.current?.stop();
       setWaitingModeEnabledSync(true);
       setMidiLocalSound(false);
     }
+    setPopoverOpen(false);
     cancelWaitingLoopGapIfActive(false);
-    setWaitingStateSync(createWaitingModeState(startIdx));
-    updatePlaybackState("playing");
+    setWaitingStateSync(createWaitingModeState(step?.stepIndex));
+    updatePlaybackState(step ? state : "paused");
     playbackEngineRef.current?.setMetronomePaused(true);
-    syncToPracticeStep(nextSteps[startIdx] ?? null, "playing");
+    syncToPracticeStep(step ?? null, state);
     setPracticeReportOpen(false);
+  };
+
+  const handleAdvanceProgressionMeasures = (
+    startMeasureIndex: number,
+    endMeasureIndex: number,
+    steps = practiceSteps,
+  ) => {
+    if (!scoreDoc) return;
+    const loop = normalizeAbLoopBounds(
+      { startMeasureIndex, endMeasureIndex, enabled: true, loopGap: abLoop.loopGap },
+      measureCount,
+    );
+    setAbLoop(loop);
+    setAbPickStep("idle");
+    setAbPickStartMeasure(null);
+    playbackEngineRef.current?.setAbLoop(loop);
+    beginWaiting(practiceWindow(steps, loop).at(0));
   };
 
   const changePracticeMode = (mode: PracticeMode) => {
@@ -564,40 +660,33 @@ export function useWaitingModePractice({
     setPracticeAnalytics(resetCurrentPracticePass);
   };
 
+  const remapWaitingCursor = (steps: PracticeStep[]) => {
+    const index = selectedSlice ? practiceStepAtOrAfter(steps, selectedSlice) : 0;
+    const target = practiceWindow(steps, abLoop).at(index);
+    cancelWaitingLoopGapIfActive(playbackState === "playing");
+    setWaitingStateSync(createWaitingModeState(target?.stepIndex));
+    if (playbackState !== "stopped") syncToPracticeStep(target ?? null, playbackState);
+  };
+
   const handlePracticeModeChange = (mode: PracticeMode) => {
     if (mode === effectivePracticeMode || isSingleStaff) return;
     changePracticeMode(mode);
-    if (!scoreDoc || !waitingModeEnabled) return;
-    const nextSteps = buildPracticeSteps(scoreDoc, mode, { skipGraceNotes });
-    const range = findAbLoopStepRange(nextSteps, abLoop);
-    const measure = cursorMeasureIndex ?? selectedMeasureIndex ?? 0;
-    const nextIndex =
-      range?.startStepIndex ??
-      Math.max(0, nextSteps.findIndex((step) => step.measureIndex >= measure));
-    cancelWaitingLoopGapIfActive(playbackState === "playing");
-    setWaitingStateSync(createWaitingModeState(nextIndex));
-    if (playbackState !== "stopped") {
-      syncToPracticeStep(nextSteps[nextIndex] ?? null, playbackState);
+    if (scoreDoc && waitingModeEnabled) {
+      remapWaitingCursor(buildPracticeSteps(scoreDoc, mode, { skipGraceNotes }));
     }
+  };
+
+  const restartProgression = (steps: PracticeStep[]) => {
+    const range = practiceWindow(steps, abLoop);
+    const index = abLoop.enabled ? range.first
+      : firstStepAtOrAfterMeasure(steps, practiceProgression.startMeasureIndex);
+    beginWaiting(range.at(index));
   };
 
   const handleStepUpProgressionHand = () => {
     if (!scoreDoc) return;
     changePracticeMode("both");
-    const nextSteps = buildPracticeSteps(scoreDoc, "both", { skipGraceNotes });
-    const range = abLoop.enabled ? findAbLoopStepRange(nextSteps, abLoop) : null;
-    const startIdx = range
-      ? range.startStepIndex
-      : Math.max(
-          0,
-          nextSteps.findIndex((s) => s.measureIndex >= practiceProgression.startMeasureIndex),
-        );
-    cancelWaitingLoopGapIfActive(false);
-    setWaitingStateSync(createWaitingModeState(startIdx));
-    updatePlaybackState("playing");
-    playbackEngineRef.current?.setMetronomePaused(true);
-    syncToPracticeStep(nextSteps[startIdx] ?? null, "playing");
-    setPracticeReportOpen(false);
+    restartProgression(buildPracticeSteps(scoreDoc, "both", { skipGraceNotes }));
   };
 
   const handleStepUpProgressionSpeed = () => {
@@ -606,19 +695,7 @@ export function useWaitingModePractice({
     setPlaybackSpeed(targetSpd);
     playbackEngineRef.current?.setSpeed(targetSpd);
     setPracticeAnalytics(resetCurrentPracticePass);
-    const range = abLoop.enabled ? findAbLoopStepRange(practiceSteps, abLoop) : null;
-    const startIdx = range
-      ? range.startStepIndex
-      : Math.max(
-          0,
-          practiceSteps.findIndex((s) => s.measureIndex >= practiceProgression.startMeasureIndex),
-        );
-    cancelWaitingLoopGapIfActive(false);
-    setWaitingStateSync(createWaitingModeState(startIdx));
-    updatePlaybackState("playing");
-    playbackEngineRef.current?.setMetronomePaused(true);
-    syncToPracticeStep(practiceSteps[startIdx] ?? null, "playing");
-    setPracticeReportOpen(false);
+    restartProgression(practiceSteps);
   };
 
   const handleApplyRepeatRecommendation = (
@@ -643,34 +720,9 @@ export function useWaitingModePractice({
       playbackEngineRef.current?.setMetronomeEnabled(true);
     }
 
-    const nextLoop = normalizeAbLoopBounds(
-      {
-        startMeasureIndex: rec.startMeasureIndex,
-        endMeasureIndex: rec.endMeasureIndex,
-        enabled: true,
-        loopGap: abLoop.loopGap,
-      },
-      measureCount,
-    );
-    setAbLoop(nextLoop);
-    setAbPickStep("idle");
-    setAbPickStartMeasure(null);
-    playbackEngineRef.current?.setAbLoop(nextLoop);
-
-    const nextSteps = buildPracticeSteps(scoreDoc, nextMode, { skipGraceNotes });
-    const range = findAbLoopStepRange(nextSteps, nextLoop);
-    const startIdx = range ? range.startStepIndex : 0;
-
-    if (!waitingModeEnabled) {
-      setWaitingModeEnabledSync(true);
-      setMidiLocalSound(false);
-    }
-    cancelWaitingLoopGapIfActive(false);
-    setWaitingStateSync(createWaitingModeState(startIdx));
-    updatePlaybackState("playing");
-    playbackEngineRef.current?.setMetronomePaused(true);
-    syncToPracticeStep(nextSteps[startIdx] ?? null, "playing");
-    setPracticeReportOpen(false);
+    const steps = nextMode === effectivePracticeMode || isSingleStaff
+      ? practiceSteps : buildPracticeSteps(scoreDoc, nextMode, { skipGraceNotes });
+    handleAdvanceProgressionMeasures(rec.startMeasureIndex, rec.endMeasureIndex, steps);
   };
 
   const handleResetPracticeAnalytics = () => {
@@ -688,16 +740,11 @@ export function useWaitingModePractice({
     const currentPlaybackState = waitingModeEnabled
       ? playbackState
       : (playbackEngineRef.current?.getState() ?? playbackState);
-    if (waitingModeEnabled && practiceSteps.length > 0) {
-      cancelWaitingLoopGapIfActive(currentPlaybackState === "playing");
-      const stepIdx = practiceSteps.findIndex((s) => s.measureIndex >= measureIndex);
-      const targetIdx = stepIdx >= 0 ? stepIdx : 0;
-      setWaitingStateSync(createWaitingModeState(targetIdx));
-      if (currentPlaybackState !== "stopped") {
-        syncToPracticeStep(practiceSteps[targetIdx] ?? null, currentPlaybackState);
-      }
+    if (waitingModeEnabled) {
+      seekWaiting(firstStepAtOrAfterMeasure(practiceSteps, measureIndex));
       return;
     }
+    if (currentPlaybackState === "stopped") syncToPracticeStep(null, "stopped");
     if (currentPlaybackState === "playing" && scoreDoc && playbackEngineRef.current) {
       const tl = scoreDoc.measureTimelines[measureIndex];
       if (tl) {
@@ -726,13 +773,10 @@ export function useWaitingModePractice({
       midiCapture.setTransport(currentPlaybackState, true);
     }
     if (waitingModeEnabled) {
-      cancelWaitingLoopGapIfActive(currentPlaybackState === "playing");
-      setWaitingStateSync(createWaitingModeState(0));
-      if (currentPlaybackState !== "stopped") {
-        syncToPracticeStep(practiceSteps[0] ?? null, currentPlaybackState);
-      }
+      seekWaiting(firstStep);
       return;
     }
+    if (currentPlaybackState === "stopped") syncToPracticeStep(null, "stopped");
     if (currentPlaybackState === "playing" && playbackEngineRef.current) {
       void playbackEngineRef.current.play(scoreDoc, { restart: true });
     } else if (currentPlaybackState === "paused") {
@@ -740,11 +784,11 @@ export function useWaitingModePractice({
     }
   };
 
-  const handleSelectNote = (noteUid: string, anchorRect?: PopoverAnchorRect) => {
+  const handleSelectNote = (noteUid: string, anchorRect?: PopoverAnchorRect, seekOnly = false) => {
     const currentPlaybackState = waitingModeEnabled
       ? playbackState
       : (playbackEngineRef.current?.getState() ?? playbackState);
-    if (currentPlaybackState !== "stopped" || waitingModeEnabled) {
+    if (currentPlaybackState !== "stopped" || waitingModeEnabled || seekOnly) {
       setPopoverOpen(false);
       const clickedNote = noteEvents.find((n) => n.noteUid === noteUid);
       const targetSlice =
@@ -758,26 +802,19 @@ export function useWaitingModePractice({
           : undefined);
       if (targetSlice) {
         useStudioStore.getState().selectSlice(targetSlice.sliceId);
-        if (waitingModeEnabled && practiceSteps.length > 0) {
-          cancelWaitingLoopGapIfActive(currentPlaybackState === "playing");
-          const stepIdx = practiceSteps.findIndex(
-            (s) =>
-              s.primarySliceId === targetSlice.sliceId ||
-              (s.measureIndex === targetSlice.measureIndex && s.onsetTick >= targetSlice.onsetTick),
-          );
-          const targetIdx = stepIdx >= 0 ? stepIdx : 0;
-          setWaitingStateSync(createWaitingModeState(targetIdx));
-          if (currentPlaybackState !== "stopped") {
-            syncToPracticeStep(practiceSteps[targetIdx] ?? null, currentPlaybackState);
-          }
+        if (waitingModeEnabled) {
+          seekWaiting(practiceStepAtOrAfter(practiceSteps, targetSlice));
           return;
         }
         if (currentPlaybackState === "playing" && scoreDoc && playbackEngineRef.current) {
           void playbackEngineRef.current.play(scoreDoc, { fromSliceId: targetSlice.sliceId });
+        } else if (currentPlaybackState === "paused") {
+          playbackEngineRef.current?.stop();
         }
       }
       return;
     }
+    syncToPracticeStep(null, "stopped");
     useStudioStore.getState().selectNote(noteUid);
     setPopoverAnchorRect(anchorRect ?? null);
     setPopoverOpen(true);
@@ -787,22 +824,7 @@ export function useWaitingModePractice({
     if (!scoreDoc || !playbackEngineRef.current) return;
     setPopoverOpen(false);
     if (waitingModeEnabled) {
-      if (practiceSteps.length === 0) return;
-      cancelWaitingLoopGapIfActive(false);
-      const loopRange = findAbLoopStepRange(practiceSteps, abLoop);
-      let startIdx = 0;
-      if (playbackState === "paused" && waitingState.currentStepIndex < practiceSteps.length) {
-        startIdx = waitingState.currentStepIndex;
-      } else if (loopRange) {
-        startIdx = loopRange.startStepIndex;
-      } else if (selectedMeasureIndex !== null && selectedMeasureIndex > 0) {
-        const idx = practiceSteps.findIndex((s) => s.measureIndex >= selectedMeasureIndex);
-        startIdx = idx >= 0 ? idx : 0;
-      }
-      setWaitingStateSync(createWaitingModeState(startIdx));
-      updatePlaybackState("playing");
-      playbackEngineRef.current.setMetronomePaused(true);
-      syncToPracticeStep(practiceSteps[startIdx] ?? null, "playing");
+      if (currentStep) beginWaiting(completed ? practiceSteps[firstStep] : currentStep);
       return;
     }
     const currentPlaybackState = playbackEngineRef.current.getState();
@@ -824,21 +846,8 @@ export function useWaitingModePractice({
     if (!scoreDoc || !selectedSliceId || !playbackEngineRef.current) return;
     setPopoverOpen(false);
     if (waitingModeEnabled) {
-      if (practiceSteps.length === 0) return;
-      cancelWaitingLoopGapIfActive(false);
-      const slice = onsetSlices.find((s) => s.sliceId === selectedSliceId);
-      const idx = slice
-        ? practiceSteps.findIndex(
-            (s) =>
-              s.primarySliceId === slice.sliceId ||
-              (s.measureIndex === slice.measureIndex && s.onsetTick >= slice.onsetTick),
-          )
-        : 0;
-      const startIdx = idx >= 0 ? idx : 0;
-      setWaitingStateSync(createWaitingModeState(startIdx));
-      updatePlaybackState("playing");
-      playbackEngineRef.current.setMetronomePaused(true);
-      syncToPracticeStep(practiceSteps[startIdx] ?? null, "playing");
+      setPracticeAnalytics(resetCurrentPracticePass);
+      if (!emptyLoop) beginWaiting(rehearsal.at(selection));
       return;
     }
     void playbackEngineRef.current.play(scoreDoc, { fromSliceId: selectedSliceId });
@@ -864,6 +873,7 @@ export function useWaitingModePractice({
   };
 
   const handleStop = () => {
+    if (waitingModeEnabled) setPracticeAnalytics(resetCurrentPracticePass);
     waitingLoopGapActiveRef.current = false;
     setWaitingStateSync(createWaitingModeState(0));
     resetMidiCapture();
@@ -877,26 +887,12 @@ export function useWaitingModePractice({
   };
 
   const handleToggleWaitingMode = () => {
-    const next = !waitingModeEnabled;
-    setWaitingModeEnabledSync(next);
-    if (next) {
-      // Keep MIDI Local Sound off by default whenever Waiting Mode is enabled
-      setMidiLocalSound(false);
-      setPopoverOpen(false);
-      if (playbackEngineRef.current?.getState() === "playing") {
-        playbackEngineRef.current.stop();
-        const currentIdx = selectedSliceId
-          ? Math.max(
-              0,
-              practiceSteps.findIndex((s) => s.primarySliceId === selectedSliceId),
-            )
-          : 0;
-        setWaitingStateSync(createWaitingModeState(currentIdx));
-        updatePlaybackState("playing");
-        playbackEngineRef.current.setMetronomePaused(true);
-        syncToPracticeStep(practiceSteps[currentIdx] ?? null, "playing");
-      }
+    if (!waitingModeEnabled) {
+      const playing = playbackEngineRef.current?.getState() === "playing";
+      beginWaiting(practiceWindow(practiceSteps, abLoop).at(selection), playing ? "playing" : "paused");
     } else {
+      setWaitingModeEnabledSync(false);
+      setPracticeAnalytics(resetCurrentPracticePass);
       setWaitingStateSync(createWaitingModeState(0));
       waitingLoopGapActiveRef.current = false;
       playbackEngineRef.current?.stop();
@@ -908,8 +904,10 @@ export function useWaitingModePractice({
   };
 
   const handleToggleSkipGraceNotes = () => {
-    setSkipGraceNotes((prev) => !prev);
-    setWaitingStateSync(createWaitingModeState(0));
+    setSkipGraceNotes(!skipGraceNotes);
+    if (!waitingModeEnabled || !scoreDoc) return;
+    setPracticeAnalytics(resetCurrentPracticePass);
+    remapWaitingCursor(buildPracticeSteps(scoreDoc, effectivePracticeMode, { skipGraceNotes: !skipGraceNotes }));
   };
 
   const handleToggleAbsoluteStrictness = () => {
@@ -979,13 +977,22 @@ export function useWaitingModePractice({
     setPracticeReportOpen,
     handsRejoinSpeed,
     practiceSteps,
+    stepForMeasure,
+    currentStep,
+    nextStep,
+    firstStep,
+    lastStep,
+    completed,
+    lastWrongMidi,
+    previewStep,
+    previewState,
+    movePracticeStep,
     measureErrorsByIndex,
     repeatRecommendations,
     totalPracticeFaults,
-    practiceAccuracyPercent,
     practiceProgression,
     resetPracticeProgress,
-    getWaitingStep: () => practiceSteps[waitingStateRef.current.currentStepIndex],
+    getWaitingStep: () => rehearsal.at(waitingStateRef.current.currentStepIndex),
     resetWaitingCursor: (stepIndex = 0) => setWaitingStateSync(createWaitingModeState(stepIndex)),
     handleAdvanceProgressionMeasures,
     handlePracticeModeChange,

@@ -110,7 +110,7 @@ export function NoteAnchorPopover({
         <div>
           <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
             <span>
-              第 {note.measureIndex + 1} 小节 · {midiToPitchLabel(note.midi)}
+              第 {note.measureIndex + 1} 小节 · {note.writtenPitch ?? midiToPitchLabel(note.midi)}
             </span>
             <span
               className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${

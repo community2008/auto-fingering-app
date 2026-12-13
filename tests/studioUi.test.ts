@@ -93,6 +93,7 @@ describe("Score import screen", () => {
     const fetch = vi.fn().mockResolvedValue({ ok: false });
     vi.stubGlobal("fetch", fetch);
     const render = vi.fn(async (_xml: string) => ({ measureCount: 2, measureGeometry: [] }));
+    const fade = vi.fn();
     const container = mount(createElement(App, {
       practiceStorage: null,
       solverClientFactory: () => ({
@@ -100,11 +101,11 @@ describe("Score import screen", () => {
         dispose() {},
       }),
       scoreRendererFactory: () => ({
-        render,
+        render, setFadingScaffoldingVisual: fade,
         highlightMeasure() {}, markAnchoredNotes() {}, scrollToMeasure() {}, dispose() {},
       }),
     }));
-    return { container, render, fetch };
+    return { container, render, fade, fetch };
   }
 
   it.each(exampleScores)("opens $title with fingerings without uploading it to the library", async ({ title }) => {
@@ -117,6 +118,48 @@ describe("Score import screen", () => {
     expect(render.mock.calls[0][0]).toContain("<fingering");
     expect(fetch).not.toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ method: "PUT" }));
     expect(container.querySelector(".score-import")).toBeNull();
+  });
+
+  it("lets a pianist open a two-octave E-flat study and change studies from the library offline", async () => {
+    const { container, render, fade, fetch } = openStudio();
+    const click = async (label: string) => {
+      const button = Array.from(container.querySelectorAll("button")).find(b => b.textContent?.includes(label));
+      expect(button, label).toBeDefined();
+      await act(async () => button!.click());
+    };
+    await click("基本功练习");
+    await click("E♭");
+    await click("大三和弦琶音");
+    await click("两个八度");
+    await click("打开练习谱");
+    expect(render.mock.calls[0][0]).toContain("<work-title>E♭ 大调琶音 · 2 个八度</work-title>");
+    expect(render.mock.calls[0][0]).toContain("<fingering");
+    await click("专注读谱");
+    expect(container.querySelector(".workspace")?.hasAttribute("data-reading")).toBe(true);
+    expect(container.querySelector(".keyboard")).toBeNull();
+    expect(container.querySelector('[data-testid="step-position"]')?.textContent).toContain("1/13");
+    expect(container.querySelector(".step-note b")).not.toBeNull();
+    await click("隐藏指法");
+    expect(fade).toHaveBeenLastCalledWith(expect.objectContaining({ level: 3 }));
+    expect(container.querySelector(".step-note b, .step-hand em")).toBeNull();
+    expect(container.querySelector(".step-note")?.textContent).toContain("E♭");
+    await click("显示指法");
+    expect(container.querySelector(".step-note b")).not.toBeNull();
+    await click("隐藏指法");
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight" })); });
+    expect(container.querySelector(".step-note b, .step-hand em")).toBeNull();
+    act(() => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); });
+    expect(container.querySelector(".keyboard")).not.toBeNull();
+    expect(container.querySelector(".step-note b")).not.toBeNull();
+    expect(fade).toHaveBeenLastCalledWith(null);
+    expect(container.querySelector('[data-testid="step-position"]')?.textContent).toContain("2/13");
+    expect(render).toHaveBeenCalledTimes(1);
+    const library = container.querySelector<HTMLSelectElement>(".score-library select")!;
+    library.value = Array.from(library.options).find(o => o.textContent?.includes("基本功练习"))!.value;
+    act(() => { library.dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(container.querySelector<HTMLDialogElement>("dialog.study-dialog")?.open).toBe(true);
+    await click("取消");
+    expect(fetch).not.toHaveBeenCalledWith(expect.any(String), expect.objectContaining({ method: "PUT" }));
   });
 
   it("rejects other files before upload and opens a dropped MusicXML file through the normal upload path", async () => {
@@ -635,6 +678,27 @@ describe("Slice 4: Top-Bottom Split Studio layout & warning/gutter interaction s
     expect(mountedContainer.querySelector('[data-testid="overhead-lane-LH"]')).not.toBeNull();
     expect(mountedContainer.querySelector('[data-layer="hand-posture-simulation"]')).not.toBeNull();
     expect(pianoSvg.getAttribute("viewBox")).toBe("0 -62 1248 226");
+
+    const studio = mountedContainer;
+    const control = (id: string) => studio.querySelector<HTMLElement>(`[data-testid="${id}"]`)!;
+    const tap = async (id: string) => act(async () => { control(id).click(); });
+    await tap("show-status-bar-toggle");
+    await tap("practice-settings-close-btn");
+    await tap("waiting-mode-toggle-btn");
+    await tap("audio-play-btn");
+    await tap("slice-prev-btn");
+    expect(control("step-current").textContent).toContain("E4");
+    // Jumping to a warning must move the practice cursor as well as the measure highlight.
+    await tap("warning-next-btn");
+    expect(control("step-position").textContent).toContain("第2小节");
+    expect(control("step-current").textContent).toContain("D5");
+    expect(control("active-warning-label").textContent).toContain("右手");
+    await tap("step-loop");
+    await tap("warning-next-btn");
+    expect(control("step-position").textContent).toContain("第2小节");
+    expect(control("active-warning-label").textContent).toContain("第2小节");
+    await tap("practice-mode-lh-only");
+    expect(control("warning-next-btn")).toBeNull();
   });
 
   it("aggregates vertical MarginRiskGutter by system row when measureGeometry is provided and renders system pills in TransportPracticeBar", () => {

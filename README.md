@@ -1,6 +1,6 @@
 # MusicXML 钢琴自动指法
 
-> 100% 运行在浏览器本地的 MusicXML 钢琴指法推导与交互练琴工作室：上传乐谱，自动推导 1–5 指法，点音符微调，接上电钢琴逐拍练习，最后无损导出带标准 `<fingering>` 标注的 MusicXML。零后端，乐谱不离开你的浏览器。
+> 在浏览器中读入 MusicXML 或 MXL，推导双手指法，逐步练习，再把确认过的指法导出到乐谱。也可以直接从 12 个大调的音阶和琶音开始。
 
 **中文** · [English](README.en.md)
 
@@ -11,13 +11,14 @@
 [![CI](https://github.com/sunstrikes/auto-fingering/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/sunstrikes/auto-fingering/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 
-![MusicXML 钢琴自动指法工作室界面](docs/screenshots/studio.png)
+![双手练习 C 大调音阶，下一步预告右手穿指](docs/screenshots/practice.png)
 
-*真实样本《武昌》73 小节、1290 个音符：Web Worker 内开启「模型辅助 (λ=0.85)」于 1405.9 ms 完成全曲指法推导（352 处换指提示），左侧为逐小节风险边栏，底部为组块拆合条、练琴走带与 88 键双手手位实时模拟。*
+*练习页用紫色标出左手、青绿色标出右手。当前弹 E 时，下一步已提示右手用拇指穿到 F。查看 [iPad 竖屏](docs/screenshots/practice-ipad.png) 或 [指法模型、训练与评测](docs/practice-and-fingering.md)。*
 
 ## 功能特性
 
-- **自动指法推导与乐谱修复**：以 `Onset Slice`（同手同拍新击键）为单位运行 Beam Search 动态规划，统一处理双手/跨谱表、和弦、`Tie Continuation` 延音、`Grace Note` 倚音与既有指法锚点；可在「设置」中切换 `S` / `M` / `L` `Hand Span Profile`、开启「避免大拇指弹黑键」「优先保持手位稳定」，并内置默认开启的**「模型辅助(Beta)」预训练 Transformer 软先验**（纯 TS CPU 前向、懒加载 ~0.8 MB 权重，可调 `λ` 或切回经典求解，P0 物理跨度与锚点保持一票否决）；提供**乐谱修复建议**以定位并应用高风险跨度或指法微调。
+- **指法推导与乐谱修复**。默认使用约 120 KiB 的本地时序卷积网络，结合手型、持音、移动时间和原谱指法选择整段路径。可切换经典算法和 Lumikey，手动锁定某个音后局部重算。
+- **基本功与逐步练习**。12 个大调 × 音阶或大三和弦琶音 × 一个或两个八度，共 48 份双手谱。可分手练、试听当前步、循环当前小节，练完后查看一次弹对的步数并重练易错小节。
 - **双手 88 键与风险可视化**：五线谱内联指法气泡、`Hand Position` 色带、`Transition Cue`（穿指/跨指/移把/大跨度）与画布左侧逐小节风险边栏；支持多行分页与横向卷轴切换、缩放及 `<` `>` 警告跳转；底部 88 键共用键盘以靛蓝/青绿区分左右手，并用连续骨骼 SVG 模拟双手 `Hand Posture`。
 - **智能组块拆合与检索锚点**：在独立 Web Worker（`chunking.worker`）中进行符号组块切分、重复族（`Passage Cluster`）识别与运动叠加分析；支持在小节线手动拆合（Split/Merge）及编辑 `Performance Cue` 检索锚点。
 - **交互式微调**：停止状态下点击任意音符即可设锚点，在 Web Worker 中局部重算受影响乐句；支持 `phrase` / `pinOnly` 两种锚点语义、撤销/重做，以及 `Before → After` 变更对照。
@@ -35,7 +36,7 @@
 - **5 维声学画像与外部聚焦教练**：通过 `Bounded Window Attribution` 在连续演奏后生成 5 维客观声学画像（节拍均匀度、声部突出度、连断奏、踏板清晰度、双手同步）与问题小节热点；`External-Focus Coach` 默认使用本地模板反馈，也支持可选 BYOK / PKCE 接入外部模型（仅发送结构化摘要，绝不上传原始 MIDI 时间戳）。
 - **无损导入导出与本地持久化**：支持 `.musicxml` / `.xml` / `.mxl`，保留原谱排版、`<direction>`、`<lyric>` 与已有 `<fingering>`，只回写标准 W3C MusicXML 的 `<notations><technical><fingering>`；使用 IndexedDB 缓存乐谱、锚点草稿与练习历史，支持跨设备 JSON 备份导出与并集重放合并。
 - **MuseScore 导入 CLI**：提供 `npm run musescore:import`（`bin/musescore-import.mjs`），从 MuseScore 4 页面提取 SVG 与 MIDI 并转换为 `.musicxml` / `.mxl`。
-- **纯本地隐私**：解析、求解、组块分析、声学画像、音频合成与导出全部在浏览器本地完成；DP 求解与符号组块放在 Web Worker，主线程保持流畅。
+- **数据去向**。指法推理在本机的 Web Worker 中完成。手动上传或拖放文件时，页面会尝试把原文件发送到同一站点的 `/api/scores` 乐谱库。项目的开发和预览服务器会保存到 `uploaded-scores/`，同一服务器的其他使用者也能打开。内置练习和示例不写入这个乐谱库。
 
 ![科学练琴（Guided Session）Stage 0 交互界面](docs/screenshots/guided.png)
 
@@ -52,7 +53,7 @@ npm install
 npm run dev
 ```
 
-打开 <https://localhost:5173>（本地启用自签 HTTPS 以支持 Web MIDI），上传 [`test-corpus/`](test-corpus/) 里的任一示例（`01`–`05`）即可看到自动指法结果。
+打开 [本地练习页](https://localhost:5173)，选择「基本功练习」或打开 [示例谱](test-corpus/)。自签名 HTTPS 用于支持 Web MIDI。
 
 构建与本地预览：
 
@@ -63,10 +64,12 @@ npm run preview
 
 ## 使用流程
 
-1. **导入乐谱**：点击「上传 .musicxml / .mxl」选择文件；解析在主线程完成，随后在 Web Worker 中自动完成指法求解与组块分析。
-2. **调整手型、偏好与设置**：在右上角「设置」中切换 `S` / `M` / `L` 手型、「尽量避免大拇指弹黑键」「优先保持手位稳定」、`模型辅助(Beta)` 开关与 `λ` 权重，或勾选顶栏「忽略原谱已有指法」重算；如有高风险跨度可打开「乐谱修复建议」。
+1. **选谱**。在首页或乐谱库打开「基本功练习」，先试 C 大调音阶、两个八度、仅右手。也可以上传 `.musicxml`、`.xml` 或 `.mxl`。
+2. **选指法**。在设置里选择 S、M、L 手型。默认的轻量网络权重为 `λ = 1.25`，可改为经典算法或 Lumikey（`λ = 0.85`）。用「忽略原指法」重算前，可先导出一份当前版本。
 3. **查看、拆合组块与微调**：选择多行分页或横向卷轴浏览，点击 `<` `>` 在警告/高风险之间跳转；点击「组块拆合 · 检索锚点 · 编辑」微调分段与提示语；停止状态下点击音符设置锚点并局部重算。
-4. **练琴**：在 **Free Studio** 中使用底部走带条（倍速、节拍器、等待模式、A-B 循环）自由练习；或点击顶栏 **「科学练琴 (Guided)」** 进入单曲排课、Stage 0 落键、渐隐脚手架、EHS 与 5 维声学画像反馈流程。
+4. **练琴**。用 `←` `→` 逐步读谱，点「听本步」试听，点「练本节」从小节开头等待并循环。选择「等待模式」后按播放，可以边弹边前进。需要按键回声时打开「按键发声」。熟悉后进入「专注读谱」，点「隐藏指法」自测，按 `Esc` 退出。
+   - PC 上点击「电脑键位」查看按键，`Z–M` 和 `Q–I` 对应两排白键，`[` 和 `]` 降低或升高一个八度。点击谱面缩放百分比可恢复自动大小。
+   - iPad 上可以放大琴键，横向拖动选区，也可用多指弹和弦。音域过宽时推荐先选单手。
 5. **备份与导出**：通过「练习备份」导出/合并跨设备 JSON 进度；点击「下载」导出 `.musicxml` 或 `.mxl`，指法以标准 `<fingering>` 标签写回，其他记号保持不变。
 
 ## 技术架构
@@ -74,7 +77,7 @@ npm run preview
 ```mermaid
 flowchart LR
   A[".musicxml / .mxl"] --> B["主线程解析<br/>Score Document"]
-  B --> C["fingering.worker<br/>Beam Search DP + 软先验"]
+  B --> C["fingering.worker<br/>本地时序卷积网络 + 约束求解"]
   B --> I["chunking.worker<br/>符号组块 + 重复族"]
   C --> D["Hand Position / Transition Cue<br/>风险与换指提示"]
   D --> E["OSMD 渲染<br/>+ 88 键可视化"]
@@ -97,7 +100,7 @@ flowchart LR
 | 容器读写 | JSZip（`.mxl` 的 `STORE` mimetype 约束） |
 | 音频 | Web Audio API + [smplr](https://github.com/danigb/smplr) 采样，失败时退回内置泛音合成 |
 | 外设 | Web MIDI API（热插拔、端口选择）+ 虚拟 88 键 / QWERTY 兜底 + 琴键指令路由 |
-| 测试 | Vitest + jsdom + Chrome Playwright 浏览器回归脚本 |
+| 测试 | Vitest、jsdom、Chromium 和 WebKit 练习流程检查 |
 
 ## 目录结构
 
@@ -107,8 +110,8 @@ bin/
 src/
 ├── domain/              # 领域模型与纯数据契约（NoteEvent / OnsetSlice / PracticeStep ...）
 ├── musicxml/            # 解析、无损回写、乐谱修复写回、.mxl 容器读写
-├── solver/              # 束搜索 DP、代价模型、手位与过渡推导、局部锚点重算、乐谱修复建议
-├── prior/               # 预训练 Transformer 指法软先验（26×5 特征适配、纯 TS 前向与懒加载）
+├── solver/              # 动态规划、A*、束搜索、重复音型、动作代价、局部锚点重算与修复建议
+├── prior/               # 本地 TCN、可选 Lumikey Transformer、权重加载与校验
 ├── chunking/            # 符号组块静态分析、运动叠加分析、手动拆合覆盖
 ├── guided/              # 科学练琴内核（Motor-FSRS、交错调度、声学画像、EHS、渐隐脚手架、琴键指令等）
 ├── coach/               # 闭世界外部聚焦教练（本地模板、摘要载荷、校验与 BYOK 适配器）
@@ -121,7 +124,7 @@ src/
 ├── components/          # ScoreViewer / UnifiedPiano88 / GuidedSessionLaunchCard / PracticeSettingsModal ...
 ├── practice/            # 等待模式状态机、练习步进投影与练习统计
 └── musescore/           # MuseScore 4 SVG/MIDI 解析、对齐与 MusicXML 4.0 构建
-scripts/                 # Chrome Playwright 端到端验收与多视口布局回归脚本
+scripts/                 # 浏览器回归检查以及 fingering/ 训练与评测脚本
 tests/                   # Vitest 单元测试与 test-corpus 回归门禁
 docs/                    # ADR、设计方案、截图与部署说明
 test-corpus/             # 01–05 回归样本（含真实曲目《武昌》）与 ms4-fixtures
@@ -144,12 +147,14 @@ test-corpus/             # 01–05 回归样本（含真实曲目《武昌》）
 回归样本位于 [`test-corpus/`](test-corpus/)，固定了以下验收标准（详见 [SPEC.md](SPEC.md) 第 7 节）：
 
 - 硬约束零违规：既有 `Finger Anchor`（无物理冲突时）遵循率 100%，`Tie Continuation` 不写指法，同手同拍无非允许重指冲突。
-- 性能预算：真实样本《武昌》（73 小节、1290 击键音符）经典 DP 全曲求解 ≤ 200 ms，单次局部锚点重算 ≤ 20 ms。
+- 《武昌》样本含 73 小节、1,290 个起音。经典算法的整谱求解预算为 200 ms。经典算法和已载入的轻量网络都检查 20 ms 的局部锚点重算预算。
 - 导出兼容：回写后的 `.musicxml` / `.mxl` 在 OSMD 与 piano.cishoon.top 中正常加载，`<lyric>`、`<direction>`、`<slur>` 等原谱信息无损。
 - 交互练琴与科学练琴：节拍器与预备拍、等比调速、Web MIDI 事件解析、等待模式状态机、A-B 循环、符号组块、Motor-FSRS、声学画像、EHS 遮罩与渐隐脚手架均有独立单元测试。
-- 性能预算在本地保持 SPEC 原值；CI 共享 runner 上通过 `PERF_BUDGET_SCALE`（默认 `3`）放宽，避免硬件抖动误报，可在本地覆盖该变量复现严格门禁。
+- 在本地用 `npm test` 测量原始性能预算。V8 采集覆盖率会影响计时，可单独运行 `PERF_BUDGET_SCALE=3 npm test -- --coverage` 复现 CI 默认的计时倍率。
 
-浏览器端到端验收（需要本机 Chrome，可用 `CHROME_PATH` 指定路径，可用 `STUDIO_URL` 指定本地地址）：
+在开发或预览服务器上运行浏览器检查。可用 `CHROME_PATH` 指定 Chrome 路径，`STUDIO_URL` 指定服务器地址。
+
+- `node scripts/check-practice-browser.mjs` 验证双手和弦、练习谱、缩放、重复音定位和模型切换。安装 Playwright WebKit 后还能运行 `BROWSER=webkit node scripts/check-practice-browser.mjs`。
 
 - **M1 验收**（对 `npm run dev`，默认 `https://localhost:5173/`）：`node scripts/check-m1-browser.mjs`，验证模拟 MIDI 等待模式、`.mxl` 刷新恢复、乐谱修复撤销/重做及备份恢复。
 - **M2–M5 科学练琴验收**（建议 `npm run build && npm run preview`，默认 `https://localhost:4173/`）：`node scripts/check-m2-m5-browser.mjs`，验证符号组块、拆合覆盖、启动卡、`A0+A#0` 暂停/恢复、L2/L3 零重排脚手架、`B0` 偷看、Micro-Rest、5 维声学画像、BYOK 教练（无密钥/原始时间戳泄漏）与 EHS 遮罩。
@@ -157,7 +162,7 @@ test-corpus/             # 01–05 回归样本（含真实曲目《武昌》）
 
 ## 部署
 
-本项目是纯静态 SPA，`npm run build` 后把 `dist/` 部署到任意静态托管即可，无服务端依赖、无需 SPA 路由回退（单页应用只有根路径）。
+静态部署只需托管 `dist/`。指法模型随站点发布，首次使用时按需加载。若不希望分发内置权重，运行 `VITE_BUNDLE_PRIOR=0 npm run build`。纯静态站点不提供共享乐谱库，上传动作仍会尝试访问同源接口。
 
 - `.github/workflows/ci.yml`：在 Node 22/24 上运行类型检查、测试与生产构建。
 - `.github/workflows/deploy-edgeone.yml`：打 `v*` tag 或手动触发，把 `dist/` 发布到 EdgeOne Pages；需配置 `EDGEONE_PAGES_API_TOKEN` secret（可选 `EDGEONE_PROJECT_NAME` 变量）。
@@ -171,14 +176,15 @@ test-corpus/             # 01–05 回归样本（含真实曲目《武昌》）
 | [GLOSSARY.md](GLOSSARY.md) | 领域术语表（中英对照） |
 | [ADR-0001](docs/adr/0001-dual-hand-88key-timeline-studio.md) | 双手 88 键时间轴工作室架构决策 |
 | [ADR-0002](docs/adr/0002-interactive-practice-midi-waiting-loop.md) | 交互练琴（节拍器/MIDI/等待模式/A-B 循环）架构决策 |
-| [docs/chord-and-scale-fingering-plan.md](docs/chord-and-scale-fingering-plan.md) | 和弦与音阶指法优化方案 |
+| [指法与练习迭代](docs/practice-and-fingering.md) | 本地网络、数据出处、与旧版对比、复现实验 |
+| [历史方案](docs/chord-and-scale-fingering-plan.md) | 早期和弦与音阶指法方案 |
 | [docs/octave-span-and-score-repair-plan.md](docs/octave-span-and-score-repair-plan.md) | 八度跨度与乐谱修复建议方案 |
 | [docs/musescore-import-phase0.md](docs/musescore-import-phase0.md) | MuseScore 4 导入方案与实现说明 |
 | [test-corpus/README.md](test-corpus/README.md) | 回归样本说明与预期结果 |
 
 ## 浏览器兼容与限制
 
-- **Web MIDI** 目前仅 Chromium 系浏览器支持，且需要 HTTPS 或 `localhost`；Safari/Firefox 会提示不可用，可改用页面内 88 键或 QWERTY 虚拟输入。
+- 面向 PC 和约 10.1 英寸 iPad 的横、竖屏布局。Web MIDI 需要浏览器支持和授权，若不可用可使用屏幕琴键或电脑键盘。
 - 面向钢琴双手谱，音域固定 A0–C8（88 键）；三行以上总谱、四手联弹、非钢琴乐器指法不在范围内。
 - 首次播放会懒加载钢琴采样，网络不可用时自动退回 Web Audio 合成音，不影响指法功能。
 - 指法结果由代价模型推导，仅作为练习参考；不同手型/演奏习惯可通过设置中的 `S`/`M`/`L` 与锚点自行调整。
@@ -187,4 +193,4 @@ test-corpus/             # 01–05 回归样本（含真实曲目《武昌》）
 
 本项目基于 [Apache License 2.0](LICENSE) 发布，版权归 sunstrikes 所有（见 [NOTICE](NOTICE)）。
 
-内置的「模型辅助(Beta)」功能使用了 [`@lumikey/piano-fingering-model`](https://github.com/lumikey/piano-fingering-model)（npm 声明 MIT）的 26-token 特征定义与预训练 Transformer 权重；上游训练数据包含 PIG 数据集（Eita Nakamura, Yasuyuki Saito, Kazuyoshi Yoshii, *"Statistical Learning and Estimation of Piano Fingering"*, Information Sciences, Vol. 517, pp. 68–85, 2020；该数据集仅限非营利/学术用途，本仓库不包含或分发任何 PIG 数据集文件）。详细合规说明及 `VITE_BUNDLE_PRIOR=0` 一键剥离权重开关见 [NOTICE](NOTICE)。
+默认 [轻量网络](docs/practice-and-fingering.md) 使用选定的 Mutopia CC0 乐谱及经典算法辅助标注训练。可选的 [Lumikey](https://github.com/lumikey/piano-fingering-model) 使用不同的训练数据，其权重出处、PIG 数据说明及构建开关见 [NOTICE](NOTICE)。

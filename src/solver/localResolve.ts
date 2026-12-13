@@ -14,6 +14,7 @@ import { buildPriorTableForSlices } from "../prior/lumikeyAdapter";
 import { analyzeHandHeldNotes, applyEffectiveHeldNotes } from "./heldNotes";
 import { getMaxSpan, getSpanScale, toHandFramePos } from "./keyboard";
 import { analyzeScoreRepairSuggestions } from "./scoreRepair";
+import { recurringRunFingers } from "./recurringRuns";
 import {
   advanceBeamLayer,
   completeReleases,
@@ -163,6 +164,7 @@ function solveWindowWithConvergence(
   profile: HandSpanProfile,
   anchorConflictSliceIds: Set<string>,
   rollReleasableUids: Set<string>,
+  shared: ReadonlyMap<string, Finger>,
   prior?: PriorTable | null
 ): {
   endIdx: number;
@@ -177,7 +179,8 @@ function solveWindowWithConvergence(
     profile,
     anchorConflictSliceIds,
     false,
-    prior
+    prior,
+    shared
   );
 
   const layers: BeamNode[][] = [];
@@ -303,6 +306,8 @@ export function localResolveFingering(input: LocalResolveInput): SolveResult {
   }
 
   let anchorConflictSliceIds = new Set<string>();
+  let priorUsed = false;
+  let priorFallbackReason: string | undefined;
   const repairedAnchorUids: string[] = [];
   // Invalidate releases in the edited phrase, including an incoming tied bass.
   for (const slice of input.onsetSlices) {
@@ -344,6 +349,8 @@ export function localResolveFingering(input: LocalResolveInput): SolveResult {
     const heldAnalysis = analyzeHandHeldNotes(segment, profile);
     recordStaticHeldReleases(segment, heldAnalysis.releasedHeldBySlice, earlyReleasesByNoteUid);
     const effectiveSegment = applyEffectiveHeldNotes(segment, heldAnalysis);
+    // A local window can start in the middle of a repeated figure.
+    const shared = recurringRunFingers(segment, profile);
     const targetSegIdx = effectiveSegment.findIndex((s) => s.sliceId === targetSlice.sliceId);
     const targetMeasure = targetSlice.measureIndex;
 
@@ -366,16 +373,22 @@ export function localResolveFingering(input: LocalResolveInput): SolveResult {
     let activePrior: PriorTable | null = input.prior ?? null;
     if (!activePrior && input.priorModel && (input.priorLambda === undefined || input.priorLambda > 0)) {
       try {
-        const windowForPrior = effectiveSegment.slice(minIdx, maxIdx + 1);
+        // Keep the same visible context as the full pass for a bidirectional
+        // model, including notes outside the editable phrase.
+        const windowForPrior = input.priorModel.scoreOnly
+          ? input.onsetSlices.filter(s => s.hand === targetSlice.hand)
+          : effectiveSegment.slice(minIdx, maxIdx + 1);
         activePrior = buildPriorTableForSlices(windowForPrior, input.priorModel, {
           ignoreExistingFingerings: false,
           history: input.priorFingerByNoteUid,
           lambda: input.priorLambda,
         });
-      } catch {
+      } catch (error) {
         activePrior = null;
+        priorFallbackReason = error instanceof Error ? error.message : String(error);
       }
     }
+    priorUsed = Boolean(activePrior && activePrior.lambda > 0);
 
     let lookback = 8;
     let finalStart = minIdx;
@@ -399,6 +412,7 @@ export function localResolveFingering(input: LocalResolveInput): SolveResult {
         profile,
         attemptConflicts,
         heldAnalysis.rollReleasableUids,
+        shared,
         activePrior
       );
 
@@ -460,6 +474,8 @@ export function localResolveFingering(input: LocalResolveInput): SolveResult {
     warnings,
     repairedAnchorUids,
     solveTimeMs: end - start,
+    ...(priorUsed ? { priorUsed: true } : {}),
+    ...(priorFallbackReason ? { priorFallbackReason } : {}),
     repairSuggestions,
     earlyReleasesByNoteUid,
   };

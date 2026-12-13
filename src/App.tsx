@@ -1,4 +1,5 @@
 import { useResumePractice } from "./hooks/useResumePractice";
+import { warningsInPracticeRange } from "./components/warningUtils";
 import { ResumePracticeCard } from "./components/ResumePracticeCard";
 import { resumeTarget } from "./practice/resumePractice";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
@@ -30,6 +31,8 @@ import { GuidedSessionLaunchCard } from "./components/GuidedSessionLaunchCard";
 import { GuidedSessionHeader } from "./components/GuidedSessionHeader";
 import { GuidedControlStrip } from "./components/GuidedControlStrip";
 import { ScoreWelcome } from "./components/ScoreWelcome";
+import { TechniqueStudyDialog } from "./components/TechniqueStudyDialog";
+import { PracticeStepGuide } from "./components/PracticeStepGuide";
 import { StudioIcon } from "./components/StudioIcon";
 import { FreeStudioHeader } from "./components/FreeStudioHeader";
 import { StudioStatusBar } from "./components/StudioStatusBar";
@@ -44,6 +47,7 @@ import { SimulatedMidiDebugBar } from "./components/SimulatedMidiDebugBar";
 import {
   ScoreViewer,
   type EhsScoreViewerRuntime,
+  type ReadingMode,
   type ScoreLayoutMode,
   type ScoreRendererFactory,
 } from "./components/ScoreViewer";
@@ -99,10 +103,12 @@ export default function App({
   const optionsId = useId();
   const browse = () => fileInput.current?.click();
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [studyOpen, setStudyOpen] = useState(false);
+  const [reading, setReading] = useState<ReadingMode>("normal");
   const [backupOpen, setBackupOpen] = useState<boolean>(false);
   const [showStatusBar, setShowStatusBar] = useState<boolean>(true);
   const [showPianoOverhead, setShowPianoOverhead] = useState<boolean>(false);
-  const [showFullPalm, setShowFullPalm] = useState<boolean>(true);
+  const [showFullPalm, setShowFullPalm] = useState(true);
 
   const fileName = useStudioStore((s) => s.fileName);
   const scoreTitle = useStudioStore((s) => s.scoreTitle);
@@ -228,7 +234,7 @@ export default function App({
   };
   playback.resumePassRef.current = resume.onPass;
   const selectPracticeMeasure = (measure: number, fromResumeCard = false) => {
-    const step = waiting.practiceSteps.find(item => item.measureIndex >= measure);
+    const step = waiting.stepForMeasure(measure, fromResumeCard);
     if (fromResumeCard) {
       if (!step) return false;
       playback.suspendLoopForResume();
@@ -246,7 +252,7 @@ export default function App({
     return true;
   };
   const selectPracticeNote = (noteUid: string, anchorRect?: PopoverAnchorRect) => {
-    waiting.handleSelectNote(noteUid, anchorRect);
+    waiting.handleSelectNote(noteUid, anchorRect, hideFingers);
     const selected = useStudioStore.getState().selectedMeasureIndex;
     if (selected !== null) resume.arm(selected, waiting.practiceSteps, waiting.effectivePracticeMode, playback.playbackSpeed, noteUid);
   };
@@ -514,15 +520,32 @@ export default function App({
     [coach.buildFreeOfflineTip, playback.freeAcousticState],
   );
 
+  const readingOnly = reading !== "normal" && scoreDoc !== null && guided.studioMode === "free";
+  const hideFingers = readingOnly && reading === "unmarked";
   const closeAllModals = () => {
+    if (readingOnly && !popoverOpen && !settingsOpen && !studyOpen && !backupOpen) setReading("normal");
     setPopoverOpen(false);
     setDiffDropdownOpen(false);
     scoreCtrl.setRepairPanelOpen(false);
     waiting.setPracticeReportOpen(false);
     setSettingsOpen(false);
+    setStudyOpen(false);
   };
 
-  useStudioKeyboardShortcuts({
+  const showStepGuide = guided.studioMode === "free" &&
+    (waiting.waitingModeEnabled || playback.playbackState !== "playing");
+  const activePracticeStep = showStepGuide && !waiting.completed ? waiting.currentStep : undefined;
+  const practiceWarnings = useMemo(() => {
+    if (!waiting.waitingModeEnabled || guided.studioMode !== "free") return scoreCtrl.sortedWarnings;
+    return warningsInPracticeRange(scoreCtrl.sortedWarnings, scoreCtrl.onsetSlices,
+      waiting.practiceSteps, waiting.firstStep, waiting.lastStep);
+  }, [waiting.waitingModeEnabled, guided.studioMode, scoreCtrl.sortedWarnings, scoreCtrl.onsetSlices,
+    waiting.practiceSteps, waiting.firstStep, waiting.lastStep]);
+  const loopingMeasure = playback.abLoop.enabled &&
+    playback.abLoop.startMeasureIndex === playback.abLoop.endMeasureIndex &&
+    playback.abLoop.startMeasureIndex === waiting.currentStep?.measureIndex;
+  const typingRange = useStudioKeyboardShortcuts({
+    allowOctaveShift: guided.studioMode === "free" && Boolean(scoreDoc),
     popoverOpen,
     selectedNote: scoreCtrl.selectedNote,
     anchors,
@@ -531,11 +554,39 @@ export default function App({
     routeGuidedKeyboardEvent: guided.routeGuidedKeyboardEvent,
     triggerCoachAction,
     togglePlayPause: waiting.togglePlayPause,
+    onStep: showStepGuide && !settingsOpen && !studyOpen && !backupOpen && !scoreCtrl.repairPanelOpen &&
+      playback.abPickStep === "idle" && scoreDoc ? waiting.movePracticeStep : undefined,
     handleMidiInputEventRef: playback.handleMidiInputEventRef,
   });
 
   const canUndo = history.past.length > 0;
   const canRedo = history.future.length > 0;
+
+  const practiceGuide = showStepGuide && solveResult && (
+    <PracticeStepGuide
+      current={waiting.currentStep}
+      next={waiting.nextStep}
+      firstIndex={waiting.firstStep}
+      lastIndex={waiting.lastStep}
+      solution={solveResult}
+      hideFingers={hideFingers}
+      slices={scoreCtrl.onsetSlices}
+      waiting={waiting.waitingModeEnabled ? waiting.waitingState : undefined}
+      playbackState={playback.playbackState}
+      lastWrong={waiting.lastWrongMidi}
+      completed={waiting.completed}
+      lastPass={waiting.practiceAnalytics.lastPass}
+      loopingMeasure={loopingMeasure}
+      onMove={waiting.movePracticeStep}
+      onPreview={waiting.previewStep}
+      previewState={waiting.previewState}
+      onLoopMeasure={index => {
+        if (loopingMeasure) playback.handleClearAbLoop();
+        else waiting.handleAdvanceProgressionMeasures(index, index);
+      }}
+      onReplay={waiting.handlePlay}
+    />
+  );
 
   const transport = (
     <TransportPracticeBar
@@ -585,7 +636,7 @@ export default function App({
   );
 
   return (
-    <div className={scoreDoc ? "workspace" : "start-page"}>
+    <div className={scoreDoc ? "workspace" : "start-page"} data-reading={readingOnly || undefined}>
       <input
         type="file"
         ref={fileInput}
@@ -651,6 +702,7 @@ export default function App({
           optionsId={optionsId}
           onBrowse={browse}
           onExample={fileActions.handleExample}
+          onOpenStudy={() => setStudyOpen(true)}
           onOpenBackup={() => {
             setBackupOpen(true);
             persistence.dismissReminder();
@@ -778,13 +830,18 @@ export default function App({
               isResolving={scoreCtrl.isResolving}
               status={status}
               solveResult={solveResult}
+              priorMode={priorMode}
               priorLambda={priorLambda}
               priorFallbackReason={scoreCtrl.priorFallbackReason}
-              dangerCount={scoreCtrl.dangerCount}
-              warnCount={scoreCtrl.warnCount}
-              sortedWarnings={scoreCtrl.sortedWarnings}
-              warningNavIndex={scoreCtrl.warningNavIndex}
-              onStepWarning={scoreCtrl.handleStepWarning}
+              sortedWarnings={practiceWarnings}
+              onSelectWarning={cue => {
+                const note = scoreCtrl.onsetSlices.find(s => s.sliceId === cue.sliceId)?.notes[0];
+                if (note && (waiting.waitingModeEnabled || playback.playbackState !== "stopped")) {
+                  selectPracticeNote(note.noteUid);
+                } else {
+                  scoreCtrl.handleSelectWarning(cue);
+                }
+              }}
               visibleRepairSuggestions={scoreCtrl.visibleRepairSuggestions}
               hasHighRiskRepair={scoreCtrl.hasHighRiskRepair}
               repairPanelOpen={scoreCtrl.repairPanelOpen}
@@ -805,7 +862,6 @@ export default function App({
               handsRejoinSpeed={waiting.handsRejoinSpeed}
               practiceReportOpen={waiting.practiceReportOpen}
               setPracticeReportOpen={waiting.setPracticeReportOpen}
-              practiceAccuracyPercent={waiting.practiceAccuracyPercent}
               practiceProgression={waiting.practiceProgression}
               repeatRecommendations={waiting.repeatRecommendations}
               onResetPracticeAnalytics={waiting.handleResetPracticeAnalytics}
@@ -848,6 +904,7 @@ export default function App({
                 onBrowse={browse}
                 onUpload={fileActions.handleUpload}
                 onExample={fileActions.handleExample}
+                onOpenStudy={() => setStudyOpen(true)}
               />
             }
             xmlString={renderedXml}
@@ -859,9 +916,16 @@ export default function App({
             selectedMeasureIndex={selectedMeasureIndex}
             selectedSliceId={selectedSliceId}
             selectedNoteUid={selectedNoteUid}
+            practiceStep={activePracticeStep}
+            practiceHits={waiting.waitingModeEnabled ? waiting.waitingState.hitMidis : undefined}
             cursorTarget={playback.cursorTarget}
             playbackFrame={playback.playbackFrame}
             layoutMode={layoutMode}
+            readingMode={readingOnly ? reading : "normal"}
+            onReadingModeChange={guided.studioMode === "free" ? mode => {
+              setPopoverOpen(false);
+              setReading(mode);
+            } : undefined}
             abLoopRange={
               playback.abLoop.enabled
                 ? {
@@ -949,7 +1013,7 @@ export default function App({
 
       {/* Bottom Pane: Full-Width 88-Key Physical Piano & Dual-Hand Posture Simulation */}
       <div data-testid="bottom-piano-pane" className="piano-pane shrink-0">
-        {guided.studioMode === "guided" &&
+        {readingOnly ? practiceGuide : guided.studioMode === "guided" &&
         guided.sessionPhase !== "micro-rest" &&
         guided.sessionPhase !== "macro-rest" &&
         guided.bottomSlotView === "feedback" ? (
@@ -979,12 +1043,18 @@ export default function App({
           />
         ) : (
           <UnifiedPiano88
+            typingRange={typingRange}
             scoreDoc={scoreDoc}
             solveResult={solveResult}
             selectedSliceId={selectedSliceId}
             handSpanProfile={handSpanProfile}
             playbackFrame={playback.playbackFrame}
             practiceMode={waiting.effectivePracticeMode}
+            practiceGuide={practiceGuide}
+            practiceStep={activePracticeStep}
+            waitingSound={playback.midiLocalSound}
+            onToggleWaitingSound={showStepGuide && waiting.waitingModeEnabled
+              ? () => playback.setMidiLocalSound(enabled => !enabled) : undefined}
             showOverhead={showPianoOverhead}
             showFullPalm={showFullPalm}
             scaffoldingHideTargets={guided.hideKeyboardTargets}
@@ -1027,7 +1097,6 @@ export default function App({
             }
             commandKeyBadges={guided.commandKeyBadges}
             bridgeHandPreview={guided.bridgeHandPreview}
-            onSelectSlice={(sliceId) => useStudioStore.getState().selectSlice(sliceId)}
             onVirtualNoteOn={(midi, velocity = 96) =>
               playback.handleMidiInputEvent(createLocalMidiNoteEvent("virtual", midi, velocity))
             }
@@ -1058,6 +1127,12 @@ export default function App({
         </aside>
       )}
 
+      {studyOpen && (
+        <TechniqueStudyDialog
+          onClose={() => setStudyOpen(false)}
+          onOpen={fileActions.handleExample}
+        />
+      )}
       <PracticeSettingsModal
         open={settingsOpen}
         midiState={playback.midiState}

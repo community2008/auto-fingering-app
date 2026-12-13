@@ -11,6 +11,7 @@ import {
   type OnsetSlice,
 } from "../src/domain/types";
 import { parseMusicXml } from "../src/musicxml/parser";
+import { buildTechniqueStudy, STUDY_KEYS } from "../src/musicxml/techniqueStudy";
 import {
   clearCachedLumikeyPrior,
   loadLumikeyPrior,
@@ -37,6 +38,7 @@ import {
 import { generateSliceCandidates } from "../src/solver/costModel";
 import { getMaxSpan, getSpanScale, toHandFramePos } from "../src/solver/keyboard";
 import { localResolveFingering } from "../src/solver/localResolve";
+import { recurringRunFingers } from "../src/solver/recurringRuns";
 import { solveFingering } from "../src/solver/solveFingering";
 import { handleWorkerRequestAsync } from "../src/workers/fingering.worker";
 import { createSolverClient, type WorkerLike } from "../src/workers/solverClient";
@@ -104,6 +106,28 @@ function makeSlice(
 }
 
 describe("Phase 1: Lumikey adapter & pure-TS Transformer forward pass", () => {
+  it("reuses identical model inputs without confusing hands, anchor hints or fingering history", () => {
+    const { left, right, prior: cold } = loadBundledModels();
+    let projections = 0;
+    const prior = createLumikeyPrior({
+      left,
+      right: { ...right, get inputProjWeight() { projections++; return right.inputProjWeight; } },
+    });
+    const notes = slicesToPriorNotes([60, 64, 67].map((m, i) => makeSlice(`n${i}`, "RH", [m], i * 0.4)), "RH");
+    const first = prior.logProbs("RH", notes);
+    expect(projections).toBeGreaterThan(0);
+    projections = 0;
+    expect(prior.logProbs("RH", notes)).toEqual(first);
+    expect(projections).toBe(0);
+    expect(prior.logProbs("LH", notes)).toEqual(cold.logProbs("LH", notes));
+    const anchored = notes.map((n, i) => i === 2 ? { ...n, anchorFinger: 4 as const } : n);
+    const history = { [notes[0].noteUid]: 3 as const };
+    expect(prior.logProbs("RH", anchored, history)).toEqual(cold.logProbs("RH", anchored, history));
+    expect(projections).toBeGreaterThan(0);
+    first.fill(0);
+    expect(prior.logProbs("RH", notes)).toEqual(cold.logProbs("RH", notes));
+  });
+
   it("matches upstream @lumikey/piano-fingering-model buildTokens feature encoding exactly", () => {
     // Black/white key and pitch-class helpers relative to A0 (MIDI 21)
     expect(isBlackKeyFeature(60)).toBe(0.0); // C4 white
@@ -450,6 +474,100 @@ describe("Phase 2: Physical & Anchor Veto Invariants (§4.2 & §7)", () => {
 });
 
 describe("Phase 3: Corpus Evaluation & Performance Gate", () => {
+  it.each(STUDY_KEYS)("keeps arpeggio thumb pivots on white keys when available in $name", (key) => {
+    const { prior } = loadBundledModels();
+    for (const count of [1, 2] as const) {
+      const doc = parseMusicXml(buildTechniqueStudy(key, "arpeggio", count).xml);
+      const result = solveFingering(doc.onsetSlices, DEFAULT_HAND_SPAN_PROFILE, { priorModel: prior });
+      expect(result.priorUsed).toBe(true);
+      const thumbs = doc.noteEvents.filter(n => result.fingerByNoteUid[n.noteUid] === 1);
+      expect(thumbs.length).toBeGreaterThan(0);
+      if (doc.noteEvents.some(n => !isBlackKeyFeature(n.midi))) {
+        const onBlack = thumbs.filter(n => isBlackKeyFeature(n.midi));
+        expect(onBlack.map(n => n.writtenPitch), `${key.name} × ${count}`).toEqual([]);
+      }
+    }
+  });
+
+  it("preserves pivots in both directions on an all-black arpeggio for each hand size", () => {
+    const { prior } = loadBundledModels();
+    const key = STUDY_KEYS.find(k => k.name === "G♭")!;
+    const doc = parseMusicXml(buildTechniqueStudy(key, "arpeggio", 2).xml);
+    for (const preset of ["S", "M", "L"] as const) {
+      const result = solveFingering(doc.onsetSlices, { ...DEFAULT_HAND_SPAN_PROFILE, preset }, { priorModel: prior });
+      for (const hand of ["RH", "LH"]) {
+        const notes = doc.noteEvents.filter(n => n.hand === hand);
+        const fingers = notes.map(n => result.fingerByNoteUid[n.noteUid]);
+        expect(fingers, preset + hand).toEqual(fingers.slice().reverse());
+        expect(result.transitionCues.some(c => c.hand === hand && c.type === "thumb-under")).toBe(true);
+        expect(result.transitionCues.some(c => c.hand === hand && c.type === "cross-over")).toBe(true);
+      }
+    }
+  });
+
+  it("does not trade a fast semitone slide for a lower stretch cost in repeated broken chords", () => {
+    const { prior } = loadBundledModels();
+    const line = Array(3).fill([80, 68, 69, 73]).flat() as number[];
+    const slices = line.map((pitch, i) => makeSlice(`s${i}`, "RH", [pitch], i * 0.15, { durationSec: 0.15 }));
+    for (const priorModel of [null, prior]) {
+      const result = solveFingering(slices, DEFAULT_HAND_SPAN_PROFILE, { priorModel });
+      const fingers = slices.map(s => result.fingerByNoteUid[s.notes[0].noteUid]);
+      for (let i = 1; i < fingers.length; i++) expect(fingers[i]).not.toBe(fingers[i - 1]);
+    }
+  });
+
+  it("keeps a shared path soft under edits and ignores unrelated or interrupted runs", () => {
+    const pitches = [48, 49, 52, 54, 57, 60, 61, 64, 66, 69, 72];
+    const line = pitches.map((midi, i) => makeSlice(`s${i}`, "RH", [midi], i * 0.25, { durationSec: 0.25 }));
+    const shared = recurringRunFingers(line, DEFAULT_HAND_SPAN_PROFILE);
+    // Independent endpoints and a solitary join have no copies to regularize.
+    expect([0, 5, 10].filter(i => shared.has(`s${i}`))).toEqual([]);
+    expect(shared.size).toBe(8);
+    for (let i = 1; i <= 4; i++) expect(shared.get(`s${i}`)).toBe(shared.get(`s${i + 5}`));
+
+    const unedited = solveFingering(line);
+    const anchor = { finger: shared.get("s7") === 2 ? 3 as const : 2 as const, mode: "phrase" as const };
+    const edited = localResolveFingering({
+      onsetSlices: line, priorFingerByNoteUid: unedited.fingerByNoteUid, targetNoteUid: "s7-n0",
+      anchors: { "s7-n0": anchor }, override: anchor,
+    });
+    expect(edited.fingerByNoteUid["s7-n0"]).toBe(anchor.finger);
+    line[4].notes[0].durationTick /= 2;
+    expect(recurringRunFingers(line, DEFAULT_HAND_SPAN_PROFILE).size).toBe(0);
+    line[4].notes[0].durationTick *= 2;
+    line[7].notes[0].midi++;
+    expect(recurringRunFingers(line, DEFAULT_HAND_SPAN_PROFILE).size).toBe(0);
+  });
+
+  it("recognizes an exact return even if the contour is shorter than an octave", () => {
+    const notes = [62, 64, 66, 67, 69, 67, 66, 64, 62];
+    const slices = notes.map((m, i) => makeSlice(`s${i}`, "RH", [m], i * 0.3));
+    const shared = recurringRunFingers(slices, DEFAULT_HAND_SPAN_PROFILE);
+    expect(shared.size).toBe(8);
+    expect(shared.has("s4")).toBe(false);
+    for (let i = 0; i < 4; i++) expect(shared.get(`s${i}`)).toBe(shared.get(`s${8 - i}`));
+  });
+
+  it.each(STUDY_KEYS)("keeps $name interior fingers consistent across octaves with and without Lumikey", (key) => {
+    const { prior } = loadBundledModels();
+    const pc = (key.fifths * 7 + 48) % 12;
+    for (const shape of [[0, 2, 4, 5, 7, 9, 11], [0, 4, 7]]) {
+      for (const hand of ["RH", "LH"] as const) {
+        const root = (hand === "RH" ? 60 : 48) + pc;
+        const intervals = [...shape, ...shape.map(i => i + 12), 24];
+        const slices = intervals.map((step, i) =>
+          makeSlice(`s${i}`, hand, [root + step], i * 0.25, { durationSec: 0.25 }));
+        for (const priorModel of [null, prior]) {
+          const result = solveFingering(slices, DEFAULT_HAND_SPAN_PROFILE, { priorModel });
+          const fingers = slices.map(s => result.fingerByNoteUid[s.notes[0].noteUid]);
+          expect(result.priorUsed).toBe(priorModel ? true : undefined);
+          expect(fingers.slice(1, shape.length), `${hand}, tonic ${root}, ${fingers.join("")}`)
+            .toEqual(fingers.slice(shape.length + 1, -1));
+        }
+      }
+    }
+  });
+
   it("achieves 100% agreement on 03-partial-fingering-hanon masked anchors and 0 warnings within perfBudget", () => {
     const { prior } = loadBundledModels();
     const hanonXml = fs.readFileSync(
@@ -595,7 +713,7 @@ describe("Phase 4: Lazy Loader & Worker Protocol Integration", () => {
     client.dispose();
   });
 
-  it("renders settings UI for Fingering Style (Classic vs Model Assist Beta), lambda slider, progress, and fallback notice", async () => {
+  it("defaults to the temporal model and permits switching to classic and Lumikey with independent progress", async () => {
     const { prior } = loadBundledModels();
     const capturedRequests: WorkerRequest[] = [];
 
@@ -676,8 +794,10 @@ describe("Phase 4: Lazy Loader & Worker Protocol Integration", () => {
     ) as HTMLButtonElement;
     expect(classicBtn).not.toBeNull();
     expect(assistBtn).not.toBeNull();
+    const quickBtn = container.querySelector('[data-testid="prior-mode-temporal-btn"]') as HTMLButtonElement;
+    expect(quickBtn?.getAttribute("aria-pressed")).toBe("true");
     expect(classicBtn.getAttribute("aria-pressed")).toBe("false");
-    expect(assistBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(assistBtn.getAttribute("aria-pressed")).toBe("false");
     expect(
       container.querySelector('[data-testid="prior-lambda-slider"]')
     ).not.toBeNull();
@@ -701,9 +821,10 @@ describe("Phase 4: Lazy Loader & Worker Protocol Integration", () => {
       '[data-testid="prior-lambda-slider"]'
     ) as HTMLInputElement;
     expect(slider).not.toBeNull();
+    expect(slider.value).toBe("0.85");
     expect(
       container.querySelector('[data-testid="prior-download-progress"]')?.textContent
-    ).toContain("预训练指法先验已就绪");
+    ).toContain("指法模型已就绪");
 
     await act(async () => {
       root.unmount();

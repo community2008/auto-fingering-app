@@ -447,6 +447,26 @@ export function createLumikeyPrior(models: {
   right: LumikeyHandWeights;
 }): FingeringPrior {
   const scratch = createForwardScratchBuffers();
+  // An anchor edit changes only some input windows. Keep the last windows
+  // per hand and model instance, never an assignment indexed by pitch or UID.
+  const capacity = 2048;
+  const cache = { LH: new Map<string, Float32Array>(), RH: new Map<string, Float32Array>() };
+
+  function predict(hand: Hand, tokens: Float32Array) {
+    const recent = cache[hand];
+    // Exact bytes of all 26 × 5 floats (including timing, history and future
+    // anchor hints). Two bytes per code unit avoids hash collisions or rounding.
+    const key = String.fromCharCode(...new Uint16Array(tokens.buffer, tokens.byteOffset, tokens.byteLength / 2));
+    let logits = recent.get(key);
+    if (logits) {
+      recent.delete(key);
+    } else {
+      logits = forwardLumikeyLogits(hand === "LH" ? models.left : models.right, tokens, scratch);
+      if (recent.size >= capacity) recent.delete(recent.keys().next().value!);
+    }
+    recent.set(key, logits);
+    return logits;
+  }
 
   return {
     logProbs(
@@ -454,7 +474,6 @@ export function createLumikeyPrior(models: {
       notes: readonly PriorNoteInput[],
       history?: Readonly<Record<string, Finger>>
     ): Float32Array {
-      const weights = hand === "LH" ? models.left : models.right;
       const out = new Float32Array(notes.length * 5);
       if (notes.length === 0) return out;
 
@@ -491,7 +510,7 @@ export function createLumikeyPrior(models: {
           fingerLastTimeSec,
           lookahead
         );
-        const logits = forwardLumikeyLogits(weights, tokens, scratch);
+        const logits = predict(hand, tokens);
         const logP = logitsToLogProbs(logits);
         out.set(logP, i * 5);
 

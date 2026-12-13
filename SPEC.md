@@ -1,12 +1,12 @@
 # 纯浏览器端 MusicXML 钢琴自动指法推导工具 — 产品与技术规格说明书 (SPEC)
 
-> **定位**：100% 运行于浏览器本地（TypeScript + Web Worker，零后端）的钢琴指法自动推导、手位模拟、交互练琴（节拍器 / Web MIDI 电钢琴等待模式 / A-B 循环）与无损导出工作室。输入 `.musicxml` / `.xml` / `.mxl`，输出带有标准 W3C MusicXML `<notations><technical><fingering>` 标注的乐谱文件，可直接导入 `piano.cishoon.top`、MuseScore 等第三方工具。
+> **定位**。指法推导、双手模拟、播放、交互练习和导出运行在浏览器中。内置谱和指法推理不提交乐谱。手动上传与拖放会另行尝试写入同源 `/api/scores` 乐谱库，详见 [README](README.md)。
 >
 > **前置基准文档**：
 > - 领域词汇表：[GLOSSARY.md](./GLOSSARY.md)
 > - 架构决策记录：[ADR-0001 双手88键时间轴工作室](./docs/adr/0001-dual-hand-88key-timeline-studio.md)、[ADR-0002 交互练琴（节拍器/MIDI/等待模式/A-B循环）](./docs/adr/0002-interactive-practice-midi-waiting-loop.md)、[ADR-0004 触键与踏板](./docs/adr/0004-key-contact-and-pedal-sustain.md)、[ADR-0005 双手骨骼与琴键物理模拟](./docs/adr/0005-simulate-hands-and-keys.md)
 > - 回归测试样本集：[test-corpus/README.md](./test-corpus/README.md)（含真实样本 [05-realworld-wuchang.musicxml](./test-corpus/05-realworld-wuchang.musicxml)）
-> - 交互原型参考：[prototype-preview-ux.html](./.scratch/musicxml-auto-fingering/prototype-preview-ux.html)、[半透明手型与实拍对照](./docs/fingering/preview.html)
+> - 练习界面参考 [PC](./docs/screenshots/practice.png)、[iPad](./docs/screenshots/practice-ipad.png) 和 [半透明手型与实拍对照](./docs/fingering/preview.html)
 
 ---
 
@@ -44,10 +44,12 @@ export interface NoteEvent {
   noteUid: string;                 // 主线程映射到原始 <note> DOM 节点的唯一 ID
   measureIndex: number;            // 0-based 小节序号
   onsetTick: number;               // 归一化统一时间刻度（支持跨 <divisions> 变更）
+  scoreCoord?: ScoreCoord;         // 分谱内的记谱位置，用于精确命中重复音
   durationTick: number;            // 持续刻度（Grace Note 为 0）
   onsetSec: number;                // 结合当前 tempo 换算的秒数，供速度/连击代价使用
   durationSec: number;
   midi: number;                    // 21 (A0) .. 108 (C8)
+  writtenPitch?: string;           // 原谱拼写，如 F♯4 或 G♭4
   hand: Hand;                      // Hand Assignment 结果
   voice: string;
   staff: number;                   // 1 | 2
@@ -140,7 +142,8 @@ export interface MeasureTimeline {
 export type PracticeMode = "both" | "rh-only" | "lh-only";
 
 export interface PracticeStep {
-  stepId: string;
+  stepIndex: number;               // 练习手及倚音筛选后的连续下标
+  scoreStepIndex?: number;          // 筛选前的起音位置，供练习统计跨模式对齐
   measureIndex: number;
   onsetTick: number;
   onsetSec: number;
@@ -149,6 +152,8 @@ export interface PracticeStep {
   expectedMidis: number[];         // 当前练习手在本步必须命中的唯一 MIDI 集合（不含 Tie Continuation）
   expectedNotes: NoteEvent[];      // 对应待弹音符（用于指法高亮与谱面光标）
   accompanimentNotes: NoteEvent[]; // 单手练习模式下，另一只手随本步自动伴奏的音符
+  primarySliceId: string | null;
+  expectedDurationSec: number;     // 含延音链的目标音最短时值，倚音为 0
 }
 
 export interface LoopRange {
@@ -233,16 +238,18 @@ export interface ScoreTimelineMetadata {
 
 ## 4. 指法求解器与可视化推导算法规范（`src/solver/`）
 
-### 4.1 统一坐标系与束搜索动态规划（Beam Search DP）
+### 4.1 键盘坐标与约束求解
 1. **右手统一坐标映射**：
    - 建立基于白键几何位置的连续坐标 `keyPos(midi)`（白键位于 `0.5, 1.5, ...`，黑键按物理键盘偏移如 `C#=0.928, D#=2.072, F#=3.916, G#=5.0, A#=6.084`）。
    - 左手音符按 D4 对称轴镜像映射（`x_lh = -x_rh`，或在和弦中反转音高顺序使 `1` 指对应最高音、`5` 指对应最低音），使左右手共享一套生物力学模型。
 2. **分段求解与前瞻校验**：
-   - 按 `phraseId` 独立分段求解，Web Worker 内以整数/位掩码编码状态，Beam 宽度设为 **`BEAM = 24–32`**。
+   - 按手和 `phraseId` 分段。无跨步持音依赖时用反向动态规划求最优路径，含持音时使用 A* 搜索与宽度 28 的束搜索回退。
    - 对每一分段内的 `Finger Anchor` 执行前瞻可行性校验，若后续存在锁定锚点，提前剪除不可达分支或保留锚点可达路径，避免远方锚点被中途剪枝误删。
    - 对没有锚点限制的三音和四音和弦保留所有顺序指组。以实际保持指校验可达性，有可行路径时优先保留音符时值。比较必须松键的组合时允许单独松开内声部。完整求解和局部重算共用松键记录，踏板只延续松键时仍在发声的音。
 3. **基线代价权重与极端容错**：
-   - **默认基线**：采用实谱调优权重 `LEARNED_W`（覆盖纵向拉伸/挤压、弱指、黑键、Held Finger 抢指 `steal`、穿指/跨指、同指异音、移位速度 `velocity`）叠加轻量 `W_FIGURE` 音阶/琶音软偏置。
+   - [代价模型](src/solver/costModel.ts)使用相邻手指间距、触键深度、跨度负荷和可用移动时间评价动作。相继起音允许移腕，同时触键和保持音受手型约束。
+   - [重复音型](src/solver/recurringRuns.ts)把同声部连续单音的八度重复或原路返回映射到共享路径。内部重复位置使用有限偏好，端点、折返点和跨八度接合音分别求解。
+   - 指法网络仅提供附加代价。首次打开乐谱时按需加载，完整训练、评测和回退约定见 [练习与指法说明](docs/practice-and-fingering.md)。
    - **6 音和弦与超极限跨度降级**：
      - 同手 6 音和弦若底部或顶部存在相邻二度，允许 `1` 或 `5` 指兼按相邻双音；仍超出 5 音时优先分配外端主音并将内侧音标为需琶音/分拆。
      - 当音程超出当前 `Hand Span Profile` 的 `MAX_SPAN`（如 `wuchang.musicxml` 中的 15–16 半音十度），对惩罚封顶并分配外端 `1`/`5` 最优可行解，同时强制产生 `unreachable-span` 预警。
@@ -339,6 +346,8 @@ export interface ScoreTimelineMetadata {
 - **软件模拟输入**：点击 88 键虚拟琴键或按下映射的电脑键盘按键可发出等价 `NoteOn`/`NoteOff` 事件驱动 `Waiting Mode` 判定。
 
 ### 6.4 练习模式、等待模式（`Waiting Mode`）与 `A-B Loop`
+
+自由练习中，一步包括选定手在同一时刻新按下的音。左右手同时起音合并为一步，倚音按独立顺序呈现。停止、暂停或等待模式下显示当前与下一步的音名、指号和动作提示。「听本步」不改变命中与统计，「练本节」设置当前小节循环。电脑键盘通过 `[` 和 `]` 移动音域，松键时使用按下时的音高。布局覆盖 PC 和 10.1 英寸 iPad 的横、竖屏。
 1. **跨手步进序列（`Practice Step`）构建**：
    - 根据当前 `Practice Mode`（`both` / `rh-only` / `lh-only`），按 `(onsetTick, isGrace, graceOrder)` 合并同一拍上所有新击键音符：属于当前练习手的非 `Tie Continuation` 音符构成 `expectedMidis`；单手练习模式下，另一只手的同拍音符归入 `accompanimentNotes`。
    - **倚音策略**：`Grace Note` 默认作为前置 `Practice Step` 依次等待弹奏；设置中开启「等待模式跳过倚音」时，自动跳过 `isGrace === true` 步进。
@@ -379,11 +388,11 @@ export interface ScoreTimelineMetadata {
 4. **`Waiting Mode` 状态机**：验证双手同拍跨手合并步进、和弦先后落键累计命中、重复同音防穿透、`Tie Continuation` 自动免弹、错音标红不清空已命中、倚音等待/跳过开关、单手 `Practice Mode` 伴奏手自动发声，以及暂停状态弹对当前音直接唤醒开播。
 5. **`A-B Loop` 门禁**：验证整小节 `[A..B]` 区间（含 `B < A` 自动规范）、直接跳回 A 小节与开启 `gapMeasure` 时插入 1 小节空拍再循环的行为，以及与 `Waiting Mode` 组合循环的连续性。
 
-### 7.4 可选预训练指法先验（`src/prior/`，P2 软先验与物理否决）验收门禁
-1. **默认关闭与零开销**：默认指法风格为 `classic`（启发式），关闭时不下载任何模型权重文件，求解结果与纯启发式基准 100% 一致。
-2. **纯 TS 前向对齐**：`src/prior/lumikeyTransformer.ts` 对 `@lumikey/piano-fingering-model` 导出的左右手权重（`public/models/lumikey-prior-{left,right}.bin`）在 26×5 特征下的输出 logits 与 ONNX 参考图最大误差 `< 1e-3`。
+### 7.4 本地神经网络与约束检查（`src/prior/`）
+1. 默认 `temporal` 对左右手各做一次时序卷积前向计算，使用 `λ = 1.25`。每只手可复用最近一次音符序列完全相同的预测。`model-assist` 为可选的 Lumikey，使用 `λ = 0.85`。`classic` 不请求权重。加载、校验或预测失败时提示并降级。
+2. **纯 TS 前向对齐**：`src/prior/lumikeyTransformer.ts` 对 `@lumikey/piano-fingering-model` 导出的左右手权重（`public/models/lumikey-prior-{left,right}.bin`）在 26×5 特征下的输出 logits 与 ONNX 参考图最大误差 `< 1e-3`。 `tests/temporalPrior.test.ts` 同时核对左右手、边界和多音和弦处的 PyTorch 参考对数概率，保留四位小数精度。
 3. **物理与锚点一票否决不变量**：先验仅作为封顶附加代价项 `priorCost(slice, cand) = λ · Σ min(cap, -logP[note][finger])`（默认 `cap = 6.0`）进入候选重排，永不参与 `generateSliceCandidates` 过滤；无论 `λ` 如何调节，`Finger Anchor` 保持率 100%、不出现同手和弦重指冲突、不越过 `S`/`M`/`L` 最大跨度、不新增 `unreachable-span` 或 `anchor-conflict` 警告；模型加载失败或抛错时静默回退至经典启发式求解。
-4. **合规与降级开关**：支持构建期通过 `VITE_BUNDLE_PRIOR=0` 禁用内置权重并在设置面板填入自定义模型 URL（详见 [ADR-0003](./docs/adr/0003-pretrained-fingering-prior.md) 与 [NOTICE](./NOTICE)）。
+4. `VITE_BUNDLE_PRIOR=0 npm run build` 排除 `dist/models` 并默认选择经典算法。自定义权重地址仅用于 Lumikey。见 [NOTICE](NOTICE)。
 
 ### 7.5 双手骨骼与琴键物理模拟验收
 

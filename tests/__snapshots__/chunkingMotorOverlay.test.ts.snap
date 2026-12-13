@@ -71,9 +71,9 @@ exports[`chunking synchronous motor overlay (< 2 ms) > produces deterministic mo
           "reuse": 1,
         },
         {
-          "iso": 0.91,
+          "iso": 0.95,
           "m": 34,
-          "reuse": 0.94,
+          "reuse": 0.96,
         },
       ],
     ],
@@ -89,7 +89,7 @@ exports[`chunking synchronous motor overlay (< 2 ms) > produces deterministic mo
       54,
       56,
       58,
-      62,
+      60,
     ],
     "junctionCount": 33,
     "primaryCues": [

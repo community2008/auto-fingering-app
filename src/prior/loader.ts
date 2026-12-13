@@ -3,7 +3,9 @@ import {
   EXPECTED_WEIGHT_BIN_BYTES,
   parseLumikeyWeightBinary,
 } from "./lumikeyTransformer";
-import type { FingeringPrior } from "./types";
+import { createTemporalPrior, TEMPORAL_MODEL_BYTES } from "./temporal";
+import { isBundledPriorDisabled, type FingeringPrior, type ModelMode } from "./types";
+export { isBundledPriorDisabled } from "./types";
 
 export interface PriorLoadProgress {
   loadedBytes: number;
@@ -22,33 +24,31 @@ export interface LoadLumikeyPriorOptions {
   onProgress?: (progress: PriorLoadProgress) => void;
 }
 
-let cachedPrior: FingeringPrior | null = null;
-let cachedBaseUrl: string | null = null;
-let inFlightPromise: Promise<FingeringPrior> | null = null;
-
-export function isBundledPriorDisabled(): boolean {
-  try {
-    const envVal = (import.meta as unknown as { env?: Record<string, string | undefined> }).env
-      ?.VITE_BUNDLE_PRIOR;
-    return envVal === "0" || envVal === "false";
-  } catch {
-    return false;
-  }
+interface Entry {
+  baseUrl: string;
+  loading: Promise<FingeringPrior>;
+  prior?: FingeringPrior;
 }
 
-export function getCachedLumikeyPrior(): FingeringPrior | null {
-  return cachedPrior;
+// The optional custom URL belongs only to the legacy two-file model.
+const entries = new Map<ModelMode, Entry>();
+function baseFor(mode: ModelMode, url?: string) {
+  return (mode === "model-assist" && url?.trim() || "/models").replace(/\/+$/, "");
+}
+
+export function getCachedPrior(mode: ModelMode, url?: string): FingeringPrior | null {
+  const entry = entries.get(mode);
+  return entry?.baseUrl === baseFor(mode, url) ? entry.prior ?? null : null;
 }
 
 export function clearCachedLumikeyPrior(): void {
-  cachedPrior = null;
-  cachedBaseUrl = null;
-  inFlightPromise = null;
+  entries.delete("model-assist");
 }
 
 async function fetchBinaryWithProgress(
   url: string,
   fetchFn: typeof fetch,
+  expectedBytes: number,
   onChunk: (bytesDelta: number) => void
 ): Promise<Uint8Array> {
   const res = await fetchFn(url);
@@ -58,97 +58,75 @@ async function fetchBinaryWithProgress(
 
   if (res.body && typeof res.body.getReader === "function") {
     const reader = res.body.getReader();
-    const chunks: Uint8Array[] = [];
+    const bytes = new Uint8Array(expectedBytes);
     let totalLen = 0;
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
       if (value) {
-        chunks.push(value);
+        if (totalLen + value.byteLength > expectedBytes) {
+          void reader.cancel().catch(() => undefined);
+          throw new Error("指法模型文件过大，请检查权重地址");
+        }
+        bytes.set(value, totalLen);
         totalLen += value.byteLength;
         onChunk(value.byteLength);
       }
     }
-    const merged = new Uint8Array(totalLen);
-    let offset = 0;
-    for (const c of chunks) {
-      merged.set(c, offset);
-      offset += c.byteLength;
-    }
-    return merged;
+    if (totalLen !== expectedBytes) throw new Error("指法模型文件长度错误，请检查权重地址");
+    return bytes;
   }
 
   const buf = new Uint8Array(await res.arrayBuffer());
+  if (buf.byteLength !== expectedBytes) throw new Error("指法模型文件长度错误，请检查权重地址");
   onChunk(buf.byteLength);
   return buf;
 }
 
-/**
- * Lazily loads `lumikey-prior-left.bin` and `lumikey-prior-right.bin` (~809 KB total)
- * and constructs a cached `FingeringPrior` instance.
- *
- * Honors the `VITE_BUNDLE_PRIOR=0` build-time downgrade switch when no custom `baseUrl`
- * is provided.
- */
-export async function loadLumikeyPrior(
-  options?: LoadLumikeyPriorOptions
+export async function loadPrior(
+  mode: ModelMode,
+  options?: LoadLumikeyPriorOptions,
 ): Promise<FingeringPrior> {
-  const rawBase = options?.baseUrl?.trim() || "";
-  if (!rawBase && isBundledPriorDisabled()) {
-    throw new Error(
-      "Bundled pretrained prior is disabled (VITE_BUNDLE_PRIOR=0). Provide a custom model base URL to enable."
-    );
+  if (isBundledPriorDisabled() && (mode === "temporal" || !options?.baseUrl?.trim())) {
+    throw new Error("当前构建已关闭内置指法模型");
+  }
+  const baseUrl = baseFor(mode, options?.baseUrl);
+  const totalBytes = mode === "temporal" ? TEMPORAL_MODEL_BYTES : EXPECTED_WEIGHT_BIN_BYTES * 2;
+  const current = entries.get(mode);
+  if (current?.baseUrl === baseUrl) {
+    const model = await current.loading;
+    options?.onProgress?.({ loadedBytes: totalBytes, totalBytes });
+    return model;
   }
 
-  const normalizedBase = (rawBase || "/models").replace(/\/+$/, "");
-  if (cachedPrior && cachedBaseUrl === normalizedBase) {
-    options?.onProgress?.({
-      loadedBytes: EXPECTED_WEIGHT_BIN_BYTES * 2,
-      totalBytes: EXPECTED_WEIGHT_BIN_BYTES * 2,
-    });
-    return cachedPrior;
-  }
-
-  if (inFlightPromise && cachedBaseUrl === normalizedBase) {
-    return inFlightPromise;
-  }
-
-  const fetchFn =
-    options?.fetchFn ??
-    (typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : undefined);
-  if (!fetchFn) {
-    throw new Error("Global fetch is unavailable for loading pretrained prior weights.");
-  }
-
-  cachedBaseUrl = normalizedBase;
-  const totalBytes = EXPECTED_WEIGHT_BIN_BYTES * 2;
+  const fetchFn = options?.fetchFn ?? globalThis.fetch?.bind(globalThis);
+  if (!fetchFn) throw new Error("当前浏览器无法加载指法模型");
   let loadedBytes = 0;
-  const report = (delta: number) => {
+  const fileBytes = mode === "temporal" ? TEMPORAL_MODEL_BYTES : EXPECTED_WEIGHT_BIN_BYTES;
+  const read = (file: string) => fetchBinaryWithProgress(`${baseUrl}/${file}`, fetchFn, fileBytes, delta => {
     loadedBytes = Math.min(totalBytes, loadedBytes + delta);
     options?.onProgress?.({ loadedBytes, totalBytes });
-  };
+  });
 
-  inFlightPromise = (async () => {
-    try {
-      const [leftBytes, rightBytes] = await Promise.all([
-        fetchBinaryWithProgress(`${normalizedBase}/lumikey-prior-left.bin`, fetchFn, report),
-        fetchBinaryWithProgress(`${normalizedBase}/lumikey-prior-right.bin`, fetchFn, report),
-      ]);
-      const left = parseLumikeyWeightBinary(leftBytes);
-      const right = parseLumikeyWeightBinary(rightBytes);
-      const prior = createLumikeyPrior({ left, right });
-      cachedPrior = prior;
-      return prior;
-    } catch (err) {
-      if (cachedBaseUrl === normalizedBase) {
-        cachedPrior = null;
-        cachedBaseUrl = null;
-      }
-      throw err;
-    } finally {
-      inFlightPromise = null;
-    }
-  })();
+  const loading = mode === "temporal"
+    ? read("temporal-v1.bin").then(createTemporalPrior)
+    : Promise.all([read("lumikey-prior-left.bin"), read("lumikey-prior-right.bin")])
+        .then(([left, right]) => createLumikeyPrior({
+          left: parseLumikeyWeightBinary(left),
+          right: parseLumikeyWeightBinary(right),
+        }));
+  const entry: Entry = { baseUrl, loading };
+  entries.set(mode, entry);
+  try {
+    entry.prior = await loading;
+    return entry.prior;
+  } catch (error) {
+    // A stale response must never overwrite or evict a newer model.
+    if (entries.get(mode) === entry) entries.delete(mode);
+    throw error;
+  }
+}
 
-  return inFlightPromise;
+export function loadLumikeyPrior(options?: LoadLumikeyPriorOptions) {
+  return loadPrior("model-assist", options);
 }
