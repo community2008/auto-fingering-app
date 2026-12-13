@@ -185,6 +185,64 @@ describe("articulated piano simulation", () => {
     expect(failures).toEqual([]);
   });
 
+  it("tucks a free thumb clear of the other hand's playing thumb", () => {
+    const play = motion([note(66, 2)], [note(65, 1)], "L");
+    const world = play.at(0.2);
+    expect(play.check(0.2, world).invalidHands.size).toBe(0);
+  });
+
+  it.each(["S", "M", "L"] as const)(
+    "makes room for the other hand taking over a held black key (%s)",
+    (preset) => {
+      // zhizhan, bar 16, slice 186. LH 4 holds Ab3 while LH 2 takes Db4 from RH 2.
+      const play = motion(
+        [note(61, 2, 0, 0.6), note(73, 3, 2.4, 2.7)],
+        [
+          note(56, 4, 0.3, 0.9),
+          note(61, 2, 0.6, 1.2),
+          note(63, 1, 0.9, 1.2),
+          note(64, 3, 1.2, 1.5),
+          note(66, 2, 1.5, 1.8),
+          note(64, 1, 1.8, 2.1),
+          note(63, 2, 2.1, 2.4),
+        ],
+        preset
+      );
+      let rebound = Infinity;
+      for (let tick = 120; tick <= 1176; tick++) {
+        const t = tick * STEP;
+        const world = play.at(t);
+        const check = play.check(t, world);
+        expect(check.hiddenHands.size, `hidden at ${t}`).toBe(0);
+        if (t >= 0.45 && t < 0.6) rebound = Math.min(rebound, world.keys[61 - 21].depth);
+        if (t >= 0.62 && t < 0.89) {
+          expect(check.invalidHands.size).toBe(0);
+          expect(world.keys[56 - 21].depth).toBeGreaterThan(0.6 * travel(true));
+          expect(world.keys[61 - 21].depth).toBeGreaterThan(0.6 * travel(true));
+        }
+      }
+      expect(rebound).toBeLessThan(0.6 * travel(true));
+      for (const t of [0.4, 0.72, 1.35, 2.45]) {
+        expect(play.check(t, play.at(t)).invalidHands.size).toBe(0);
+      }
+    }
+  );
+
+  it.each(["S", "M", "L"] as const)(
+    "clears a resting left hand even when the right hand arrives after a gap (%s)",
+    (preset) => {
+      const play = motion(
+        [note(66, 4, 0, 1), note(61, 2, 0.5, 1.25)],
+        [note(61, 2, 0, 0.4)],
+        preset
+      );
+      const t = 0.72;
+      const world = play.at(t);
+      expect(play.check(t, world).invalidHands.size).toBe(0);
+      expect(world.hands.LH.wrist.x).toBeLessThan(world.hands.RH.wrist.x);
+    }
+  );
+
   it.each(["S", "M", "L"] as const)(
     "prepares alternating octave notes with one wrist position (%s)",
     (preset) => {

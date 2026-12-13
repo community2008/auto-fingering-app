@@ -386,6 +386,12 @@ function canStayDown(tip: Point, f: Finger, wrist: Target, dir: number, scale: n
   return forward >= 0 && Math.hypot(across, forward, drop) <= getFingerReachMm(f, scale);
 }
 
+// Budget between a constant-acceleration reversal (4d/t²) and cubic easing
+// (6d/t²). The wrist motor still enforces its force limit on short moves.
+function wristTransit(distance: number, scale: number) {
+  return Math.max(Math.sqrt((4.5 * distance) / wristAcceleration(scale)), distance / 2600);
+}
+
 export class HandTrack {
   readonly poses: Pose[] = [];
   constructor(
@@ -455,11 +461,7 @@ export class HandTrack {
       const retreat = (a.blackEdges || a.resetKeys) && b.y < a.y - 20;
       const verticalLanding = b.blackEdges && !a.resetKeys;
       if (held || swap || (!needsLift && !verticalLanding && !retreat && leap < 20 && shift < 68)) continue;
-      // Budget the movement between a constant-acceleration reversal
-      // (4 * distance / duration²) and cubic easing (6 * distance / duration²).
-      // The motor still enforces the force limit for short, infeasible gaps.
-      const accel = wristAcceleration(scale);
-      const transit = Math.max(0.023, Math.sqrt((4.5 * shift) / accel), shift / 2600, leap / 3000);
+      const transit = Math.max(0.023, wristTransit(shift, scale), leap / 3000);
       // For a single new note, let the fingers finish lifting as the wrist accelerates.
       // Repeats need a reset and chords need a steadier vertical landing,
       // particularly with both outer pads on the edges of black keys.
@@ -492,16 +494,18 @@ export class HandTrack {
     return i;
   }
 
-  goal(time: number, corrections?: ReadonlyMap<Stroke, number>): Target {
+  goal(time: number, corrections?: ReadonlyMap<Stroke, number>, poses: readonly Pose[] = this.poses): Target {
     const i = this.at(time);
-    const goal = this.prepare(time, i, corrections);
-    const pose = this.poses[i],
-      prev = this.poses[i - 1];
+    const pose = poses[i],
+      prev = poses[i - 1],
+      next = poses[i + 1];
+    const goal = this.prepare(time, pose, next, corrections);
     const age = time - pose.time;
-    // Finish lifting before folding the hand into its resting shape.
+    // A planned flight to rest has already lifted the fingers. Otherwise
+    // finish lifting before folding the hand into its resting shape.
     // A lateral snap here can bounce a curled finger back onto the key.
-    const relax = Math.min(0.065, (this.poses[i + 1]?.time ?? Infinity) - pose.time);
-    if (!prev?.down.size || pose.down.size || age >= relax) return goal;
+    const relax = Math.min(0.065, (next?.time ?? Infinity) - pose.time);
+    if (!prev?.down.size || prev.flight || pose.down.size || age >= relax) return goal;
     const tips = goal.tips.slice();
     const delay = Math.min(0.009, relax * 0.2);
     const u = ease((age - delay) / (relax - delay));
@@ -531,9 +535,12 @@ export class HandTrack {
     return isBlackKey(pose.down.get(f)!.midi) ? 0.01 : 0.009;
   }
 
-  private prepare(time: number, i: number, corrections?: ReadonlyMap<Stroke, number>): Target {
-    const current = this.poses[i],
-      next = this.poses[i + 1];
+  private prepare(
+    time: number,
+    current: Pose,
+    next: Pose | undefined,
+    corrections?: ReadonlyMap<Stroke, number>
+  ): Target {
     if (!next) return current;
     const dt = next.time - time;
     const flight = current.flight;
@@ -644,6 +651,52 @@ export class HandTrack {
   }
 }
 
+// Wrist spacing in mm for the M profile. Once the thumbs are fully tucked,
+// a resting hand needs to move out of the other hand's path.
+const openGap = 140;
+const tuckedGap = 91;
+
+function shiftWrist(pose: Pose, dx: number): Pose {
+  return {
+    ...pose,
+    x: pose.x + dx,
+    tips: pose.tips.map((p, f) => (pose.down.has(f as Finger) ? p : { ...p, x: p.x + dx })),
+  };
+}
+
+// Find the other wrist's closest approach during each rest, including
+// approaches after a gap. Keep the input tracks and contact times intact.
+function planRestClearance(track: HandTrack, other: HandTrack, dir: number, scale: number) {
+  const poses = track.poses.slice();
+  for (let i = 1; i + 1 < poses.length; i++) {
+    const hold = poses[i],
+      rest = poses[i + 1];
+    if (!hold.down.size || rest.down.size || hold.ambiguous || hold.conflict || rest.ambiguous) continue;
+    const until = poses[i + 2]?.time ?? Infinity;
+    let gap = Infinity;
+    for (let k = other.at(rest.time); k < other.poses.length && other.poses[k].time < until; k++) {
+      const p = other.poses[k];
+      if (p.down.size) gap = Math.min(gap, dir * (rest.x - p.x));
+    }
+    if (gap >= tuckedGap * scale) continue;
+
+    // Open the wrist before the handoff only if every held pad can stay on its key.
+    const open = shiftWrist(hold, dir * 30 * scale);
+    const start = [...hold.down.keys()].every((f) => canStayDown(hold.tips[f], f, open, dir, scale))
+      ? open
+      : hold;
+    const end = shiftWrist(rest, dir * (openGap * scale - gap));
+    const transit = wristTransit(Math.abs(end.x - start.x), scale);
+    const duration = Math.min(0.21, Math.max(0.055, transit + 0.01), (rest.time - hold.time) * 0.67);
+    poses[i] = {
+      ...start,
+      flight: { duration, rise: duration * 0.16, settle: 0 },
+    };
+    poses[i + 1] = end;
+  }
+  return poses;
+}
+
 export function scoreTracks(index: HandPostureIndex) {
   const forHand = (hand: Hand) => {
     const data = hand === "RH" ? index.rh : index.lh;
@@ -744,11 +797,18 @@ export class PianoMotion {
   // collision samples) for recently visited score intervals.
   private readonly states = new Map<number, { tick: number; world: PianoWorld }>();
   private readonly corrections = new Map<Stroke, number>();
+  private readonly poses: Record<Hand, Pose[]>;
 
   constructor(
     readonly tracks: Record<Hand, HandTrack>,
     readonly preset: SpanPreset
-  ) {}
+  ) {
+    const scale = SPAN_PRESET_SCALE[preset];
+    this.poses = {
+      RH: planRestClearance(tracks.RH, tracks.LH, 1, scale),
+      LH: planRestClearance(tracks.LH, tracks.RH, -1, scale),
+    };
+  }
 
   goals(t: number): Goals {
     // Calibrate once per onset, before the longest possible finger descent.
@@ -811,22 +871,36 @@ export class PianoMotion {
   }
 
   private targets(t: number, corrections?: ReadonlyMap<Stroke, number>): Goals {
-    const goals = { RH: this.tracks.RH.goal(t, corrections), LH: this.tracks.LH.goal(t, corrections) };
+    const goals = {
+      RH: this.tracks.RH.goal(t, corrections, this.poses.RH),
+      LH: this.tracks.LH.goal(t, corrections, this.poses.LH),
+    };
     const s = SPAN_PRESET_SCALE[this.preset];
     const gap = Math.abs(goals.RH.x - goals.LH.x);
     // Withdraw idle thumbs when both hands converge in the same register.
     // Never move an assigned contact to resolve interference.
-    if (gap < 140 * s) {
+    if (gap < openGap * s) {
+      const close = ease((openGap - gap / s) / (openGap - tuckedGap));
+      const free = {
+        RH: ease((goals.RH.tips[1].z - 15) / 10),
+        LH: ease((goals.LH.tips[1].z - 15) / 10),
+      };
       for (const hand of ["RH", "LH"] as const) {
+        if (!free[hand]) continue;
         const pose = goals[hand],
           thumb = pose.tips[1];
-        if (thumb.z < 15) continue;
-        const weight = ease((140 - gap / s) / 49) * ease((thumb.z - 15) / 10);
+        // With both thumbs free, leave space beside the index knuckles.
+        // Tuck more tightly when the opposite thumb needs to play.
+        const other = free[hand === "RH" ? "LH" : "RH"];
         const tips = pose.tips.slice();
         tips[1] = midpoint(
           thumb,
-          point(pose.x + (hand === "RH" ? -30 : 30) * s, pose.y - 79 * s, 20),
-          weight
+          point(
+            pose.x + (hand === "RH" ? -1 : 1) * mix(30, 35, other) * s,
+            pose.y - mix(79, 68, other) * s,
+            mix(20, 24, other)
+          ),
+          close * free[hand]
         );
         goals[hand] = { ...pose, tips };
       }
@@ -866,8 +940,8 @@ export class PianoMotion {
     for (const hand of ["RH", "LH"] as const) {
       const track = this.tracks[hand],
         index = track.at(time),
-        pose = track.poses[index],
-        next = track.poses[index + 1];
+        pose = this.poses[hand][index],
+        next = this.poses[hand][index + 1];
       if (pose.ambiguous) unorderedHands.add(hand);
       if (pose.ambiguous || pose.conflict || world.overlap[hand] > 5) {
         invalidHands.add(hand);
@@ -893,7 +967,7 @@ export class PianoMotion {
               nearLanding(tip, next, n.finger, world));
           const lifting =
             next?.time === n.end &&
-            (goal ??= track.goal(time, this.corrections)).tips[n.finger].z > target.z + 1 &&
+            (goal ??= track.goal(time, this.corrections, this.poses[hand])).tips[n.finger].z > target.z + 1 &&
             tip.z > target.z;
           if (!lifting && !landing) hiddenHands.add(hand);
         }
