@@ -11,11 +11,10 @@ import {
   type SolveResult,
   type SpanPreset,
 } from "../domain/types";
-import { analyzeHandHeldNotes } from "../solver/heldNotes";
+import { completeReleases } from "../solver/solveFingering";
+import { buildTickToSecMapper } from "../musicxml/parser";
 import {
-  MAX_OCTAVE_SPAN,
   SPAN_PRESET_SCALE,
-  getMaxSpan,
   isBlackKey,
   keyPos,
   toHandFramePos,
@@ -60,7 +59,6 @@ function getMaxRestLiftY(handScale: number): number {
 }
 
 const FINGERS: Finger[] = [1, 2, 3, 4, 5];
-const GRACE_VISUAL_SEC = 0.09;
 const ATTACK_SEC = 0.035;
 const RELEASE_SEC = 0.045;
 const MAX_SHIFT_WINDOW_SEC = 0.15;
@@ -107,6 +105,14 @@ export interface UpcomingShiftPreview {
   targets: UpcomingTargetNote[];
 }
 
+interface ContactTarget {
+  targetMidi: number;
+  finger: Finger;
+  isHeld: boolean;
+  isRepairedAnchor: boolean;
+  isBlack: boolean;
+}
+
 export interface HandPosture {
   hand: Hand;
   spanPreset?: SpanPreset;
@@ -120,6 +126,8 @@ export interface HandPosture {
   handPosition: HandPosition | null;
   transitionCues: TransitionCueArc[];
   upcomingShift?: UpcomingShiftPreview | null;
+  upcomingTargets?: UpcomingTargetNote[];
+  contacts?: ContactTarget[];
   pedalSustainedKeys?: Array<{ midi: number; finger?: Finger; isRepairedAnchor?: boolean }>;
 }
 
@@ -132,6 +140,8 @@ export interface DualHandPostureFrame {
 
 interface SoundingWindow {
   ev: NoteEvent;
+  finger: Finger;
+  ambiguousRoll: boolean;
   sliceId: string;
   onsetSec: number;
   endSec: number;
@@ -179,229 +189,67 @@ function whiteIdxToUnit(whiteIdx: number): number {
   return midiToWhiteUnitX(whiteKeyIndexToMidi(whiteIdx));
 }
 
-/**
- * Checks whether two simultaneously held/struck fingers violate physical reuse,
- * anatomical span ceiling, or prohibited held-note inversion (preserving thumb
- * crossings within `crossMax * handScale`, excluding thumb-pinky).
- */
-function hasHeldFingerConflict(
-  fA: Finger,
-  midiA: number,
-  fB: Finger,
-  midiB: number,
-  hand: Hand,
-  handScale: number
-): boolean {
-  if (fA === fB) {
-    return midiA !== midiB;
-  }
-  const maxAllowed = Math.min(getMaxSpan(fA, fB, handScale), MAX_OCTAVE_SPAN);
-  if (Math.abs(keyPos(midiA) - keyPos(midiB)) > maxAllowed + 1e-4) {
-    return true;
-  }
-  const posA = toHandFramePos(midiA, hand);
-  const posB = toHandFramePos(midiB, hand);
-  const isInverted = (fA > fB && posA < posB - 0.5) || (fA < fB && posA > posB + 0.5);
-  if (!isInverted) {
-    return false;
-  }
-  const invDist = Math.abs(posA - posB);
-  const involvesThumb = fA === 1 || fB === 1;
-  const involvesPinky = fA === 5 || fB === 5;
-  return (
-    !involvesThumb ||
-    involvesPinky ||
-    invDist > DEFAULT_COST_WEIGHTS.horizontal.crossMax * handScale
-  );
-}
-
-function buildHandIndex(
-  hand: Hand,
-  scoreDoc: ScoreDocument,
-  solveResult: SolveResult,
-  profile: HandSpanProfile,
-  chainEndSecByRoot: Map<string, number>
-): HandIndexData {
-  const slices = scoreDoc.onsetSlices.filter((s) => s.hand === hand);
-  const sliceStartSec = slices.map((s) => s.onsetSec);
-  const { activeHeldBySlice, releasedHeldBySlice } = analyzeHandHeldNotes(slices, profile);
-  const handScale = SPAN_PRESET_SCALE[profile.preset];
-
-  const fingerReleaseSecByUid = new Map<string, number>();
-  const recordRelease = (uid: string, releaseSec: number) => {
-    const existing = fingerReleaseSecByUid.get(uid);
-    if (existing === undefined || releaseSec < existing) {
-      fingerReleaseSecByUid.set(uid, releaseSec);
+/** Half-open contact windows are separate from acoustic pedal tails. A pedal
+ * depressed after release cannot bring a previously silent note back. */
+function contactWindows(scoreDoc: ScoreDocument, result: SolveResult, profile: HandSpanProfile) {
+  const { onsetSlices, noteEvents, pedalIntervals = [] } = scoreDoc;
+  // Reconstruct older saved results only. The current solver owns releases.
+  const releases = result.earlyReleasesByNoteUid ??
+    completeReleases(onsetSlices, result.fingerByNoteUid, profile, {});
+  const tieEnds = computeTieChainEndByRoot(noteEvents, "sec");
+  const tickToSec = buildTickToSecMapper(scoreDoc.tempoPoints, scoreDoc.ticksPerQuarter);
+  const pedals = pedalIntervals.map(p => ({ start: tickToSec(p.startTick), end: tickToSec(p.endTick) }));
+  const windows: Record<Hand, SoundingWindow[]> = { RH: [], LH: [] };
+  const timeline: SoundingWindow[] = [];
+  for (const slice of onsetSlices) {
+    const directions = new Set(slice.notes.flatMap(n => n.arpeggioDirection ? [n.arpeggioDirection] : []));
+    const direction = directions.size === 1 ? [...directions][0] : null;
+    const notes = slice.notes.filter(n => !n.isTieStop).sort((a, b) => a.midi - b.midi);
+    if (!notes.length) continue;
+    const wide = notes.at(-1)!.midi - notes[0].midi > 12;
+    const ambiguousRoll = !direction && wide && notes.some(n => n.isArpeggiated);
+    if (direction === "down") notes.reverse();
+    // MusicXML directions specify order, not a performance tempo. Keep the
+    // illustration inside the shortest note, leaving score and audio intact.
+    const step = direction ? Math.min(.065, ...notes.map(n => n.durationSec / notes.length)) : 0;
+    for (const [i, ev] of notes.entries()) {
+      const finger = result.fingerByNoteUid[ev.noteUid];
+      if (!finger) continue;
+      const onsetSec = ev.onsetSec + step * i;
+      const written = tieEnds.get(ev.noteUid) ?? ev.onsetSec + ev.durationSec;
+      const lift = wide && direction && i < notes.length - 1 ? ev.onsetSec + step * (i + 1) : Infinity;
+      const fingerEndSec = Math.min(written, lift, releases[ev.noteUid]?.releaseSec ?? Infinity);
+      if (fingerEndSec <= onsetSec) continue;
+      timeline.push({ ev, finger, sliceId: slice.sliceId, onsetSec, fingerEndSec, endSec: fingerEndSec, ambiguousRoll });
     }
+  }
+  // A later strike (even by the other hand) ends an existing pedal tail.
+  // Resolve in reverse order so a substitution never outlives the note.
+  timeline.sort((a,b) => a.onsetSec - b.onsetSec);
+  const nextStrike = new Map<number, number>();
+  for (let i = timeline.length - 1; i >= 0; i--) {
+    const w = timeline[i];
+    const next = nextStrike.get(w.ev.midi) ?? Infinity;
+    if (next > w.onsetSec) w.fingerEndSec = Math.min(next, w.fingerEndSec);
+    const pedal = pedals.find(p => p.start <= w.fingerEndSec + 1e-8 && w.fingerEndSec < p.end - 1e-8);
+    w.endSec = next > w.onsetSec ? Math.min(next, pedal?.end ?? w.fingerEndSec) : w.fingerEndSec;
+    nextStrike.set(w.ev.midi, w.onsetSec);
+  }
+  for (const w of timeline) {
+    const { ev } = w;
+    const exit = ev.anchorFinger === w.finger ? ev.anchorExitFinger : undefined;
+    const hand = windows[ev.hand];
+    if (exit && exit !== w.finger) {
+      // Hyphenated fingering gives no time for the silent substitution.
+      const change = (w.onsetSec + w.fingerEndSec) / 2;
+      hand.push({ ...w, fingerEndSec: change, endSec: change });
+      hand.push({ ...w, onsetSec: change, finger: exit });
+    } else hand.push(w);
+  }
+  return (hand: Hand): HandIndexData => {
+    const slices = onsetSlices.filter(s => s.hand === hand);
+    return { hand, slices, sliceStartSec: slices.map(s => s.onsetSec), windows: windows[hand] };
   };
-
-  if (solveResult.earlyReleasesByNoteUid) {
-    for (const [uid, rel] of Object.entries(solveResult.earlyReleasesByNoteUid)) {
-      recordRelease(uid, rel.releaseSec);
-    }
-  }
-
-  for (let t = 0; t < slices.length; t++) {
-    const slice = slices[t];
-    for (const rel of releasedHeldBySlice[t]) {
-      recordRelease(rel.noteUid, slice.onsetSec);
-    }
-
-    // Defensive guard for manual pinOnly overrides or residual finger collisions/over-spans
-    const activeNewestFirst = [...activeHeldBySlice[t]].sort(
-      (a, b) => (b.onsetTick ?? 0) - (a.onsetTick ?? 0)
-    );
-    const acceptedContacts: KinematicContact[] = [];
-    for (const n of slice.notes) {
-      const fN = solveResult.fingerByNoteUid[n.noteUid];
-      if (fN) {
-        acceptedContacts.push({
-          finger: fN,
-          handFramePos: toHandFramePos(n.midi, hand),
-          isBlack: isBlackKey(n.midi),
-          isHeld: false,
-        });
-      }
-    }
-    const baseSliceFeasible =
-      acceptedContacts.length === 0 ||
-      evaluateHandKinematics2D(
-        acceptedContacts,
-        handScale,
-        DEFAULT_COST_WEIGHTS.horizontal.crossMax
-      ).feasible;
-    const acceptedActive: typeof activeNewestFirst = [];
-    for (const h of activeNewestFirst) {
-      const solverReleaseSec = fingerReleaseSecByUid.get(h.noteUid);
-      if (solverReleaseSec !== undefined && solverReleaseSec <= slice.onsetSec + 1e-6) {
-        continue;
-      }
-      const fH = solveResult.fingerByNoteUid[h.noteUid];
-      if (!fH) continue;
-      let released = false;
-      for (const n of slice.notes) {
-        const fN = solveResult.fingerByNoteUid[n.noteUid];
-        if (!fN) continue;
-        if (hasHeldFingerConflict(fH, h.midi, fN, n.midi, hand, handScale)) {
-          recordRelease(h.noteUid, slice.onsetSec);
-          released = true;
-          break;
-        }
-      }
-      if (!released) {
-        for (const newer of acceptedActive) {
-          const fNewer = solveResult.fingerByNoteUid[newer.noteUid];
-          if (!fNewer) continue;
-          if (hasHeldFingerConflict(fH, h.midi, fNewer, newer.midi, hand, handScale)) {
-            recordRelease(h.noteUid, slice.onsetSec);
-            released = true;
-            break;
-          }
-        }
-      }
-      const hContact: KinematicContact = {
-        finger: fH,
-        handFramePos: toHandFramePos(h.midi, hand),
-        isBlack: isBlackKey(h.midi),
-        isHeld: true,
-      };
-      if (!released && baseSliceFeasible) {
-        const evalWithHeld = evaluateHandKinematics2D(
-          [...acceptedContacts, hContact],
-          handScale,
-          DEFAULT_COST_WEIGHTS.horizontal.crossMax
-        );
-        if (!evalWithHeld.feasible) {
-          recordRelease(h.noteUid, slice.onsetSec);
-          released = true;
-        }
-      }
-      if (!released) {
-        acceptedActive.push(h);
-        acceptedContacts.push(hContact);
-      }
-    }
-  }
-
-  // Clip artificial 0.08s/0.09s visual minimum tails that bleed across a subsequent slice
-  // when the note has already logically ended and conflicts with the next slice's fingering/span.
-  for (let t = 0; t < slices.length; t++) {
-    const slice = slices[t];
-    for (const ev of slice.notes) {
-      if (ev.isTieStop) continue;
-      const fEv = solveResult.fingerByNoteUid[ev.noteUid];
-      if (!fEv) continue;
-      const logicalEndSec = ev.isGrace
-        ? ev.onsetSec
-        : (chainEndSecByRoot.get(ev.noteUid) ?? ev.onsetSec + ev.durationSec);
-      const rawEnd = ev.isGrace
-        ? ev.onsetSec + GRACE_VISUAL_SEC
-        : chainEndSecByRoot.get(ev.noteUid) ?? ev.onsetSec + Math.max(0.08, ev.durationSec);
-      const endSec = Math.max(ev.onsetSec + 0.08, rawEnd);
-      if (endSec <= logicalEndSec + 1e-4) continue;
-
-      for (let k = t + 1; k < slices.length; k++) {
-        const nextSlice = slices[k];
-        if (nextSlice.onsetSec >= endSec + 1e-4) break;
-        if (nextSlice.onsetSec <= ev.onsetSec + 1e-4) continue;
-        if (nextSlice.onsetSec < logicalEndSec - 1e-4) continue;
-        if (nextSlice.heldNotes.some((h) => h.noteUid === ev.noteUid)) continue;
-
-        let conflicts = false;
-        for (const n of nextSlice.notes) {
-          const fN = solveResult.fingerByNoteUid[n.noteUid];
-          if (!fN) continue;
-          if (hasHeldFingerConflict(fEv, ev.midi, fN, n.midi, hand, handScale)) {
-            conflicts = true;
-            break;
-          }
-        }
-        if (!conflicts) {
-          for (const h of activeHeldBySlice[k]) {
-            const fH = solveResult.fingerByNoteUid[h.noteUid];
-            if (!fH) continue;
-            if (hasHeldFingerConflict(fEv, ev.midi, fH, h.midi, hand, handScale)) {
-              conflicts = true;
-              break;
-            }
-          }
-        }
-        if (conflicts) {
-          recordRelease(ev.noteUid, nextSlice.onsetSec);
-          break;
-        }
-      }
-    }
-  }
-
-  const windows: SoundingWindow[] = [];
-
-  for (const slice of slices) {
-    for (const ev of slice.notes) {
-      if (ev.isTieStop) continue;
-      const rawEnd = ev.isGrace
-        ? ev.onsetSec + GRACE_VISUAL_SEC
-        : chainEndSecByRoot.get(ev.noteUid) ?? ev.onsetSec + Math.max(0.08, ev.durationSec);
-      const endSec = Math.max(ev.onsetSec + 0.08, rawEnd);
-      const releaseAtSec = fingerReleaseSecByUid.get(ev.noteUid);
-      const fingerEndSec =
-        releaseAtSec !== undefined && releaseAtSec < endSec
-          ? Math.max(
-              ev.onsetSec + Math.min(0.02, Math.max(0, (releaseAtSec - ev.onsetSec) * 0.5)),
-              releaseAtSec - 0.005
-            )
-          : endSec;
-      windows.push({
-        ev,
-        sliceId: slice.sliceId,
-        onsetSec: ev.onsetSec,
-        endSec,
-        fingerEndSec,
-      });
-    }
-  }
-
-  return { hand, slices, sliceStartSec, windows };
 }
 
 /**
@@ -414,7 +262,7 @@ export function buildHandPostureIndex(
 ): HandPostureIndex {
   const sliceIndexById = new Map<string, number>();
   scoreDoc.onsetSlices.forEach((s, i) => sliceIndexById.set(s.sliceId, i));
-  const chainEndSecByRoot = computeTieChainEndByRoot(scoreDoc.noteEvents, "sec");
+  const forHand = contactWindows(scoreDoc, solveResult, profile);
 
   return {
     scoreDoc,
@@ -422,8 +270,8 @@ export function buildHandPostureIndex(
     spanPreset: profile.preset,
     sliceIndexById,
     repairedSet: new Set(solveResult.repairedAnchorUids),
-    rh: buildHandIndex("RH", scoreDoc, solveResult, profile, chainEndSecByRoot),
-    lh: buildHandIndex("LH", scoreDoc, solveResult, profile, chainEndSecByRoot),
+    rh: forHand("RH"),
+    lh: forHand("LH"),
   };
 }
 
@@ -802,6 +650,7 @@ function projectSingleHandPosture(
     }
   >();
 
+  const contacts: ContactTarget[] = [];
   const pedalSustainedMap = new Map<
     number,
     { midi: number; finger?: Finger; isRepairedAnchor?: boolean }
@@ -812,15 +661,18 @@ function projectSingleHandPosture(
     if (w.endSec > latestWindowEnd && w.onsetSec <= scoreSec + 1e-4) {
       latestWindowEnd = w.endSec;
     }
-    if (w.onsetSec <= scoreSec + 1e-4 && w.endSec >= scoreSec - 1e-4) {
-      const f = solveResult.fingerByNoteUid[w.ev.noteUid];
-      if (!f) continue;
-      if (w.fingerEndSec >= scoreSec - 1e-4) {
+    if (w.onsetSec <= scoreSec && scoreSec < w.endSec) {
+      const f = w.finger;
+      if (scoreSec < w.fingerEndSec) {
         const isPriorBeat = w.onsetSec < globalLatestOnsetSec - 1e-4;
         const pastStrikeWindow = scoreSec - w.onsetSec > 0.16;
         const isHeld = isPriorBeat || pastStrikeWindow;
         const isStruck = !isHeld && currSlice !== null && w.sliceId === currSlice.sliceId;
-        const depth = computePressDepth(scoreSec, w.onsetSec, w.fingerEndSec);
+        const depth = Math.max(0.18, computePressDepth(scoreSec, w.onsetSec, w.fingerEndSec));
+        // A single finger can be assigned two adjacent notes. Preserve both
+        // targets even when this gesture cannot be simulated.
+        contacts.push({targetMidi: w.ev.midi, finger: f, isHeld, isBlack: isBlackKey(w.ev.midi),
+          isRepairedAnchor: repairedSet.has(w.ev.noteUid)});
         const prev = activeByFinger.get(f);
         if (!prev || w.onsetSec > prev.w.onsetSec) {
           activeByFinger.set(f, { w, pressDepth: depth, isHeld, isStruck });
@@ -831,119 +683,6 @@ function projectSingleHandPosture(
           finger: f,
           isRepairedAnchor: repairedSet.has(w.ev.noteUid),
         });
-      }
-    }
-  }
-
-  // Runtime physical span & anatomical inversion invariant guard over activeByFinger
-  if (activeByFinger.size >= 2) {
-    type ActiveEntry = NonNullable<ReturnType<typeof activeByFinger.get>>;
-    const entries = Array.from(activeByFinger.entries());
-    const hasStruck = entries.some(([, entry]) => entry.isStruck);
-    let maxActiveOnset = -Infinity;
-    if (!hasStruck) {
-      for (const [, entry] of entries) {
-        if (entry.w.onsetSec > maxActiveOnset) maxActiveOnset = entry.w.onsetSec;
-      }
-    }
-    const rawKept: Array<[Finger, ActiveEntry]> = [];
-    const heldCandidates: Array<[Finger, ActiveEntry]> = [];
-    for (const pair of entries) {
-      const isPrimary = hasStruck
-        ? pair[1].isStruck
-        : Math.abs(pair[1].w.onsetSec - maxActiveOnset) <= 1e-4;
-      if (isPrimary) {
-        rawKept.push(pair);
-      } else {
-        heldCandidates.push(pair);
-      }
-    }
-
-    // Ensure cross-slice same-onset primary entries cannot bypass held-conflict checks
-    rawKept.sort(
-      (a, b) =>
-        Number(b[1].isStruck) - Number(a[1].isStruck) ||
-        b[1].w.onsetSec - a[1].w.onsetSec ||
-        Number(a[1].w.ev.isGrace) - Number(b[1].w.ev.isGrace)
-    );
-    const kept: Array<[Finger, ActiveEntry]> = [];
-    for (const pair of rawKept) {
-      const [fCand, candEntry] = pair;
-      const crossSliceConflict = kept.some(
-        ([fKept, keptEntry]) =>
-          keptEntry.w.sliceId !== candEntry.w.sliceId &&
-          hasHeldFingerConflict(
-            fKept,
-            keptEntry.w.ev.midi,
-            fCand,
-            candEntry.w.ev.midi,
-            hand,
-            handScale
-          )
-      );
-      if (crossSliceConflict) {
-        heldCandidates.push(pair);
-      } else {
-        kept.push(pair);
-      }
-    }
-
-    heldCandidates.sort((a, b) => b[1].w.onsetSec - a[1].w.onsetSec);
-
-    const keptContacts: KinematicContact[] = kept.map(([fKept, keptEntry]) => ({
-      finger: fKept,
-      handFramePos: toHandFramePos(keptEntry.w.ev.midi, hand),
-      isBlack: isBlackKey(keptEntry.w.ev.midi),
-      isHeld: keptEntry.isHeld,
-    }));
-    const keptFeasible =
-      keptContacts.length === 0 ||
-      evaluateHandKinematics2D(
-        keptContacts,
-        handScale,
-        DEFAULT_COST_WEIGHTS.horizontal.crossMax
-      ).feasible;
-
-    for (const [fCand, candEntry] of heldCandidates) {
-      const candMidi = candEntry.w.ev.midi;
-      let conflict = false;
-
-      for (const [fKept, keptEntry] of kept) {
-        if (hasHeldFingerConflict(fKept, keptEntry.w.ev.midi, fCand, candMidi, hand, handScale)) {
-          conflict = true;
-          break;
-        }
-      }
-
-      const candContact: KinematicContact = {
-        finger: fCand,
-        handFramePos: toHandFramePos(candMidi, hand),
-        isBlack: isBlackKey(candMidi),
-        isHeld: candEntry.isHeld,
-      };
-      if (!conflict && keptFeasible) {
-        const evalWithCand = evaluateHandKinematics2D(
-          [...keptContacts, candContact],
-          handScale,
-          DEFAULT_COST_WEIGHTS.horizontal.crossMax
-        );
-        if (!evalWithCand.feasible) {
-          conflict = true;
-        }
-      }
-
-      if (conflict) {
-        activeByFinger.delete(fCand);
-        if (!pedalSustainedMap.has(candMidi)) {
-          pedalSustainedMap.set(candMidi, {
-            midi: candMidi,
-            finger: fCand,
-            isRepairedAnchor: repairedSet.has(candEntry.w.ev.noteUid),
-          });
-        }
-      } else {
-        kept.push([fCand, candEntry]);
-        keptContacts.push(candContact);
       }
     }
   }
@@ -1061,12 +800,12 @@ function projectSingleHandPosture(
     );
   };
 
-  let kinEval = activeByFinger.size > 0 ? evalActiveKinematics() : null;
-  let currPalmXUnit = kinEval
+  const kinEval = activeByFinger.size > 0 ? evalActiveKinematics() : null;
+  const currPalmXUnit = kinEval
     ? toPalmXUnit(kinEval.pose.palmXMm)
     : computePalmCenterFromSlots(currSlots, dir, handScale);
-  let currPalmAngleDeg = kinEval ? dir * kinEval.pose.palmAngleDeg : 0;
-  let currPalmLiftY = kinEval
+  const currPalmAngleDeg = kinEval ? dir * kinEval.pose.palmAngleDeg : 0;
+  const currPalmLiftY = kinEval
     ? kinEval.pose.palmYMm * PIANO_MM_TO_PX + (1 - handScale) * 10
     : restLiftY;
 
@@ -1093,30 +832,6 @@ function projectSingleHandPosture(
     ((hasNextCrossing ? deltaPalmUnits > 3.2 * handScale : deltaPalmUnits > 1.5 * handScale) ||
       isSameFingerJump);
 
-  // Release non-continuing keys once a whole-hand shift begins so the hand translates cleanly
-  // in normal anatomical shape instead of pinning one finger while flying others across keys.
-  if (isWholeHandShift && shiftBlend > 0 && activeByFinger.size > 0) {
-    let releasedAny = false;
-    for (const [f, sounding] of Array.from(activeByFinger.entries())) {
-      const isContinuingPastNext = sounding.w.endSec > nextSlice!.onsetSec + 1e-4;
-      if (isContinuingPastNext) continue;
-      if (shiftBlend > 0.08) {
-        activeByFinger.delete(f);
-        releasedAny = true;
-      } else {
-        sounding.pressDepth *= clamp(1 - shiftBlend / 0.08, 0, 1);
-      }
-    }
-    if (releasedAny) {
-      kinEval = activeByFinger.size > 0 ? evalActiveKinematics() : null;
-      if (kinEval) {
-        currPalmXUnit = toPalmXUnit(kinEval.pose.palmXMm);
-        currPalmAngleDeg = dir * kinEval.pose.palmAngleDeg;
-        currPalmLiftY = kinEval.pose.palmYMm * PIANO_MM_TO_PX + (1 - handScale) * 10;
-      }
-    }
-  }
-
   // During a whole-hand jump without a crossing target, keep fingers uncrossed mid-flight
   if (isWholeHandShift && shiftBlend > 0.08 && !hasNextCrossing) {
     crossingStyle = "none";
@@ -1140,7 +855,7 @@ function projectSingleHandPosture(
     palmLiftY = currPalmLiftY;
 
     let palmShiftFraction = 0;
-    if (nextSlice && shiftBlend > 0 && nextEval && (!isWholeHandShift || shiftBlend > 0.08)) {
+    if (nextSlice && shiftBlend > 0 && nextEval && (!isWholeHandShift || activeByFinger.size > 1)) {
       const maxBlend = shiftBlend * 0.45;
       const activeEntries = Array.from(activeByFinger.entries()).map(([f, s]) => ({
         finger: f,
@@ -1414,6 +1129,11 @@ function projectSingleHandPosture(
 
   const pedalSustainedKeys = Array.from(pedalSustainedMap.values());
 
+  const upcomingTargets = nextSlice?.notes.map((n) => ({
+    midi: n.midi,
+    finger: solveResult.fingerByNoteUid[n.noteUid],
+    isBlack: isBlackKey(n.midi),
+  }));
   let upcomingShift: UpcomingShiftPreview | null = null;
   if (currSlice && nextSlice && !isResting) {
     const moveCue = cuesNextAll.find(
@@ -1438,11 +1158,6 @@ function projectSingleHandPosture(
         : isSameFingerJump
           ? "同指移位"
           : "手位移动";
-      const targets: UpcomingTargetNote[] = nextSlice.notes.map((n) => ({
-        midi: n.midi,
-        finger: solveResult.fingerByNoteUid[n.noteUid],
-        isBlack: isBlackKey(n.midi),
-      }));
       upcomingShift = {
         kind,
         severity,
@@ -1450,7 +1165,7 @@ function projectSingleHandPosture(
         fromMidi,
         toMidi,
         nextHandPosition: nextHandPos,
-        targets,
+        targets: upcomingTargets ?? [],
       };
     }
   }
@@ -1468,6 +1183,8 @@ function projectSingleHandPosture(
     handPosition: currHandPos ?? baseHandPos,
     transitionCues: cuesCurr,
     upcomingShift,
+    upcomingTargets,
+    contacts,
     pedalSustainedKeys,
   };
 }
@@ -1505,9 +1222,7 @@ export function computeDualHandPostureFrameAtTime(
 
   const activeKeyHighlights = new Map<number, KeyHighlightState>();
   const applyHandKeys = (posture: HandPosture) => {
-    for (const f of FINGERS) {
-      const fp = posture.fingers[f];
-      if (fp.targetMidi === null || fp.pressDepth <= 0.02) continue;
+    for (const fp of posture.contacts ?? []) {
       const existing = activeKeyHighlights.get(fp.targetMidi) ?? {};
       const state: "active" | "held" = fp.isHeld ? "held" : "active";
       if (posture.hand === "RH") {
@@ -1573,7 +1288,8 @@ export function projectDualHandPostureAtSlice(
     (selectedSliceId
       ? scoreDoc.onsetSlices.find((s) => s.sliceId === selectedSliceId)
       : undefined) ?? scoreDoc.onsetSlices[0];
-  return computeDualHandPostureFrameAtTime(idx, slice.onsetSec + ATTACK_SEC + 0.005);
+  const duration = Math.min(...slice.notes.map(n => n.durationSec));
+  return computeDualHandPostureFrameAtTime(idx, slice.onsetSec + Math.min(ATTACK_SEC + 0.005, duration / 2));
 }
 
 function buildEmptyHandPosture(hand: Hand, spanPreset: SpanPreset = "M"): HandPosture {

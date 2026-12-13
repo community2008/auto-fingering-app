@@ -882,7 +882,7 @@ describe("solver seam: solveFingering", () => {
     expect(res.warnings.some((w) => w.type === "unreachable-span")).toBe(false);
   });
 
-  it("assigns fixed optimal chord fingerings directly without searching over alternative chord shapes", () => {
+  it("keeps alternative chord shapes and prefers standard voicings in isolation", () => {
     const { DOMParser } = new JSDOM("").window;
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <score-partwise version="4.0">
@@ -910,17 +910,16 @@ describe("solver seam: solveFingering", () => {
     const doc = parseMusicXml(xml, { DOMParser });
     expect(doc.onsetSlices).toHaveLength(3);
 
-    // Each unanchored block chord yields exactly 1 fixed optimal candidate
+    // Ordered combinations of five fingers remain available to the phrase solver.
     for (const slice of doc.onsetSlices) {
       const { candidates } = generateSliceCandidates(slice, false, DEFAULT_HAND_SPAN_PROFILE);
-      expect(candidates).toHaveLength(1);
+      expect(candidates).toHaveLength(slice.notes.length === 3 ? 10 : 5);
     }
 
-    const res = solveFingering(doc.onsetSlices, DEFAULT_HAND_SPAN_PROFILE);
-    const s0Fingers = doc.onsetSlices[0].notes.map((n) => res.fingerByNoteUid[n.noteUid]);
-    const s1Fingers = doc.onsetSlices[1].notes.map((n) => res.fingerByNoteUid[n.noteUid]);
-    const s2Fingers = doc.onsetSlices[2].notes.map((n) => res.fingerByNoteUid[n.noteUid]);
-
+    const [s0Fingers, s1Fingers, s2Fingers] = doc.onsetSlices.map(slice => {
+      const res = solveFingering([slice], DEFAULT_HAND_SPAN_PROFILE);
+      return slice.notes.map(n => res.fingerByNoteUid[n.noteUid]);
+    });
     expect(s0Fingers).toEqual([1, 3, 5]);
     expect(s1Fingers).toEqual([1, 2, 5]);
     expect(s2Fingers).toEqual([1, 2, 3, 5]);
@@ -1020,7 +1019,6 @@ describe("solver seam: solveFingering", () => {
     const m19Bb2 = m19Notes.find((n) => n.midi === 46)!;
     const m19C4 = m19Notes.find((n) => n.midi === 60)!;
     const m19D4 = m19Notes.find((n) => n.midi === 62)!;
-    const m19LastBb3 = m19Notes[m19Notes.length - 1];
 
     expect(resNoPedal.fingerByNoteUid[m19Bb2.noteUid]).toBe(5);
     expect(resNoPedal.fingerByNoteUid[m19C4.noteUid]).toBeGreaterThan(
@@ -1034,22 +1032,12 @@ describe("solver seam: solveFingering", () => {
       resNoPedal.fingerByNoteUid[m20E4.noteUid]
     ); // C3 pre-released at D4 so D4->E4 flows without 9th stretch
 
-    // C4 & D4 slices in m.19 emit unreachable-span with "use pedal" hint, whereas beat-4 Bb3 does not emit a spurious held warning
-    const m19C4Slice = docNoPedal.onsetSlices.find((s) => s.notes.some((n) => n.noteUid === m19C4.noteUid))!;
-    const m19D4Slice = docNoPedal.onsetSlices.find((s) => s.notes.some((n) => n.noteUid === m19D4.noteUid))!;
-    const m19LastSlice = docNoPedal.onsetSlices.find((s) => s.notes.some((n) => n.noteUid === m19LastBb3.noteUid))!;
-
-    expect(
-      resNoPedal.warnings.some(
-        (w) => w.sliceId === m19C4Slice.sliceId && w.type === "unreachable-span" && /use pedal/i.test(w.label)
-      )
-    ).toBe(true);
-    expect(
-      resNoPedal.warnings.some(
-        (w) => w.sliceId === m19D4Slice.sliceId && w.type === "unreachable-span" && /use pedal/i.test(w.label)
-      )
-    ).toBe(true);
-    expect(resNoPedal.warnings.some((w) => w.sliceId === m19LastSlice.sliceId)).toBe(false);
+    // A release has one timestamp, with no subsequent phantom held warnings.
+    const release = resNoPedal.earlyReleasesByNoteUid![m19Bb2.noteUid];
+    const lift = docNoPedal.onsetSlices.find(s => s.onsetTick === release.releaseTick)!;
+    const warnings = resNoPedal.warnings.filter(w => w.label.includes("B♭2"));
+    expect(warnings.map(w => w.sliceId)).toEqual([lift.sliceId]);
+    expect(warnings[0].label).toContain("提前松键");
 
     // 2. With <pedal type="start"/>: zero unreachable-span warnings and clean arpeggio fingering
     const docPedal = parseMusicXml(buildMeasuresXml(true), { DOMParser });
@@ -1682,10 +1670,10 @@ describe("solver seam: solveFingering", () => {
     expect([c7Lh[0], c7Lh[3]]).toEqual([5, 1]);
   });
 
-  it("retains Top-3 candidates for block chords with active held notes so outer voices yield without stealing held fingers", () => {
+  it("retains all ordered candidates for block chords with active held notes so outer voices yield without stealing held fingers", () => {
     const { DOMParser } = new JSDOM("").window;
 
-    // 1. Held thumb A3 (1) while striking C4-E4-G4 -> switches from [1, 3, 5] to [2, 3, 5]
+    // 1. Held thumb A3 (1) while striking C4-E4-G4 -> preserve A3 and adapt the inner finger
     const heldThumbXml = `<?xml version="1.0" encoding="UTF-8"?>
 <score-partwise version="4.0">
   <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
@@ -1709,12 +1697,12 @@ describe("solver seam: solveFingering", () => {
       false,
       DEFAULT_HAND_SPAN_PROFILE
     );
-    expect(thumbCands).toHaveLength(3);
+    expect(thumbCands).toContainEqual([2, 3, 5]);
 
     const thumbRes = solveFingering(thumbDoc.onsetSlices, DEFAULT_HAND_SPAN_PROFILE);
     const a3 = thumbDoc.noteEvents.find((n) => n.midi === 57)!;
     expect(thumbRes.fingerByNoteUid[a3.noteUid]).toBe(1);
-    expect(thumbChordSlice.notes.map((n) => thumbRes.fingerByNoteUid[n.noteUid])).toEqual([2, 3, 5]);
+    expect([[2, 3, 5], [2, 4, 5]]).toContainEqual(thumbChordSlice.notes.map((n) => thumbRes.fingerByNoteUid[n.noteUid]));
     expect(thumbRes.earlyReleasesByNoteUid?.[a3.noteUid]).toBeUndefined();
 
     // 2. Held pinky B4 (5) while striking C4-E4-G4 -> switches to pinky-free shape ([1, 2, 4] or [1, 3, 4])
@@ -1744,7 +1732,7 @@ describe("solver seam: solveFingering", () => {
       false,
       DEFAULT_HAND_SPAN_PROFILE
     );
-    expect(pinkyCands).toHaveLength(3);
+    expect(pinkyCands).toContainEqual([1, 2, 4]);
 
     const pinkyRes = solveFingering(pinkyDoc.onsetSlices, DEFAULT_HAND_SPAN_PROFILE);
     const b4 = pinkyDoc.noteEvents.find((n) => n.midi === 71)!;

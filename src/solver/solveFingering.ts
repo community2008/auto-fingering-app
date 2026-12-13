@@ -43,6 +43,7 @@ const EMPTY_HELD_MAP = new Map<Finger, number>();
 export interface BeamNode {
   fingers: Finger[];
   totalCost: number;
+  losses: number;
   rankScore: number;
   prevIdx: number;
   stateKey: string;
@@ -55,73 +56,45 @@ export interface HeldReleaseOption {
   releaseCost: number;
 }
 
-/**
- * Enumerates monotonic, oldest-first early release prefixes (0..k) for the
- * physically retained held notes at `slice`, prioritizing roll-releasable notes
- * over non-roll sustained voices.
- */
+/** A newer inner voice can lift without also dropping the older bass.
+ * Branch by occupied finger (at most five), even for malformed duplicate notes. */
 export function buildHeldReleaseOptions(
   slice: OnsetSlice,
   heldFingerByUid: Map<string, Finger>,
   rollReleasableUids: Set<string> = EMPTY_ROLL_UIDS
 ): HeldReleaseOption[] {
-  if (slice.heldNotes.length === 0 || heldFingerByUid.size === 0) {
+  if (!slice.heldNotes.length || !heldFingerByUid.size) {
     return [{ heldFingers: EMPTY_HELD_MAP, releaseCost: 0 }];
   }
-
-  const retained: Array<{
-    noteUid: string;
-    midi: number;
-    finger: Finger;
-    onsetTick: number;
-    isRoll: boolean;
-  }> = [];
-
-  for (const h of slice.heldNotes) {
-    const f = heldFingerByUid.get(h.noteUid);
-    if (f === undefined) continue;
-    retained.push({
-      noteUid: h.noteUid,
-      midi: h.midi,
-      finger: f,
-      onsetTick: h.onsetTick ?? 0,
-      isRoll: rollReleasableUids.has(h.noteUid),
-    });
-  }
-
-  if (retained.length === 0) {
-    return [{ heldFingers: EMPTY_HELD_MAP, releaseCost: 0 }];
-  }
-
-  // Sort oldest-first; tie-break by roll-releasable first, then lowest pitch first (retain upper voice)
-  retained.sort((a, b) => {
-    if (a.onsetTick !== b.onsetTick) return a.onsetTick - b.onsetTick;
-    if (a.isRoll !== b.isRoll) return a.isRoll ? -1 : 1;
-    return a.midi - b.midi;
-  });
-
+  const retained = slice.heldNotes.filter(h => heldFingerByUid.has(h.noteUid));
+  const occupied = [...new Set(retained.map(h => heldFingerByUid.get(h.noteUid)!))];
   const options: HeldReleaseOption[] = [];
-  let cumulativeReleaseCost = 0;
-
-  for (let k = 0; k <= retained.length; k++) {
-    if (k > 0) {
-      const releasedItem = retained[k - 1];
-      cumulativeReleaseCost += releasedItem.isRoll ? ROLL_RELEASE_COST : KINEMATIC_RELEASE_COST;
-    }
+  for (let mask = 0; mask < 1 << occupied.length; mask++) {
     const heldFingers = new Map<Finger, number>();
-    for (let i = k; i < retained.length; i++) {
-      heldFingers.set(retained[i].finger, retained[i].midi);
+    const released: string[] = [];
+    let releaseCost = 0;
+    for (const h of retained) {
+      const finger = heldFingerByUid.get(h.noteUid)!;
+      if (mask & (1 << occupied.indexOf(finger))) {
+        released.push(h.noteUid);
+        const lostFraction = (h.endTick - slice.onsetTick) / Math.max(1, h.endTick - (h.onsetTick ?? 0));
+        releaseCost += (rollReleasableUids.has(h.noteUid) ? ROLL_RELEASE_COST : KINEMATIC_RELEASE_COST)
+          + Math.max(0, lostFraction);
+      } else heldFingers.set(finger, h.midi);
     }
-    const releasedUids =
-      k > 0 ? retained.slice(0, k).map((item) => item.noteUid) : undefined;
-    options.push({
-      heldFingers,
-      releasedUids,
-      releaseCost: cumulativeReleaseCost,
-    });
+    options.push({ heldFingers, releaseCost, releasedUids: released.length ? released : undefined });
   }
-
   return options;
+}
+
+/** A held note has to be explicitly released before its finger can be reused. */
+function jointCost(slice: OnsetSlice, fingers: Finger[], held: Map<Finger, number>, profile: HandSpanProfile) {
+  for (let i = 0; i < fingers.length; i++) {
+    const midi = held.get(fingers[i]);
+    if (midi !== undefined && midi !== slice.notes[i].midi) return Infinity;
+  }
+  const evaluation = computeVerticalCost(slice, fingers, held, profile);
+  return held.size && evaluation.hasUnreachableSpan ? Infinity : evaluation.cost;
 }
 
 export interface HeldReservation {
@@ -253,6 +226,8 @@ export function resolveActiveNoteFingers(
 
 export interface AnchorLookahead {
   hFuture: number[][];
+  vertical: number[][];
+  horizontal: number[][][];
   backward: number[][];
   bestNextChoice: number[][];
   reservationsByNoteUid: Map<string, HeldReservation[]>;
@@ -268,13 +243,17 @@ export function computeAnchorLookahead(
   const nSlices = slices.length;
   const emptyHeld = new Map<Finger, number>();
 
-  const baseVertCosts: number[][] = candidatesBySlice.map((cands, t) =>
-    cands.map(
-      (cand) =>
-        computeVerticalCost(slices[t], cand, emptyHeld, profile).cost +
-        computeCandidatePriorCost(slices[t], cand, prior)
-    )
+  const vertical = candidatesBySlice.map((cands, t) =>
+    cands.map(cand => computeVerticalCost(slices[t], cand, emptyHeld, profile))
   );
+  // The prior and neighbouring notes may only rank reachable shapes. Preserve
+  // the original diagnostic path when the score itself has no feasible shape.
+  const baseVertCosts = vertical.map((scores, t) => {
+    const anyFeasible = scores.some(score => !score.hasUnreachableSpan);
+    return scores.map((score, i) => anyFeasible && score.hasUnreachableSpan
+      ? Infinity : score.cost + computeCandidatePriorCost(slices[t], candidatesBySlice[t][i], prior));
+  });
+  const horizontal: number[][][] = Array.from({length:nSlices}, () => []);
 
   const backward: number[][] = Array.from({ length: nSlices }, () => []);
   const hFuture: number[][] = Array.from({ length: nSlices }, () => []);
@@ -291,6 +270,7 @@ export function computeAnchorLookahead(
     const currCands = candidatesBySlice[t];
     const nextCands = candidatesBySlice[t + 1];
     for (let c = 0; c < currCands.length; c++) {
+      const transitions = horizontal[t][c] = new Array<number>(nextCands.length);
       let bestNext = Infinity;
       let bestNc = 0;
       for (let nc = 0; nc < nextCands.length; nc++) {
@@ -302,6 +282,7 @@ export function computeAnchorLookahead(
           profile,
           ignoreExistingFingerings
         ).cost;
+        transitions[nc] = horizCost;
         const total = horizCost + backward[t + 1][nc];
         if (total < bestNext) {
           bestNext = total;
@@ -342,7 +323,7 @@ export function computeAnchorLookahead(
     }
   }
 
-  return { hFuture, backward, bestNextChoice, reservationsByNoteUid };
+  return { hFuture, backward, bestNextChoice, reservationsByNoteUid, vertical: baseVertCosts, horizontal };
 }
 
 export function resolveCrossSliceAnchorConflicts(
@@ -562,7 +543,7 @@ export function advanceBeamLayer(opts: AdvanceBeamLayerOptions): BeamNode[] {
     for (const relOpt of releaseOptions) {
       for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
         const cand = candidates[cIdx];
-        const vertCost = computeVerticalCost(slice, cand, relOpt.heldFingers, profile).cost;
+        const vertCost = jointCost(slice, cand, relOpt.heldFingers, profile);
         const priorCost = cachedPriorCosts !== null ? cachedPriorCosts[cIdx] : 0;
         const horizCost =
           prevPrefixSlice && prevPrefixFingers
@@ -575,6 +556,7 @@ export function advanceBeamLayer(opts: AdvanceBeamLayerOptions): BeamNode[] {
                 ignoreExistingFingerings
               ).cost
             : 0;
+        if (!Number.isFinite(vertCost) || lookahead?.vertical[t][cIdx] === Infinity) continue;
         const totalCost = vertCost + priorCost + horizCost + relOpt.releaseCost;
         const { stateKey, penalty } = buildStateKeyAndLookaheadPenalty(
           slice,
@@ -591,6 +573,7 @@ export function advanceBeamLayer(opts: AdvanceBeamLayerOptions): BeamNode[] {
         nextBeam.push({
           fingers: cand,
           totalCost,
+          losses: relOpt.releasedUids?.length ?? 0,
           rankScore: totalCost + penalty,
           prevIdx: -1,
           stateKey,
@@ -632,8 +615,9 @@ export function advanceBeamLayer(opts: AdvanceBeamLayerOptions): BeamNode[] {
           const vertCost =
             cachedVertCosts !== null
               ? cachedVertCosts[cIdx]
-              : computeVerticalCost(slice, cand, relOpt.heldFingers, profile).cost;
+              : jointCost(slice, cand, relOpt.heldFingers, profile);
           const priorCost = cachedPriorCosts !== null ? cachedPriorCosts[cIdx] : 0;
+          if (!Number.isFinite(vertCost) || lookahead?.vertical[t][cIdx] === Infinity) continue;
           const horiz = computeHorizontalCost(
             prevSlice,
             prevNode.fingers,
@@ -659,6 +643,7 @@ export function advanceBeamLayer(opts: AdvanceBeamLayerOptions): BeamNode[] {
           nextBeam.push({
             fingers: cand,
             totalCost,
+            losses: prevNode.losses + (relOpt.releasedUids?.length ?? 0),
             rankScore: totalCost + penalty,
             prevIdx: pIdx,
             stateKey,
@@ -670,7 +655,7 @@ export function advanceBeamLayer(opts: AdvanceBeamLayerOptions): BeamNode[] {
   }
 
   // Deduplicate dominated Markov states before pruning to BEAM_WIDTH
-  nextBeam.sort((a, b) => a.rankScore - b.rankScore || a.totalCost - b.totalCost);
+  nextBeam.sort((a, b) => a.losses - b.losses || a.rankScore - b.rankScore || a.totalCost - b.totalCost);
   const deduped: BeamNode[] = [];
   const seenStates = new Set<string>();
   for (const node of nextBeam) {
@@ -683,6 +668,7 @@ export function advanceBeamLayer(opts: AdvanceBeamLayerOptions): BeamNode[] {
 }
 
 interface AStarNode {
+  losses: number;
   t: number;
   cIdx: number;
   g: number;
@@ -720,6 +706,7 @@ class MinNodeHeap {
   private isLess(aIdx: number, bIdx: number): boolean {
     const a = this.nodes[aIdx];
     const b = this.nodes[bIdx];
+    if (a.losses !== b.losses) return a.losses < b.losses;
     if (a.f !== b.f) return a.f < b.f;
     if (a.t !== b.t) return a.t > b.t; // prefer deeper slices on exact f ties
     return a.g < b.g;
@@ -825,7 +812,7 @@ function solvePhraseSegmentBeamFallback(
   const lastLayer = layers[layers.length - 1];
   let bestIdx = 0;
   for (let i = 1; i < lastLayer.length; i++) {
-    if (lastLayer[i].totalCost < lastLayer[bestIdx].totalCost) {
+    if (lastLayer[i].losses === lastLayer[bestIdx].losses && lastLayer[i].totalCost < lastLayer[bestIdx].totalCost) {
       bestIdx = i;
     }
   }
@@ -897,7 +884,6 @@ function solvePhraseSegmentAStar(
   candidatesBySlice: Finger[][][],
   lookahead: AnchorLookahead,
   profile: HandSpanProfile,
-  ignoreExistingFingerings: boolean,
   rollReleasableUids: Set<string> = EMPTY_ROLL_UIDS,
   prior?: PriorTable | null
 ): SegmentSolveOutput | null {
@@ -908,14 +894,6 @@ function solvePhraseSegmentAStar(
   );
   const emptyHeld = EMPTY_HELD_MAP;
 
-  // Precompute vertical cost for slices without heldNotes
-  const cachedBaseVertCosts: Array<number[] | null> = slices.map((s, t) =>
-    s.heldNotes.length === 0
-      ? candidatesBySlice[t].map(
-          (cand) => computeVerticalCost(s, cand, emptyHeld, profile).cost
-        )
-      : null
-  );
   const cachedPriorCosts: Array<number[] | null> = slices.map((s, t) =>
     prior
       ? candidatesBySlice[t].map((cand) => computeCandidatePriorCost(s, cand, prior))
@@ -928,7 +906,7 @@ function solvePhraseSegmentAStar(
 
   const nodes: AStarNode[] = [];
   const heap = new MinNodeHeap(nodes);
-  const bestGByLayer: Array<Map<string, number>> = Array.from(
+  const bestNodeByLayer: Array<Map<string, number>> = Array.from(
     { length: nSlices },
     () => new Map<string, number>()
   );
@@ -936,14 +914,10 @@ function solvePhraseSegmentAStar(
   // Seed t = 0
   const slice0 = slices[0];
   const cands0 = candidatesBySlice[0];
-  const prior0 = cachedPriorCosts[0];
   for (let cIdx = 0; cIdx < cands0.length; cIdx++) {
     const cand = cands0[cIdx];
-    const vertCost0 =
-      cachedBaseVertCosts[0] !== null
-        ? cachedBaseVertCosts[0][cIdx]
-        : computeVerticalCost(slice0, cand, emptyHeld, profile).cost;
-    const g = vertCost0 + (prior0 !== null ? prior0[cIdx] : 0);
+    const g = lookahead.vertical[0][cIdx];
+    if (!Number.isFinite(g)) continue;
     const { nextHeldByUid, stateKey, heuristic } = buildNextHeldState(
       slice0,
       cand,
@@ -953,12 +927,13 @@ function solvePhraseSegmentAStar(
       0,
       cIdx
     );
-    const prevBest = bestGByLayer[0].get(stateKey);
-    if (prevBest !== undefined && prevBest <= g) continue;
-    bestGByLayer[0].set(stateKey, g);
+    const prevBest = bestNodeByLayer[0].get(stateKey);
+    if (prevBest !== undefined && nodes[prevBest].g <= g) continue;
+    bestNodeByLayer[0].set(stateKey, nodes.length);
     const nodeIdx = nodes.length;
     nodes.push({
       t: 0,
+      losses: 0,
       cIdx,
       g,
       f: g + heuristic,
@@ -973,8 +948,7 @@ function solvePhraseSegmentAStar(
   while (heap.size > 0) {
     const nodeIdx = heap.pop();
     const node = nodes[nodeIdx];
-    const bestG = bestGByLayer[node.t].get(node.stateKey);
-    if (bestG !== undefined && node.g > bestG) {
+    if (bestNodeByLayer[node.t].get(node.stateKey) !== nodeIdx) {
       continue;
     }
 
@@ -998,8 +972,7 @@ function solvePhraseSegmentAStar(
     }
 
     const nextT = node.t + 1;
-    const prevSlice = slices[node.t];
-    const prevCand = candidatesBySlice[node.t][node.cIdx];
+    const transitions = lookahead.horizontal[node.t][node.cIdx];
     const currSlice = slices[nextT];
     const currCands = candidatesBySlice[nextT];
 
@@ -1008,28 +981,21 @@ function solvePhraseSegmentAStar(
         ? buildHeldReleaseOptions(currSlice, node.nextHeldByUid, rollReleasableUids)
         : [{ heldFingers: emptyHeld, releaseCost: 0 } as HeldReleaseOption];
 
-    const cachedVert = cachedBaseVertCosts[nextT];
+    const cachedVert = lookahead.vertical[nextT];
     const cachedPrior = cachedPriorCosts[nextT];
     const nextHeldUids = nextHeldUidsBySlice[nextT];
-    const bestLayerMap = bestGByLayer[nextT];
+    const bestLayerMap = bestNodeByLayer[nextT];
 
     for (const relOpt of releaseOptions) {
       for (let cIdx = 0; cIdx < currCands.length; cIdx++) {
         const cand = currCands[cIdx];
-        const vertCost =
-          cachedVert !== null
-            ? cachedVert[cIdx]
-            : computeVerticalCost(currSlice, cand, relOpt.heldFingers, profile).cost;
-        const priorCost = cachedPrior !== null ? cachedPrior[cIdx] : 0;
-        const horizCost = computeHorizontalCost(
-          prevSlice,
-          prevCand,
-          currSlice,
-          cand,
-          profile,
-          ignoreExistingFingerings
-        ).cost;
-        const g = node.g + vertCost + priorCost + horizCost + relOpt.releaseCost;
+        if (!Number.isFinite(cachedVert[cIdx])) continue;
+        const vertical = relOpt.heldFingers.size
+          ? jointCost(currSlice, cand, relOpt.heldFingers, profile) + (cachedPrior?.[cIdx] ?? 0)
+          : cachedVert[cIdx];
+        if (!Number.isFinite(vertical)) continue;
+        const losses = node.losses + (relOpt.releasedUids?.length ?? 0);
+        const g = node.g + vertical + transitions[cIdx] + relOpt.releaseCost;
 
         const { nextHeldByUid, stateKey, heuristic } = buildNextHeldState(
           currSlice,
@@ -1042,13 +1008,15 @@ function solvePhraseSegmentAStar(
           relOpt.releasedUids
         );
         const prevBest = bestLayerMap.get(stateKey);
-        if (prevBest !== undefined && prevBest <= g) {
-          continue;
+        if (prevBest !== undefined) {
+          const best = nodes[prevBest];
+          if (best.losses < losses || (best.losses === losses && best.g <= g)) continue;
         }
-        bestLayerMap.set(stateKey, g);
+        bestLayerMap.set(stateKey, nodes.length);
         const childIdx = nodes.length;
         nodes.push({
           t: nextT,
+          losses,
           cIdx,
           g,
           f: g + heuristic,
@@ -1091,6 +1059,38 @@ export function recordSliceEarlyReleases(
       : "kinematic-release";
     recordEarlyRelease(earlyReleasesByNoteUid, uid, slice.onsetSec, slice.onsetTick, reason);
   }
+}
+
+/** Reconcile the final, fixed assignments at window boundaries and after pin-only edits.
+ * Never revive a lifted finger, even if its next neighbour would have been reachable. */
+export function completeReleases(
+  slices: OnsetSlice[],
+  fingers: Record<string, Finger>,
+  profile: HandSpanProfile,
+  releases: Record<string, HeldNoteRelease>
+) {
+  for (const hand of ["RH", "LH"] as const) {
+    const part = slices.filter(s => s.hand === hand);
+    const analysis = analyzeHandHeldNotes(part, profile);
+    recordStaticHeldReleases(part, analysis.releasedHeldBySlice, releases);
+    for (const [i, slice] of part.entries()) {
+      if (!analysis.activeHeldBySlice[i].length) continue;
+      const occupied = new Map<string, Finger>();
+      for (const { noteUid } of analysis.activeHeldBySlice[i]) {
+        if (fingers[noteUid] && !(releases[noteUid]?.releaseSec <= slice.onsetSec)) {
+          occupied.set(noteUid, fingers[noteUid]);
+        }
+      }
+      if (!occupied.size) continue;
+      const struck = slice.notes.map(n => fingers[n.noteUid]);
+      const options = buildHeldReleaseOptions(slice, occupied, analysis.rollReleasableUids);
+      options.sort((a,b) => (a.releasedUids?.length ?? 0) - (b.releasedUids?.length ?? 0) ||
+        a.releaseCost - b.releaseCost);
+      const best = options.find(o => Number.isFinite(jointCost(slice, struck, o.heldFingers, profile)));
+      recordSliceEarlyReleases(releases, slice, best?.releasedUids, analysis.rollReleasableUids);
+    }
+  }
+  return releases;
 }
 
 export function recordStaticHeldReleases(
@@ -1162,7 +1162,6 @@ function solvePhraseSegment(
       candidatesBySlice,
       lookahead,
       profile,
-      ignoreExistingFingerings,
       heldAnalysis.rollReleasableUids,
       prior
     );
@@ -1247,7 +1246,8 @@ export function derivePositionsAndCues(
   fingerByNoteUid: Record<string, Finger>,
   profile: HandSpanProfile,
   anchorConflictSliceIds: Set<string>,
-  ignoreExistingFingerings = false
+  ignoreExistingFingerings = false,
+  releases = completeReleases(slices, fingerByNoteUid, profile, {})
 ): { handPositions: HandPosition[]; transitionCues: TransitionCue[] } {
   const handPositions: HandPosition[] = [];
   const transitionCues: TransitionCue[] = [];
@@ -1257,7 +1257,6 @@ export function derivePositionsAndCues(
   for (const hand of ["RH", "LH"] as Hand[]) {
     const handSlices = slices.filter((s) => s.hand === hand);
     if (handSlices.length === 0) continue;
-    const { activeHeldBySlice, releasedHeldBySlice } = analyzeHandHeldNotes(handSlices, profile);
 
     let currentPos: HandPosition | null = null;
     let anchorThumbKey = 0;
@@ -1281,6 +1280,7 @@ export function derivePositionsAndCues(
         });
       }
 
+      const activeHeld = slice.heldNotes.filter(h => !(releases[h.noteUid]?.releaseSec <= slice.onsetSec));
       // Check vertical chord & active held+struck span warnings
       let emittedChordExceeds5 = false;
       const allNotesArpeggiated =
@@ -1336,7 +1336,7 @@ export function derivePositionsAndCues(
           }
         }
 
-        for (const held of activeHeldBySlice[idx]) {
+        for (const held of activeHeld) {
           const heldFinger = fingerByNoteUid[held.noteUid];
           if (!heldFinger || heldFinger === fingers[i]) continue;
           const dist = Math.abs(posI - toHandFramePos(held.midi, hand));
@@ -1366,18 +1366,19 @@ export function derivePositionsAndCues(
         }
       }
 
-      for (const rel of releasedHeldBySlice[idx]) {
-        if (rel.reason === "unreachable") {
-          transitionCues.push({
-            sliceId: slice.sliceId,
-            hand,
-            measureIndex: slice.measureIndex,
-            type: "unreachable-span",
-            severity: "danger",
-            cost: rel.minOverSpan,
-            label: "Unreachable span (held — use pedal)",
-          });
-        }
+      for (const h of slice.heldNotes) {
+        const release = releases[h.noteUid];
+        if (release?.releaseSec !== slice.onsetSec || release.reason === "pedal") continue;
+        const pitch = ["C","C♯","D","E♭","E","F","F♯","G","A♭","A","B♭","B"][h.midi % 12]
+          + (Math.floor(h.midi / 12) - 1);
+        const reason = release.reason === "roll" ? "滚奏" :
+          release.reason === "unreachable" ? "跨度超限" : "指位冲突";
+        transitionCues.push({
+          sliceId: slice.sliceId, hand, measureIndex: slice.measureIndex,
+          type: "unreachable-span", severity: release.reason === "roll" ? "info" : "danger",
+          cost: h.endTick - slice.onsetTick,
+          label: `${pitch} · ${fingerByNoteUid[h.noteUid]} 指提前松键（${reason}）`,
+        });
       }
 
       let hadCrossingOrShift = false;
@@ -1729,12 +1730,14 @@ export function solveFingering(
     earlyReleasesByNoteUid,
   } = chosenPass;
 
+  completeReleases(onsetSlices, fingerByNoteUid, profile, earlyReleasesByNoteUid);
   const { handPositions, transitionCues } = derivePositionsAndCues(
     onsetSlices,
     fingerByNoteUid,
     profile,
     anchorConflictSliceIds,
-    ignoreExistingFingerings
+    ignoreExistingFingerings,
+    earlyReleasesByNoteUid
   );
 
   const warnings = transitionCues.filter(

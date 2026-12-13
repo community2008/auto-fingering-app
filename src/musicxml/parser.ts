@@ -204,13 +204,17 @@ function extractTieState(noteEl: Element): { isTieStop: boolean; isTieStart: boo
   };
 }
 
-function extractIsArpeggiated(noteEl: Element): boolean {
+function extractArpeggio(noteEl: Element) {
   for (const notations of directChildrenByTag(noteEl, "notations")) {
-    if (firstDirectChild(notations, "arpeggiate") !== null) {
-      return true;
+    const mark = firstDirectChild(notations, "arpeggiate");
+    if (mark) {
+      const direction = mark.getAttribute("direction");
+      return direction === "up" || direction === "down"
+        ? { isArpeggiated: true, arpeggioDirection: direction } as const
+        : { isArpeggiated: true } as const;
     }
   }
-  return false;
+  return {};
 }
 
 function getExplicitBarlineKind(barline: Element): ExplicitBarlineKind | undefined {
@@ -736,7 +740,6 @@ export function parseMusicXml(xmlText: string, deps?: ParseMusicXmlOptions): Sco
               : handForPart;
 
           const { isTieStop, isTieStart } = extractTieState(child);
-          const isArpeggiated = extractIsArpeggiated(child);
 
           const noteUid = `${partId}-m${measureIndex}-n${noteSeq++}`;
           noteElementsByUid.set(noteUid, child);
@@ -769,7 +772,7 @@ export function parseMusicXml(xmlText: string, deps?: ParseMusicXmlOptions): Sco
             graceOrder,
             isTieStop,
             isTieStart,
-            ...(isArpeggiated ? { isArpeggiated: true } : {}),
+            ...extractArpeggio(child),
             anchorFinger,
             anchorExitFinger,
             anchorRawPreserved: anchorFinger !== undefined,

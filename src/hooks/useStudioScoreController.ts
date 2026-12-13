@@ -299,6 +299,7 @@ export function useStudioScoreController({
         onsetSlices: store.scoreDoc.onsetSlices,
         profile: store.handSpanProfile,
         priorFingerByNoteUid: store.fingerByNoteUid,
+        priorReleases: store.solveResult?.earlyReleasesByNoteUid,
         targetNoteUid: noteUid,
         override,
         anchors: nextAnchors,

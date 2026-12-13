@@ -1,8 +1,7 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { PlaybackFrame } from "../audio/playbackEngine";
 import {
   DEFAULT_HAND_SPAN_PROFILE,
-  type Finger,
   type Hand,
   type HandSpanProfile,
   type PracticeMode,
@@ -21,24 +20,22 @@ import {
   buildHandPostureIndex,
   computeDualHandPostureFrameAtTime,
   midiToWhiteUnitX,
-  projectDualHandPostureAtSlice,
-  tweenHandPosture,
   type DualHandPostureFrame,
   type HandPosture,
 } from "./handPostureModel";
 
 import {
-  BLACK_TIP_Y,
   PIANO_BLACK_KEY_H,
   PIANO_BLACK_KEY_W,
   PIANO_KEYBED_BOTTOM_Y,
   PIANO_KEYS_Y,
+  PIANO_MM_TO_PX,
   PIANO_SVG_H,
   PIANO_WHITE_KEY_H,
   PIANO_WHITE_KEY_W,
-  WHITE_TIP_Y,
 } from "../solver/handKinematics";
-import { computeHandSkeleton } from "./handSkeleton";
+import { PianoMotion, scoreTracks } from "../physics/trajectory";
+import { HandOverlay, FingerLabels, UpcomingMarkers, contactBadges } from "./PianoHands";
 
 export interface PianoCommandBadge {
   label: string;
@@ -81,11 +78,9 @@ const SVG_W = PIANO_WHITE_KEY_COUNT * WHITE_KEY_W; // 1248
 
 const RH_LANE_Y = 6;
 const LH_LANE_Y = 25;
-const FALLBOARD_Y = 46;
+const FALLBOARD_Y = PIANO_KEYS_Y - 4;
 const KEYS_Y = PIANO_KEYS_Y;
 const SVG_BOTTOM_Y = PIANO_KEYBED_BOTTOM_Y + 2;
-
-const FINGERS: Finger[] = [1, 2, 3, 4, 5];
 
 function cueColors(severity: TransitionCue["severity"]): { stroke: string; bg: string } {
   if (severity === "danger") return { stroke: "#dc2626", bg: "#fee2e2" };
@@ -94,247 +89,9 @@ function cueColors(severity: TransitionCue["severity"]): { stroke: string; bg: s
 }
 
 function handPalette(hand: Hand) {
-  if (hand === "RH") {
-    return {
-      label: "Right Hand",
-      primary: "#0f766e",
-      activeFill: "#2dd4bf",
-      heldFill: "#99f6e4",
-      palmGradId: "palm-grad-RH",
-      strokeGradId: "hand-stroke-RH",
-      fingerPressedGradId: "finger-pressed-RH",
-      shadowFill: "rgba(15, 118, 110, 0.12)",
-      palmFill: "rgba(20, 184, 166, 0.22)",
-      fingerFill: "rgba(20, 184, 166, 0.16)",
-      pressedFill: "rgba(13, 148, 136, 0.32)",
-      stroke: "#0f766e",
-      badgeBg: "#ccfbf1",
-      posBg: "rgba(15, 118, 110, 0.16)",
-    };
-  }
-  return {
-    label: "Left Hand",
-    primary: "#4338ca",
-    activeFill: "#818cf8",
-    heldFill: "#c7d2fe",
-    palmGradId: "palm-grad-LH",
-    strokeGradId: "hand-stroke-LH",
-    fingerPressedGradId: "finger-pressed-LH",
-    shadowFill: "rgba(67, 56, 202, 0.12)",
-    palmFill: "rgba(99, 102, 241, 0.20)",
-    fingerFill: "rgba(99, 102, 241, 0.15)",
-    pressedFill: "rgba(79, 70, 229, 0.30)",
-    stroke: "#4338ca",
-    badgeBg: "#e0e7ff",
-    posBg: "rgba(67, 56, 202, 0.16)",
-  };
-}
-
-function HandVectorOverlay({
-  posture,
-  dimmed = false,
-}: {
-  posture: HandPosture;
-  dimmed?: boolean;
-}) {
-  const pal = handPalette(posture.hand);
-  const skeleton = computeHandSkeleton(posture);
-  const baseOpacity = posture.isResting ? 0.58 : 0.95;
-  const opacity = dimmed ? 0.22 : baseOpacity;
-  const scale = skeleton.handScale;
-
-  // Partition fingers so thumb-under (-1) draws behind the unified hand silhouette,
-  // normal (0) integrates seamlessly into the silhouette, and cross-over (+1) floats above.
-  const underFingers = FINGERS.filter((f) => posture.fingers[f].layerOffset === -1);
-  const foregroundFingers = FINGERS.filter((f) => posture.fingers[f].layerOffset !== -1).sort(
-    (a, b) => {
-      const la = posture.fingers[a].layerOffset;
-      const lb = posture.fingers[b].layerOffset;
-      if (la !== lb) return la - lb;
-      return a - b;
-    }
-  );
-
-  const renderFingerNode = (f: Finger) => {
-    const fp = posture.fingers[f];
-    const sk = skeleton.fingers[f];
-    const pressed = fp.pressDepth > 0.15;
-    const isThumbUnder = fp.layerOffset === -1;
-    const isCrossOver = fp.layerOffset === 1;
-    const showStandaloneSleeve = isThumbUnder || isCrossOver;
-
-    const badgeR = (pressed ? 6.4 : 4.8) * clampBadgeScale(scale);
-    const haloR = 8.8 * clampBadgeScale(scale);
-
-    return (
-      <g
-        key={f}
-        data-testid={`hand-${posture.hand}-finger-${f}`}
-        data-press-depth={fp.pressDepth.toFixed(2)}
-        data-held={fp.isHeld ? "true" : "false"}
-        data-layer-offset={String(fp.layerOffset)}
-      >
-        {isCrossOver && (
-          <path
-            d={sk.sleevePath}
-            transform="translate(0, 2)"
-            fill={pal.shadowFill}
-            stroke="none"
-          />
-        )}
-
-        {showStandaloneSleeve ? (
-          <path
-            d={sk.sleevePath}
-            fill={pressed ? `url(#${pal.fingerPressedGradId})` : pal.fingerFill}
-            stroke={fp.isRepairedAnchor ? "#dc2626" : pal.stroke}
-            strokeWidth={pressed ? 1.15 : 0.85}
-            strokeOpacity={isThumbUnder ? 0.52 : pressed ? 0.72 : 0.5}
-            strokeDasharray={isThumbUnder ? "3,2" : undefined}
-          />
-        ) : (
-          (pressed || fp.isRepairedAnchor) && (
-            <path
-              d={sk.sleevePath}
-              fill={pressed ? `url(#${pal.fingerPressedGradId})` : "none"}
-              stroke={fp.isRepairedAnchor ? "#dc2626" : "none"}
-              strokeWidth={fp.isRepairedAnchor ? 1.1 : 0}
-              strokeOpacity={fp.isRepairedAnchor ? 0.78 : 0}
-            />
-          )
-        )}
-
-        {/* Delicate anatomical skin creases & knuckle shading */}
-        {sk.joints.map((joint, idx) => (
-          <path
-            key={idx}
-            d={joint.creasePath}
-            fill="none"
-            stroke={fp.isRepairedAnchor ? "#dc2626" : pal.stroke}
-            strokeWidth={joint.kind === "mcp" ? 1.0 : 0.8}
-            strokeOpacity={joint.kind === "mcp" ? 0.2 : 0.25}
-            strokeLinecap="round"
-            data-joint-kind={joint.kind}
-          />
-        ))}
-
-        {/* Pressed contact halo */}
-        {pressed && (
-          <circle
-            cx={sk.tip.x}
-            cy={sk.tip.y}
-            r={haloR}
-            fill="none"
-            stroke={fp.isHeld ? pal.primary : "#ffffff"}
-            strokeWidth={1.4}
-            opacity={0.78}
-          />
-        )}
-
-        {/* Fingertip digit badge */}
-        <circle
-          cx={sk.tip.x}
-          cy={sk.tip.y}
-          r={badgeR}
-          fill={pressed ? pal.primary : "#ffffff"}
-          fillOpacity={pressed ? 0.94 : 0.82}
-          stroke={fp.isRepairedAnchor ? "#dc2626" : pal.stroke}
-          strokeWidth={pressed ? 1.05 : 0.8}
-          strokeOpacity={pressed ? 0.95 : 0.55}
-        />
-        <text
-          x={sk.tip.x}
-          y={sk.tip.y + (pressed ? 3.0 : 2.5) * clampBadgeScale(scale)}
-          textAnchor="middle"
-          fontSize={(pressed ? 8.6 : 7.0) * clampBadgeScale(scale)}
-          fontWeight={700}
-          fill={pressed ? "#ffffff" : pal.stroke}
-          opacity={pressed ? 1 : 0.82}
-        >
-          {f}
-        </text>
-      </g>
-    );
-  };
-
-  return (
-    <g
-      data-testid={`hand-overlay-${posture.hand}`}
-      data-crossing-style={posture.crossingStyle}
-      data-resting={posture.isResting ? "true" : "false"}
-      data-dimmed={dimmed ? "true" : "false"}
-      opacity={opacity}
-      className="pointer-events-none"
-    >
-      {/* Thumb-under finger layer renders beneath the palm */}
-      {underFingers.map(renderFingerNode)}
-
-      {/* Subtle hover shadow beneath unified hand silhouette */}
-      <path
-        d={skeleton.unifiedHandPath}
-        transform="translate(0, 2.5)"
-        fill={pal.shadowFill}
-        stroke="none"
-      />
-
-      {/* Unified organic translucent hand silhouette with interdigital webbing */}
-      <path
-        data-testid={`hand-silhouette-${posture.hand}`}
-        d={skeleton.unifiedHandPath}
-        fill={`url(#${pal.palmGradId})`}
-        stroke={`url(#${pal.strokeGradId})`}
-        strokeWidth={1.15}
-        strokeLinejoin="round"
-      />
-
-      {/* Subtle dorsal palm & tendon surface accents */}
-      <path
-        d={skeleton.thenarCreasePath}
-        fill="none"
-        stroke={pal.stroke}
-        strokeWidth={0.95}
-        strokeOpacity={0.18}
-        strokeLinecap="round"
-      />
-      {skeleton.dorsalTendonPaths.map((d, idx) => (
-        <path
-          key={`tendon-${idx}`}
-          d={d}
-          fill="none"
-          stroke={pal.stroke}
-          strokeWidth={0.85}
-          strokeOpacity={0.14}
-          strokeLinecap="round"
-        />
-      ))}
-
-      {/* Understated hand tag (LH / RH) */}
-      <text
-        x={skeleton.labelPos.x}
-        y={skeleton.labelPos.y}
-        textAnchor="middle"
-        fontSize={8.2 * clampBadgeScale(scale)}
-        fontWeight={700}
-        letterSpacing={0.6}
-        fill={pal.stroke}
-        fillOpacity={0.72}
-        paintOrder="stroke"
-        stroke="#ffffff"
-        strokeOpacity={0.68}
-        strokeWidth={2.2}
-        strokeLinejoin="round"
-      >
-        {posture.hand}
-      </text>
-
-      {/* Normal & cross-over fingers */}
-      {foregroundFingers.map(renderFingerNode)}
-    </g>
-  );
-}
-
-function clampBadgeScale(handScale: number): number {
-  return Math.max(0.86, Math.min(1.14, handScale));
+  return hand === "RH"
+    ? { stroke: "#0f766e", posBg: "rgba(20,184,166,.16)" }
+    : { stroke: "#4338ca", posBg: "rgba(99,102,241,.16)" };
 }
 
 function OverheadHandLane({
@@ -516,85 +273,7 @@ function OverheadHandLane({
   );
 }
 
-function UpcomingTargetMarkers({
-  posture,
-  dimmed = false,
-}: {
-  posture: HandPosture;
-  dimmed?: boolean;
-}) {
-  const upcoming = posture.upcomingShift;
-  if (!upcoming || upcoming.targets.length === 0) return null;
-  const pal = handPalette(posture.hand);
-
-  return (
-    <g
-      data-testid={`upcoming-targets-${posture.hand}`}
-      opacity={dimmed ? 0.25 : 0.9}
-      className="pointer-events-none"
-    >
-      {upcoming.targets.map((target, idx) => {
-        const unitX = midiToWhiteUnitX(target.midi);
-        const cx = unitX * WHITE_KEY_W;
-        const cy = target.finger
-          ? target.isBlack
-            ? BLACK_TIP_Y[target.finger]
-            : WHITE_TIP_Y[target.finger]
-          : target.isBlack
-            ? 98
-            : 136;
-        const keyX = target.isBlack ? cx - BLACK_KEY_W / 2 : (unitX - 0.5) * WHITE_KEY_W;
-        const keyW = target.isBlack ? BLACK_KEY_W : WHITE_KEY_W;
-        const keyH = target.isBlack ? BLACK_KEY_H : WHITE_KEY_H;
-
-        return (
-          <g
-            key={`${target.midi}-${idx}`}
-            data-testid={`upcoming-target-key-${posture.hand}-${target.midi}`}
-          >
-            <rect
-              x={keyX + 1.5}
-              y={KEYS_Y + 1.5}
-              width={keyW - 3}
-              height={keyH - 3}
-              rx={2}
-              fill="none"
-              stroke={pal.primary}
-              strokeWidth={1.1}
-              strokeOpacity={0.5}
-              strokeDasharray="3,2"
-            />
-            <circle
-              cx={cx}
-              cy={cy}
-              r={5.6}
-              fill="#ffffff"
-              fillOpacity={0.88}
-              stroke={pal.primary}
-              strokeWidth={1.15}
-              strokeDasharray="2.5,1.6"
-            />
-            <text
-              x={cx}
-              y={cy + 2.8}
-              textAnchor="middle"
-              fontSize={7.8}
-              fontWeight={700}
-              fill={pal.primary}
-            >
-              {target.finger ?? "•"}
-            </text>
-          </g>
-        );
-      })}
-    </g>
-  );
-}
-
-/**
- * Full-width unified 88-key physical piano (`A0`–`C8`) paired with real-time 2D translucent
- * top-down Left Hand & Right Hand posture simulation (`Hand Posture`).
- */
+/** The score drives target cues. Only validated simulated hands overlay the keys. */
 export function UnifiedPiano88({
   scoreDoc,
   solveResult,
@@ -631,73 +310,85 @@ export function UnifiedPiano88({
     return buildHandPostureIndex(scoreDoc, solveResult, handSpanProfile);
   }, [scoreDoc, solveResult, handSpanProfile]);
 
-  const targetFrame = useMemo<DualHandPostureFrame>(() => {
-    if (playbackFrame && postureIndex) {
-      return computeDualHandPostureFrameAtTime(postureIndex, playbackFrame.scoreSec);
-    }
-    return projectDualHandPostureAtSlice(scoreDoc, solveResult, selectedSliceId, handSpanProfile);
-  }, [playbackFrame, postureIndex, scoreDoc, solveResult, selectedSliceId, handSpanProfile]);
-
-  const [displayFrame, setDisplayFrame] = useState<DualHandPostureFrame>(targetFrame);
-  const displayFrameRef = useRef<DualHandPostureFrame>(targetFrame);
-
-  useEffect(() => {
-    if (playbackFrame) {
-      displayFrameRef.current = targetFrame;
-      setDisplayFrame(targetFrame);
-      return;
-    }
-
-    // Smooth ~180ms static inspect transition between slices when paused/stopped
-    const fromFrame = displayFrameRef.current;
-    if (
-      fromFrame.rh.activeSliceId === targetFrame.rh.activeSliceId &&
-      fromFrame.lh.activeSliceId === targetFrame.lh.activeSliceId &&
-      fromFrame.rh.isResting === targetFrame.rh.isResting &&
-      fromFrame.lh.isResting === targetFrame.lh.isResting
-    ) {
-      displayFrameRef.current = targetFrame;
-      setDisplayFrame(targetFrame);
-      return;
-    }
-
-    if (typeof globalThis.requestAnimationFrame !== "function") {
-      displayFrameRef.current = targetFrame;
-      setDisplayFrame(targetFrame);
-      return;
-    }
-
-    let rafId = 0;
-    const durationMs = 180;
-    const startMs = Date.now();
-
-    const step = () => {
-      const elapsed = Math.max(0, Date.now() - startMs);
-      const raw = Math.min(1, elapsed / durationMs);
-      const eased = 1 - Math.pow(1 - raw, 3);
-
-      const blended: DualHandPostureFrame = {
-        scoreSec: targetFrame.scoreSec,
-        activeKeyHighlights: targetFrame.activeKeyHighlights,
-        rh: tweenHandPosture(fromFrame.rh, targetFrame.rh, eased),
-        lh: tweenHandPosture(fromFrame.lh, targetFrame.lh, eased),
-      };
-      displayFrameRef.current = blended;
-      setDisplayFrame(blended);
-
-      if (raw < 1) {
-        rafId = globalThis.requestAnimationFrame(step);
-      } else {
-        displayFrameRef.current = targetFrame;
-        setDisplayFrame(targetFrame);
-      }
+  const [skin, setSkin] = useState(false);
+  const [zoom, setZoom] = useState(false);
+  const enlarged = zoom && !scaffoldingHideTargets;
+  const scroll = useRef<HTMLDivElement>(null);
+  const displayFrame = useMemo<DualHandPostureFrame>(() => {
+    const slice =
+      postureIndex?.scoreDoc.onsetSlices[postureIndex.sliceIndexById.get(selectedSliceId ?? "") ?? 0];
+    const time =
+      playbackFrame?.scoreSec ??
+      (slice ? slice.onsetSec + Math.min(0.04, ...slice.notes.map((n) => n.durationSec / 2)) : 0);
+    return computeDualHandPostureFrameAtTime(postureIndex, time, handSpanProfile.preset);
+  }, [playbackFrame?.scoreSec, postureIndex, selectedSliceId, handSpanProfile.preset]);
+  const motion = useMemo(
+    () =>
+      postureIndex && !scaffoldingHideTargets
+        ? new PianoMotion(scoreTracks(postureIndex), postureIndex.spanPreset)
+        : null,
+    [postureIndex, scaffoldingHideTargets]
+  );
+  const physical = useMemo(() => {
+    if (!motion) return null;
+    const world = motion.at(displayFrame.scoreSec);
+    return { world, check: motion.check(displayFrame.scoreSec, world) };
+  }, [motion, displayFrame.scoreSec]);
+  const check = physical?.check;
+  const badges = contactBadges(displayFrame, physical?.world, check?.invalidHands);
+  const dim = { LH: dimLh, RH: dimRh };
+  const keyDepth = (midi: number) =>
+    physical && !physical.check.extra.includes(midi) ? physical.world.keys[midi - 21].depth : 0;
+  const [narrow, setNarrow] = useState(false);
+  const [focus, setFocus] = useState({ center: SVG_W / 2, span: 0 });
+  const xs = badges.map((b) => b.x);
+  const low = xs.length ? Math.min(...xs) : SVG_W / 2;
+  const high = xs.length ? Math.max(...xs) : low;
+  const targetCenter = (low + high) / 2;
+  const toggleZoom = () => {
+    setFocus({ center: targetCenter, span: high - low });
+    setZoom((value) => !value);
+  };
+  const centerOnResize = useEffectEvent((box: HTMLDivElement) => {
+    const center = enlarged ? focus.center : targetCenter;
+    setNarrow(box.clientWidth > 0 && box.clientWidth < 700);
+    box.scrollLeft = (box.scrollWidth * center) / SVG_W - box.clientWidth / 2;
+  });
+  useLayoutEffect(() => {
+    const box = scroll.current;
+    if (!box) return;
+    let width = -1;
+    const resize = () => {
+      if (width === box.clientWidth) return;
+      width = box.clientWidth;
+      centerOnResize(box);
     };
+    resize();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(resize);
+    observer.observe(box);
+    return () => observer.disconnect();
+  }, [enlarged, narrow, scoreDoc, motion]);
 
-    rafId = globalThis.requestAnimationFrame(step);
-    return () => {
-      if (rafId) globalThis.cancelAnimationFrame?.(rafId);
-    };
-  }, [targetFrame, playbackFrame]);
+  // Freeze the region on zoom. On a phone, fold a wide passage at a key
+  // boundary into two adjacent ranges of the same physical keyboard.
+  const compact = narrow && enlarged;
+  const rows = compact && focus.span > 12 * WHITE_KEY_W ? 2 : 1;
+  const bandWidth = compact
+    ? Math.min(
+        SVG_W / rows,
+        WHITE_KEY_W * Math.max(rows === 2 ? 18 : 15, Math.ceil((focus.span / WHITE_KEY_W + 5) / rows))
+      )
+    : SVG_W;
+  const startX = compact
+    ? Math.max(
+        0,
+        Math.min(
+          SVG_W - bandWidth * rows,
+          Math.round((focus.center - (bandWidth * rows) / 2) / WHITE_KEY_W) * WHITE_KEY_W
+        )
+      )
+    : 0;
 
   // Precompute fixed physical 88-key layout (52 white + 36 black)
   const keysLayout = useMemo(() => {
@@ -766,7 +457,7 @@ export function UnifiedPiano88({
     onVirtualNoteOff?.(midi);
   };
 
-  const viewBoxTop = showOverhead && !scaffoldingHideTargets ? 0 : FALLBOARD_Y;
+  const viewBoxTop = scaffoldingHideTargets ? FALLBOARD_Y : showOverhead ? -62 : -16;
   const viewBoxBottom = showFullPalm && !scaffoldingHideTargets ? PIANO_SVG_H : SVG_BOTTOM_Y;
   const viewBoxHeight = viewBoxBottom - viewBoxTop;
   const showUpcomingPreview = !playbackFrame && !scaffoldingHideTargets;
@@ -781,567 +472,671 @@ export function UnifiedPiano88({
       }`}
     >
       <div className="mx-auto max-w-[1600px]">
-      <div className="mb-0.5 flex flex-nowrap items-center justify-between gap-1.5 overflow-x-auto text-xs">
-        <div className="flex shrink-0 items-center gap-1.5">
-          <span className="shrink-0 whitespace-nowrap font-semibold text-slate-900">
-            <span className="hidden xl:inline">88 键钢琴与双手实时模拟</span>
-            <span className="xl:hidden">88 键</span>
-          </span>
-          {scaffoldingHideTargets ? (
-            <span
-              data-testid="piano-scaffolding-hidden-badge"
-              className="shrink-0 whitespace-nowrap rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600"
-            >
-              撤拐态 · 仅保留平静按键回显（按 B0 / F 瞬时查看指法）
+        <div className="mb-0.5 flex flex-nowrap items-center justify-between gap-1.5 overflow-x-auto text-xs">
+          <div className="flex shrink-0 items-center gap-1.5">
+            <span className="shrink-0 whitespace-nowrap font-semibold text-slate-900">
+              <span className="hidden xl:inline">88 键钢琴与双手实时模拟</span>
+              <span className="xl:hidden">88 键</span>
             </span>
-          ) : (
-            <>
-              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700">
-                <span className="h-2 w-2 rounded-full bg-indigo-600" />
-                左手{" "}
-                {lhHandPos
-                  ? `${midiToPitchLabel(whiteKeyIndexToMidi(Math.min(lhHandPos.thumbKey, lhHandPos.pinkyKey)))}–${midiToPitchLabel(whiteKeyIndexToMidi(Math.max(lhHandPos.thumbKey, lhHandPos.pinkyKey)))}`
-                  : "休止"}
-              </span>
-              <span className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full bg-teal-50 px-1.5 py-0.5 text-[11px] font-medium text-teal-800">
-                <span className="h-2 w-2 rounded-full bg-teal-600" />
-                右手{" "}
-                {rhHandPos
-                  ? `${midiToPitchLabel(whiteKeyIndexToMidi(Math.min(rhHandPos.thumbKey, rhHandPos.pinkyKey)))}–${midiToPitchLabel(whiteKeyIndexToMidi(Math.max(rhHandPos.thumbKey, rhHandPos.pinkyKey)))}`
-                  : "休止"}
-              </span>
-              {selectedSlice && (
-                <span
-                  data-testid="piano-slice-summary"
-                  className="hidden truncate text-[11px] text-slate-500 md:inline md:max-w-[180px] lg:max-w-[280px]"
+            {!scaffoldingHideTargets && slices.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  data-testid="piano-zoom"
+                  onClick={toggleZoom}
+                  aria-pressed={enlarged}
+                  className="shrink-0 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
                 >
-                  第{selectedSlice.measureIndex + 1}小节 · {selectedSlice.hand === "RH" ? "右手" : "左手"} ·{" "}
-                  {selectedSlice.notes.map((n) => midiToPitchLabel(n.midi)).join("+")}
-                </span>
-              )}
-            </>
-          )}
-        </div>
-
-        <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
-          {waitingIsHolding && (
-            <span
-              data-testid="waiting-hold-progress-badge"
-              data-hold-progress={Math.round(waitingHoldProgress * 100)}
-              className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800"
-            >
-              <span>保持时值 {Math.round(waitingHoldProgress * 100)}%</span>
-              <span className="h-1.5 w-12 overflow-hidden rounded-full bg-emerald-200">
-                <span
-                  className="block h-full bg-emerald-600 transition-all"
-                  style={{ width: `${Math.min(100, Math.round(waitingHoldProgress * 100))}%` }}
-                />
-              </span>
-            </span>
-          )}
-          {(waitingTainted || waitingResetReason) && (
-            <span
-              data-testid="waiting-strict-fault-badge"
-              data-fault-reason={waitingResetReason ?? "tainted"}
-              className="rounded-full border border-red-300 bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700"
-            >
-              {waitingResetReason === "early-release"
-                ? waitingTainted
-                  ? "时值不足 · 请松开所有键重弹"
-                  : "时值不足 · 请按住直到时值达标"
-                : waitingTainted
-                  ? "存在误触 · 请松开所有键重弹"
-                  : "误触已重置 · 请重新弹奏"}
-            </span>
-          )}
-          {sustainPedalPressed && (
-            <span
-              data-testid="midi-sustain-indicator"
-              className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
-            >
-              延音踏板
-            </span>
-          )}
-          <span className="hidden whitespace-nowrap text-[11px] text-slate-400 2xl:inline">
-            点击琴键或按 Z–M / Q–I 键试听
-          </span>
-          {slices.length > 0 && (
-            <>
-              <span className="ml-1 text-[11px] text-slate-500">
-                切片 {currentIdx + 1}/{slices.length}
-              </span>
-              <button
-                type="button"
-                data-testid="slice-prev-btn"
-                disabled={currentIdx <= 0}
-                onClick={() => {
-                  if (currentIdx > 0 && onSelectSlice) {
-                    onSelectSlice(slices[currentIdx - 1].sliceId);
-                  }
-                }}
-                className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                上一步
-              </button>
-              <button
-                type="button"
-                data-testid="slice-next-btn"
-                disabled={currentIdx < 0 || currentIdx >= slices.length - 1}
-                onClick={() => {
-                  if (currentIdx >= 0 && currentIdx < slices.length - 1 && onSelectSlice) {
-                    onSelectSlice(slices[currentIdx + 1].sliceId);
-                  }
-                }}
-                className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                下一步
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      <div className="overflow-x-auto md:overflow-x-visible">
-        {bridgeHandPreview && (
-          <div
-            data-testid="bridge-hand-position-preview"
-            className="mb-1 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50/90 px-2.5 py-1 text-[11px] text-amber-950"
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded bg-amber-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                Bridge 手位预览
-              </span>
-              <span className="font-medium">{bridgeHandPreview.prepCueLabel}</span>
-              <span className="text-amber-800">{bridgeHandPreview.shiftSummary}</span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-[10px] text-amber-900">
-              {bridgeHandPreview.beforeRange.rh && (
-                <span>接缝前 RH {bridgeHandPreview.beforeRange.rh.label}</span>
-              )}
-              {bridgeHandPreview.afterRange.rh && (
-                <span className="font-semibold text-teal-800">
-                  → 接缝后 RH {bridgeHandPreview.afterRange.rh.label}
-                </span>
-              )}
-              {bridgeHandPreview.beforeRange.lh && (
-                <span>接缝前 LH {bridgeHandPreview.beforeRange.lh.label}</span>
-              )}
-              {bridgeHandPreview.afterRange.lh && (
-                <span className="font-semibold text-indigo-800">
-                  → 接缝后 LH {bridgeHandPreview.afterRange.lh.label}
-                </span>
-              )}
-            </div>
-          </div>
-        )}
-        <svg
-          width={SVG_W}
-          height={viewBoxHeight}
-          viewBox={`0 ${viewBoxTop} ${SVG_W} ${viewBoxHeight}`}
-          preserveAspectRatio="xMidYMid meet"
-          className={`mx-auto block h-auto w-full min-w-[960px] select-none md:min-w-0 ${
-            showOverhead && !scaffoldingHideTargets
-              ? "max-h-[min(260px,24dvh)] xl:max-h-[min(260px,27dvh)]"
-              : showFullPalm && !scaffoldingHideTargets
-                ? "max-h-[min(248px,22dvh)] xl:max-h-[min(248px,25dvh)]"
-                : "max-h-[min(148px,17dvh)] xl:max-h-[min(148px,18dvh)]"
-          }`}
-        >
-          <defs>
-            <linearGradient id="piano-dual-overlap" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#818cf8" />
-              <stop offset="50%" stopColor="#818cf8" />
-              <stop offset="50%" stopColor="#2dd4bf" />
-              <stop offset="100%" stopColor="#2dd4bf" />
-            </linearGradient>
-            <linearGradient id="palm-grad-RH" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#14b8a6" stopOpacity={0.26} />
-              <stop offset="62%" stopColor="#14b8a6" stopOpacity={0.18} />
-              <stop offset="86%" stopColor="#14b8a6" stopOpacity={0.09} />
-              <stop offset="100%" stopColor="#14b8a6" stopOpacity={0.03} />
-            </linearGradient>
-            <linearGradient id="palm-grad-LH" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#6366f1" stopOpacity={0.24} />
-              <stop offset="62%" stopColor="#6366f1" stopOpacity={0.16} />
-              <stop offset="86%" stopColor="#6366f1" stopOpacity={0.08} />
-              <stop offset="100%" stopColor="#6366f1" stopOpacity={0.03} />
-            </linearGradient>
-            <linearGradient id="hand-stroke-RH" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#0f766e" stopOpacity={0.62} />
-              <stop offset="72%" stopColor="#0f766e" stopOpacity={0.5} />
-              <stop offset="100%" stopColor="#0f766e" stopOpacity={0.08} />
-            </linearGradient>
-            <linearGradient id="hand-stroke-LH" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#4338ca" stopOpacity={0.62} />
-              <stop offset="72%" stopColor="#4338ca" stopOpacity={0.5} />
-              <stop offset="100%" stopColor="#4338ca" stopOpacity={0.08} />
-            </linearGradient>
-            <linearGradient id="finger-pressed-RH" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#0d9488" stopOpacity={0.36} />
-              <stop offset="65%" stopColor="#14b8a6" stopOpacity={0.22} />
-              <stop offset="100%" stopColor="#14b8a6" stopOpacity={0.02} />
-            </linearGradient>
-            <linearGradient id="finger-pressed-LH" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#4f46e5" stopOpacity={0.34} />
-              <stop offset="65%" stopColor="#6366f1" stopOpacity={0.2} />
-              <stop offset="100%" stopColor="#6366f1" stopOpacity={0.02} />
-            </linearGradient>
-            {(["info", "warn", "danger"] as const).map((sev) => {
-              const c = cueColors(sev).stroke;
-              return (
-                <marker
-                  key={sev}
-                  id={`upcoming-arrow-${sev}`}
-                  viewBox="0 0 8 8"
-                  refX="6"
-                  refY="4"
-                  markerWidth="5.5"
-                  markerHeight="5.5"
-                  orient="auto"
+                  {enlarged ? "88 键全景" : "放大键盘"}
+                </button>
+                <button
+                  type="button"
+                  data-testid="piano-skin"
+                  onClick={() => setSkin((value) => !value)}
+                  aria-pressed={skin}
+                  className="shrink-0 rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
                 >
-                  <path d="M 1 1.5 L 7 4 L 1 6.5 z" fill={c} />
-                </marker>
-              );
-            })}
-          </defs>
-
-          {/* Overhead Dual Lanes: RH Top, LH Bottom */}
-          {showOverhead && !scaffoldingHideTargets && (
-            <>
-              <OverheadHandLane
-                posture={displayFrame.rh}
-                laneY={RH_LANE_Y}
-                dimmed={dimRh}
-                showUpcoming={showUpcomingPreview}
-              />
-              <OverheadHandLane
-                posture={displayFrame.lh}
-                laneY={LH_LANE_Y}
-                dimmed={dimLh}
-                showUpcoming={showUpcomingPreview}
-              />
-            </>
-          )}
-
-          {/* Fallboard Divider */}
-          <rect
-            x={0}
-            y={FALLBOARD_Y}
-            width={SVG_W}
-            height={4}
-            fill="#1e293b"
-            rx={1}
-          />
-
-          {/* 52 White Keys */}
-          <g data-layer="white-keys">
-            {keysLayout.whites.map(({ midi, x, label }) => {
-              const info = scaffoldingHideTargets ? undefined : displayFrame.activeKeyHighlights.get(midi);
-              const isPressed = Boolean(pressedMidis?.has(midi));
-              const isAudition = auditionMidi === midi || isPressed;
-              const isWrong = wrongMidis?.has(midi) ?? false;
-              const isHit = scaffoldingHideTargets ? false : (hitMidis?.has(midi) ?? false);
-              const isAccompanimentOnly = Boolean(
-                (dimLh && info?.lh && !info?.rh) || (dimRh && info?.rh && !info?.lh)
-              );
-              const isBoth = Boolean(info?.rh && info?.lh);
-              const isPedalSustained = Boolean(info?.lhPedalSustained || info?.rhPedalSustained);
-              const isPedalOnly = Boolean(
-                !isBoth &&
-                  ((info?.rh === "held" && info?.rhPedalSustained) ||
-                    (info?.lh === "held" && info?.lhPedalSustained))
-              );
-              let fill = "#ffffff";
-              if (isWrong) {
-                fill = "#ef4444";
-              } else if (isHit) {
-                fill = "#86efac";
-              } else if (isPressed) {
-                fill = scaffoldingHideTargets ? "#cbd5e1" : "#fde68a";
-              } else if (isBoth) {
-                fill = "url(#piano-dual-overlap)";
-              } else if (info?.rh === "active") {
-                fill = dimRh ? "#ccfbf1" : "#5eead4";
-              } else if (info?.rh === "held") {
-                fill = info?.rhPedalSustained || dimRh ? "#f0fdfa" : "#ccfbf1";
-              } else if (info?.lh === "active") {
-                fill = dimLh ? "#e0e7ff" : "#a5b4fc";
-              } else if (info?.lh === "held") {
-                fill = info?.lhPedalSustained || dimLh ? "#eef2ff" : "#e0e7ff";
-              } else if (isAudition) {
-                fill = "#fde68a";
-              }
-
-              const hasPressed = Boolean(info || isAudition || isWrong || isHit);
-              const pressShift = info || isPressed || isWrong || isHit ? 2 : 0;
-
-              return (
-                <g
-                  key={midi}
-                  data-testid={`piano-key-${midi}`}
-                  data-midi={midi}
-                  data-key-rh={info?.rh}
-                  data-key-lh={info?.lh}
-                  data-pedal-sustained={isPedalSustained ? "true" : undefined}
-                  data-wrong-note={isWrong ? "true" : undefined}
-                  data-hit-note={isHit ? "true" : undefined}
-                  data-accompaniment-dimmed={isAccompanimentOnly ? "true" : undefined}
-                  data-key-pressed={isPressed ? "true" : undefined}
-                  onMouseDown={() => handleKeyPointerDown(midi)}
-                  onMouseUp={() => handleKeyPointerUp(midi)}
-                  onMouseLeave={() => {
-                    if (pointerDownMidisRef.current.has(midi)) {
-                      handleKeyPointerUp(midi);
-                      pointerDownMidisRef.current.delete(midi);
-                    }
-                  }}
-                  onClick={() => handleKeyPress(midi)}
-                  className="cursor-pointer"
-                >
-                  <rect
-                    x={x}
-                    y={KEYS_Y}
-                    width={WHITE_KEY_W}
-                    height={WHITE_KEY_H + pressShift}
-                    fill={fill}
-                    stroke={isWrong ? "#991b1b" : info?.isRepairedAnchor ? "#dc2626" : "#94a3b8"}
-                    strokeWidth={isWrong || info?.isRepairedAnchor ? 1.8 : 0.9}
-                    strokeDasharray={
-                      isPedalOnly && !isWrong && !info?.isRepairedAnchor ? "3,2" : undefined
-                    }
-                    rx={2}
-                  />
-                  {hasPressed && (
-                    <rect
-                      x={x + 1}
-                      y={KEYS_Y + WHITE_KEY_H - 4}
-                      width={WHITE_KEY_W - 2}
-                      height={5}
-                      fill={
-                        isWrong
-                          ? "#991b1b"
-                          : isHit
-                            ? "#15803d"
-                            : info?.rh
-                              ? "#0f766e"
-                              : info?.lh
-                                ? "#4338ca"
-                                : "#d97706"
-                      }
-                      opacity={isAccompanimentOnly ? 0.3 : isPedalOnly ? 0.45 : 0.75}
-                    />
-                  )}
-                  {label && (
-                    <text
-                      x={x + WHITE_KEY_W / 2}
-                      y={KEYS_Y + WHITE_KEY_H - 6}
-                      textAnchor="middle"
-                      fontSize={7.5}
-                      fill="#64748b"
-                    >
-                      {label}
-                    </text>
-                  )}
-                  {(() => {
-                    const badge =
-                      midi === 21 || midi === 23 || midi === 108
-                        ? commandKeyBadges?.[midi]
-                        : undefined;
-                    if (!badge) return null;
-                    const badgeY = KEYS_Y + BLACK_KEY_H + 8;
-                    return (
-                      <g
-                        data-testid={`piano-command-badge-${midi}`}
-                        data-command-disabled={badge.disabled ? "true" : "false"}
-                        opacity={badge.disabled ? 0.55 : 1}
-                      >
-                        {badge.title && <title>{badge.title}</title>}
-                        <rect
-                          x={x + 1.5}
-                          y={badgeY}
-                          width={WHITE_KEY_W - 3}
-                          height={15}
-                          rx={3}
-                          fill={badge.disabled ? "#e2e8f0" : "#0f766e"}
-                        />
-                        <text
-                          x={x + WHITE_KEY_W / 2}
-                          y={badgeY + 10.5}
-                          textAnchor="middle"
-                          fontSize={6.5}
-                          fontWeight={700}
-                          fill={badge.disabled ? "#475569" : "#ffffff"}
-                        >
-                          {badge.label}
-                        </text>
-                      </g>
-                    );
-                  })()}
-                </g>
-              );
-            })}
-          </g>
-
-          {/* 36 Black Keys */}
-          <g data-layer="black-keys">
-            {keysLayout.blacks.map(({ midi, x }) => {
-              const info = scaffoldingHideTargets ? undefined : displayFrame.activeKeyHighlights.get(midi);
-              const isPressed = Boolean(pressedMidis?.has(midi));
-              const isAudition = auditionMidi === midi || isPressed;
-              const isWrong = wrongMidis?.has(midi) ?? false;
-              const isHit = scaffoldingHideTargets ? false : (hitMidis?.has(midi) ?? false);
-              const isAccompanimentOnly = Boolean(
-                (dimLh && info?.lh && !info?.rh) || (dimRh && info?.rh && !info?.lh)
-              );
-              const isBoth = Boolean(info?.rh && info?.lh);
-              const isPedalSustained = Boolean(info?.lhPedalSustained || info?.rhPedalSustained);
-              const isPedalOnly = Boolean(
-                !isBoth &&
-                  ((info?.rh === "held" && info?.rhPedalSustained) ||
-                    (info?.lh === "held" && info?.lhPedalSustained))
-              );
-              let fill = "#0f172a";
-              if (isWrong) {
-                fill = "#dc2626";
-              } else if (isHit) {
-                fill = "#16a34a";
-              } else if (isPressed) {
-                fill = scaffoldingHideTargets ? "#475569" : "#f59e0b";
-              } else if (isBoth) {
-                fill = "url(#piano-dual-overlap)";
-              } else if (info?.rh === "active") {
-                fill = dimRh ? "#5eead4" : "#0d9488";
-              } else if (info?.rh === "held") {
-                fill = dimRh ? "#99f6e4" : "#115e59";
-              } else if (info?.lh === "active") {
-                fill = dimLh ? "#a5b4fc" : "#4f46e5";
-              } else if (info?.lh === "held") {
-                fill = dimLh ? "#c7d2fe" : info?.lhPedalSustained ? "#4338ca" : "#3730a3";
-              } else if (isAudition) {
-                fill = "#d97706";
-              }
-
-              return (
-                <g
-                  key={midi}
-                  data-testid={`piano-key-${midi}`}
-                  data-midi={midi}
-                  data-key-rh={info?.rh}
-                  data-key-lh={info?.lh}
-                  data-pedal-sustained={isPedalSustained ? "true" : undefined}
-                  data-wrong-note={isWrong ? "true" : undefined}
-                  data-hit-note={isHit ? "true" : undefined}
-                  data-accompaniment-dimmed={isAccompanimentOnly ? "true" : undefined}
-                  data-key-pressed={isPressed ? "true" : undefined}
-                  onMouseDown={() => handleKeyPointerDown(midi)}
-                  onMouseUp={() => handleKeyPointerUp(midi)}
-                  onMouseLeave={() => {
-                    if (pointerDownMidisRef.current.has(midi)) {
-                      handleKeyPointerUp(midi);
-                      pointerDownMidisRef.current.delete(midi);
-                    }
-                  }}
-                  onClick={() => handleKeyPress(midi)}
-                  className="cursor-pointer"
-                >
-                  <rect
-                    x={x}
-                    y={KEYS_Y}
-                    width={BLACK_KEY_W}
-                    height={BLACK_KEY_H + (info || isPressed || isWrong || isHit ? 2 : 0)}
-                    rx={2}
-                    fill={fill}
-                    stroke={isWrong ? "#991b1b" : info?.isRepairedAnchor ? "#f87171" : "#334155"}
-                    strokeWidth={isWrong || info?.isRepairedAnchor ? 1.5 : 0.8}
-                    strokeDasharray={
-                      isPedalOnly && !isWrong && !info?.isRepairedAnchor ? "2,1.5" : undefined
-                    }
-                  />
-                  {midi === 22 && commandKeyBadges?.[22] && (
-                    <g
-                      data-testid="piano-command-badge-22"
-                      data-command-disabled={commandKeyBadges[22].disabled ? "true" : "false"}
-                      opacity={commandKeyBadges[22].disabled ? 0.55 : 1}
-                    >
-                      {commandKeyBadges[22].title && <title>{commandKeyBadges[22].title}</title>}
-                      <rect
-                        x={x + 0.5}
-                        y={KEYS_Y + 6}
-                        width={BLACK_KEY_W - 1}
-                        height={14}
-                        rx={2}
-                        fill={commandKeyBadges[22].disabled ? "#64748b" : "#0f766e"}
-                      />
-                      <text
-                        x={x + BLACK_KEY_W / 2}
-                        y={KEYS_Y + 15.5}
-                        textAnchor="middle"
-                        fontSize={5.5}
-                        fontWeight={700}
-                        fill="#ffffff"
-                      >
-                        {commandKeyBadges[22].label}
-                      </text>
-                    </g>
-                  )}
-                </g>
-              );
-            })}
-          </g>
-
-          {/* 2D Translucent Dual-Hand Posture Simulation Layer */}
-          {!scaffoldingHideTargets && (
-            <g data-layer="hand-posture-simulation">
-              <HandVectorOverlay posture={displayFrame.lh} dimmed={dimLh} />
-              <HandVectorOverlay posture={displayFrame.rh} dimmed={dimRh} />
-            </g>
-          )}
-
-          {/* Upcoming Non-Trivial Movement Target Markers (Static / Waiting Mode Only) */}
-          {showUpcomingPreview && (
-            <g data-layer="upcoming-target-markers">
-              <UpcomingTargetMarkers posture={displayFrame.lh} dimmed={dimLh} />
-              <UpcomingTargetMarkers posture={displayFrame.rh} dimmed={dimRh} />
-            </g>
-          )}
-
-          {/* Bridge Window Before/After HandPosition Markers */}
-          {bridgeHandPreview && (
-            <g data-layer="bridge-hand-preview">
-              {(
-                [
-                  { side: "before", hand: "RH", span: bridgeHandPreview.beforeRange.rh, color: "#94a3b8", y: KEYS_Y - 12 },
-                  { side: "after", hand: "RH", span: bridgeHandPreview.afterRange.rh, color: "#0d9488", y: KEYS_Y - 6 },
-                  { side: "before", hand: "LH", span: bridgeHandPreview.beforeRange.lh, color: "#a5b4fc", y: KEYS_Y - 12 },
-                  { side: "after", hand: "LH", span: bridgeHandPreview.afterRange.lh, color: "#4338ca", y: KEYS_Y - 6 },
-                ] as const
-              ).map(({ side, hand, span, color, y }) => {
-                if (!span) return null;
-                const x1 = (midiToWhiteUnitX(span.thumbMidi) - 0.45) * WHITE_KEY_W;
-                const x2 = (midiToWhiteUnitX(span.pinkyMidi) + 0.45) * WHITE_KEY_W;
-                const w = Math.max(WHITE_KEY_W, x2 - x1);
-                return (
-                  <g
-                    key={`${side}-${hand}`}
-                    data-testid={`bridge-preview-${side}-marker`}
-                    data-hand={hand}
+                  {skin ? "双色手型" : "自然肤色"}
+                </button>
+                {check && check.invalidHands.size > 0 && (
+                  <span
+                    data-testid="simulation-unavailable"
+                    data-hidden-hands={[...check.hiddenHands].join(" ")}
+                    className="shrink-0 text-[11px] text-amber-800"
                   >
-                    <rect
-                      x={x1}
-                      y={y}
-                      width={w}
-                      height={4}
-                      rx={2}
-                      fill={color}
-                      opacity={side === "before" ? 0.65 : 0.95}
-                    />
-                  </g>
+                    {[...check.invalidHands]
+                      .map(
+                        (hand) =>
+                          (hand === "LH" ? "左手" : "右手") +
+                          (check.unorderedHands.has(hand)
+                            ? "琶音顺序未定"
+                            : check.hiddenHands.has(hand)
+                              ? "仅示目标"
+                              : "触键时间有偏差")
+                      )
+                      .join("、")}
+                  </span>
+                )}
+              </>
+            )}
+            {scaffoldingHideTargets ? (
+              <span
+                data-testid="piano-scaffolding-hidden-badge"
+                className="shrink-0 whitespace-nowrap rounded-full border border-slate-200 bg-slate-100 px-2 py-0.5 text-[11px] font-medium text-slate-600"
+              >
+                撤拐态 · 仅保留平静按键回显（按 B0 / F 瞬时查看指法）
+              </span>
+            ) : (
+              <>
+                <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-full sm:inline-flex bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700">
+                  <span className="h-2 w-2 rounded-full bg-indigo-600" />
+                  左手{" "}
+                  {lhHandPos
+                    ? `${midiToPitchLabel(whiteKeyIndexToMidi(Math.min(lhHandPos.thumbKey, lhHandPos.pinkyKey)))}–${midiToPitchLabel(whiteKeyIndexToMidi(Math.max(lhHandPos.thumbKey, lhHandPos.pinkyKey)))}`
+                    : "休止"}
+                </span>
+                <span className="hidden shrink-0 items-center gap-1 whitespace-nowrap rounded-full sm:inline-flex bg-teal-50 px-1.5 py-0.5 text-[11px] font-medium text-teal-800">
+                  <span className="h-2 w-2 rounded-full bg-teal-600" />
+                  右手{" "}
+                  {rhHandPos
+                    ? `${midiToPitchLabel(whiteKeyIndexToMidi(Math.min(rhHandPos.thumbKey, rhHandPos.pinkyKey)))}–${midiToPitchLabel(whiteKeyIndexToMidi(Math.max(rhHandPos.thumbKey, rhHandPos.pinkyKey)))}`
+                    : "休止"}
+                </span>
+                {selectedSlice && (
+                  <span
+                    data-testid="piano-slice-summary"
+                    className="hidden truncate text-[11px] text-slate-500 md:inline md:max-w-[180px] lg:max-w-[280px]"
+                  >
+                    第{selectedSlice.measureIndex + 1}小节 ·{" "}
+                    {selectedSlice.hand === "RH" ? "右手" : "左手"} ·{" "}
+                    {selectedSlice.notes.map((n) => midiToPitchLabel(n.midi)).join("+")}
+                  </span>
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap">
+            {waitingIsHolding && (
+              <span
+                data-testid="waiting-hold-progress-badge"
+                data-hold-progress={Math.round(waitingHoldProgress * 100)}
+                className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300 bg-emerald-50 px-2 py-0.5 text-[11px] font-semibold text-emerald-800"
+              >
+                <span>保持时值 {Math.round(waitingHoldProgress * 100)}%</span>
+                <span className="h-1.5 w-12 overflow-hidden rounded-full bg-emerald-200">
+                  <span
+                    className="block h-full bg-emerald-600 transition-all"
+                    style={{ width: `${Math.min(100, Math.round(waitingHoldProgress * 100))}%` }}
+                  />
+                </span>
+              </span>
+            )}
+            {(waitingTainted || waitingResetReason) && (
+              <span
+                data-testid="waiting-strict-fault-badge"
+                data-fault-reason={waitingResetReason ?? "tainted"}
+                className="rounded-full border border-red-300 bg-red-50 px-2 py-0.5 text-[11px] font-semibold text-red-700"
+              >
+                {waitingResetReason === "early-release"
+                  ? waitingTainted
+                    ? "时值不足 · 请松开所有键重弹"
+                    : "时值不足 · 请按住直到时值达标"
+                  : waitingTainted
+                    ? "存在误触 · 请松开所有键重弹"
+                    : "误触已重置 · 请重新弹奏"}
+              </span>
+            )}
+            {sustainPedalPressed && (
+              <span
+                data-testid="midi-sustain-indicator"
+                className="rounded-full border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800"
+              >
+                延音踏板
+              </span>
+            )}
+            <span className="hidden whitespace-nowrap text-[11px] text-slate-400 2xl:inline">
+              点击琴键或按 Z–M / Q–I 键试听
+            </span>
+            {slices.length > 0 && (
+              <>
+                <span className="ml-1 hidden min-[380px]:inline text-[11px] text-slate-500">
+                  切片 {currentIdx + 1}/{slices.length}
+                </span>
+                <button
+                  type="button"
+                  data-testid="slice-prev-btn"
+                  disabled={currentIdx <= 0}
+                  onClick={() => {
+                    if (currentIdx > 0 && onSelectSlice) {
+                      onSelectSlice(slices[currentIdx - 1].sliceId);
+                    }
+                  }}
+                  className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  上一步
+                </button>
+                <button
+                  type="button"
+                  data-testid="slice-next-btn"
+                  disabled={currentIdx < 0 || currentIdx >= slices.length - 1}
+                  onClick={() => {
+                    if (currentIdx >= 0 && currentIdx < slices.length - 1 && onSelectSlice) {
+                      onSelectSlice(slices[currentIdx + 1].sliceId);
+                    }
+                  }}
+                  className="rounded border border-slate-300 bg-white px-2 py-0.5 text-[11px] font-medium text-slate-700 hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  下一步
+                </button>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div ref={scroll} className="overflow-x-auto">
+          {bridgeHandPreview && !scaffoldingHideTargets && (
+            <div
+              data-testid="bridge-hand-position-preview"
+              className="mb-1 flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50/90 px-2.5 py-1 text-[11px] text-amber-950"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded bg-amber-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                  Bridge 手位预览
+                </span>
+                <span className="font-medium">{bridgeHandPreview.prepCueLabel}</span>
+                <span className="text-amber-800">{bridgeHandPreview.shiftSummary}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-2 text-[10px] text-amber-900">
+                {bridgeHandPreview.beforeRange.rh && (
+                  <span>接缝前 RH {bridgeHandPreview.beforeRange.rh.label}</span>
+                )}
+                {bridgeHandPreview.afterRange.rh && (
+                  <span className="font-semibold text-teal-800">
+                    → 接缝后 RH {bridgeHandPreview.afterRange.rh.label}
+                  </span>
+                )}
+                {bridgeHandPreview.beforeRange.lh && (
+                  <span>接缝前 LH {bridgeHandPreview.beforeRange.lh.label}</span>
+                )}
+                {bridgeHandPreview.afterRange.lh && (
+                  <span className="font-semibold text-indigo-800">
+                    → 接缝后 LH {bridgeHandPreview.afterRange.lh.label}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
+          <svg
+            width={bandWidth}
+            height={viewBoxHeight * rows}
+            viewBox={`0 ${viewBoxTop} ${bandWidth} ${viewBoxHeight * rows}`}
+            preserveAspectRatio="xMidYMid meet"
+            className={
+              compact
+                ? "block h-auto w-full select-none"
+                : enlarged
+                  ? "block h-auto w-[1800px] max-w-none select-none"
+                  : `mx-auto block h-auto w-full min-w-[740px] select-none md:min-w-0 ${
+                      showOverhead && !scaffoldingHideTargets
+                        ? "max-h-[min(260px,24dvh)] xl:max-h-[min(260px,27dvh)]"
+                        : showFullPalm && !scaffoldingHideTargets
+                          ? "max-h-[min(248px,22dvh)] xl:max-h-[min(248px,25dvh)]"
+                          : "max-h-[min(148px,17dvh)] xl:max-h-[min(148px,18dvh)]"
+                    }`
+            }
+          >
+            <defs>
+              <linearGradient id="key-black" x2="0" y2="1">
+                <stop stopColor="#192630" />
+                <stop offset="1" stopColor="#334250" />
+              </linearGradient>
+              <linearGradient id="key-ivory" x2="0" y2="1">
+                <stop stopColor="#e9eff2" />
+                <stop offset=".84" stopColor="#fdfefe" />
+                <stop offset="1" stopColor="#f8fafb" />
+              </linearGradient>
+              <linearGradient id="piano-dual-overlap" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stopColor="#818cf8" />
+                <stop offset="50%" stopColor="#818cf8" />
+                <stop offset="50%" stopColor="#2dd4bf" />
+                <stop offset="100%" stopColor="#2dd4bf" />
+              </linearGradient>
+              {(["info", "warn", "danger"] as const).map((sev) => {
+                const c = cueColors(sev).stroke;
+                return (
+                  <marker
+                    key={sev}
+                    id={`upcoming-arrow-${sev}`}
+                    viewBox="0 0 8 8"
+                    refX="6"
+                    refY="4"
+                    markerWidth="5.5"
+                    markerHeight="5.5"
+                    orient="auto"
+                  >
+                    <path d="M 1 1.5 L 7 4 L 1 6.5 z" fill={c} />
+                  </marker>
                 );
               })}
-            </g>
-          )}
-        </svg>
-      </div>
+            </defs>
+
+            {Array.from({ length: rows }, (_, row) => {
+              const left = startX + row * bandWidth;
+              const inRange = (x: number) => x >= left && x < left + bandWidth;
+              return (
+                <svg
+                  key={row}
+                  data-keyboard-row={row}
+                  x={0}
+                  y={viewBoxTop + row * viewBoxHeight}
+                  width={bandWidth}
+                  height={viewBoxHeight}
+                  viewBox={`${left} ${viewBoxTop} ${bandWidth} ${viewBoxHeight}`}
+                  overflow="hidden"
+                >
+                  {/* Overhead Dual Lanes: RH Top, LH Bottom */}
+                  {showOverhead && !scaffoldingHideTargets && (
+                    <g transform="translate(0 -62)">
+                      <OverheadHandLane
+                        posture={displayFrame.rh}
+                        laneY={RH_LANE_Y}
+                        dimmed={dimRh}
+                        showUpcoming={showUpcomingPreview}
+                      />
+                      <OverheadHandLane
+                        posture={displayFrame.lh}
+                        laneY={LH_LANE_Y}
+                        dimmed={dimLh}
+                        showUpcoming={showUpcomingPreview}
+                      />
+                    </g>
+                  )}
+
+                  {/* Fallboard Divider */}
+                  <rect x={0} y={FALLBOARD_Y} width={SVG_W} height={4} fill="#1e293b" rx={1} />
+
+                  {/* 52 White Keys */}
+                  <g data-layer="white-keys">
+                    {keysLayout.whites.map(({ midi, x }) => {
+                      if (!inRange(x + WHITE_KEY_W / 2)) return null;
+                      const info = scaffoldingHideTargets
+                        ? undefined
+                        : displayFrame.activeKeyHighlights.get(midi);
+                      const isPressed = Boolean(pressedMidis?.has(midi));
+                      const isAudition = auditionMidi === midi || isPressed;
+                      const isWrong = wrongMidis?.has(midi) ?? false;
+                      const isHit = scaffoldingHideTargets ? false : (hitMidis?.has(midi) ?? false);
+                      const isAccompanimentOnly = Boolean(
+                        (dimLh && info?.lh && !info?.rh) || (dimRh && info?.rh && !info?.lh)
+                      );
+                      const isBoth = Boolean(info?.rh && info?.lh);
+                      const isPedalSustained = Boolean(info?.lhPedalSustained || info?.rhPedalSustained);
+                      const isPedalOnly = Boolean(
+                        !isBoth &&
+                          ((info?.rh === "held" && info?.rhPedalSustained) ||
+                            (info?.lh === "held" && info?.lhPedalSustained))
+                      );
+                      let fill = "url(#key-ivory)";
+                      if (isWrong) {
+                        fill = "#ef4444";
+                      } else if (isHit) {
+                        fill = "#86efac";
+                      } else if (isPressed) {
+                        fill = scaffoldingHideTargets ? "#cbd5e1" : "#fde68a";
+                      } else if (isBoth) {
+                        fill = "url(#piano-dual-overlap)";
+                      } else if (info?.rh === "active") {
+                        fill = dimRh ? "#ccfbf1" : "#5eead4";
+                      } else if (info?.rh === "held") {
+                        fill = info?.rhPedalSustained || dimRh ? "#f0fdfa" : "#ccfbf1";
+                      } else if (info?.lh === "active") {
+                        fill = dimLh ? "#e0e7ff" : "#a5b4fc";
+                      } else if (info?.lh === "held") {
+                        fill = info?.lhPedalSustained || dimLh ? "#eef2ff" : "#e0e7ff";
+                      } else if (isAudition) {
+                        fill = "#fde68a";
+                      }
+
+                      const hasPressed = Boolean(info || isAudition || isWrong || isHit);
+                      const pressShift = isPressed || isWrong || isHit ? 2 : keyDepth(midi) * 0.2;
+
+                      return (
+                        <g
+                          key={midi}
+                          data-testid={`piano-key-${midi}`}
+                          data-midi={midi}
+                          data-key-rh={info?.rh}
+                          data-key-lh={info?.lh}
+                          data-pedal-sustained={isPedalSustained ? "true" : undefined}
+                          data-wrong-note={isWrong ? "true" : undefined}
+                          data-hit-note={isHit ? "true" : undefined}
+                          data-accompaniment-dimmed={isAccompanimentOnly ? "true" : undefined}
+                          data-key-pressed={isPressed ? "true" : undefined}
+                          onMouseDown={() => handleKeyPointerDown(midi)}
+                          onMouseUp={() => handleKeyPointerUp(midi)}
+                          onMouseLeave={() => {
+                            if (pointerDownMidisRef.current.has(midi)) {
+                              handleKeyPointerUp(midi);
+                              pointerDownMidisRef.current.delete(midi);
+                            }
+                          }}
+                          onClick={() => handleKeyPress(midi)}
+                          className="cursor-pointer"
+                        >
+                          <rect
+                            x={x}
+                            y={KEYS_Y}
+                            width={WHITE_KEY_W}
+                            height={WHITE_KEY_H + pressShift}
+                            fill={fill}
+                            stroke={isWrong ? "#991b1b" : info?.isRepairedAnchor ? "#dc2626" : "#94a3b8"}
+                            strokeWidth={isWrong || info?.isRepairedAnchor ? 1.8 : 0.9}
+                            strokeDasharray={
+                              isPedalOnly && !isWrong && !info?.isRepairedAnchor ? "3,2" : undefined
+                            }
+                            rx={2}
+                          />
+                          {hasPressed && (
+                            <rect
+                              x={x + 1}
+                              y={KEYS_Y + WHITE_KEY_H - 4}
+                              width={WHITE_KEY_W - 2}
+                              height={5}
+                              fill={
+                                isWrong
+                                  ? "#991b1b"
+                                  : isHit
+                                    ? "#15803d"
+                                    : info?.rh
+                                      ? "#0f766e"
+                                      : info?.lh
+                                        ? "#4338ca"
+                                        : "#d97706"
+                              }
+                              opacity={isAccompanimentOnly ? 0.3 : isPedalOnly ? 0.45 : 0.75}
+                            />
+                          )}
+                          {(() => {
+                            const badge =
+                              midi === 21 || midi === 23 || midi === 108
+                                ? commandKeyBadges?.[midi]
+                                : undefined;
+                            if (!badge) return null;
+                            const badgeY = KEYS_Y + BLACK_KEY_H + 8;
+                            return (
+                              <g
+                                data-testid={`piano-command-badge-${midi}`}
+                                data-command-disabled={badge.disabled ? "true" : "false"}
+                                opacity={badge.disabled ? 0.55 : 1}
+                              >
+                                {badge.title && <title>{badge.title}</title>}
+                                <rect
+                                  x={x + 1.5}
+                                  y={badgeY}
+                                  width={WHITE_KEY_W - 3}
+                                  height={15}
+                                  rx={3}
+                                  fill={badge.disabled ? "#e2e8f0" : "#0f766e"}
+                                />
+                                <text
+                                  x={x + WHITE_KEY_W / 2}
+                                  y={badgeY + 10.5}
+                                  textAnchor="middle"
+                                  fontSize={6.5}
+                                  fontWeight={700}
+                                  fill={badge.disabled ? "#475569" : "#ffffff"}
+                                >
+                                  {badge.label}
+                                </text>
+                              </g>
+                            );
+                          })()}
+                        </g>
+                      );
+                    })}
+                  </g>
+
+                  {/* 36 Black Keys */}
+                  <g data-layer="black-keys">
+                    {keysLayout.blacks.map(({ midi, x }) => {
+                      if (!inRange(x + BLACK_KEY_W / 2)) return null;
+                      const info = scaffoldingHideTargets
+                        ? undefined
+                        : displayFrame.activeKeyHighlights.get(midi);
+                      const isPressed = Boolean(pressedMidis?.has(midi));
+                      const isAudition = auditionMidi === midi || isPressed;
+                      const isWrong = wrongMidis?.has(midi) ?? false;
+                      const isHit = scaffoldingHideTargets ? false : (hitMidis?.has(midi) ?? false);
+                      const isAccompanimentOnly = Boolean(
+                        (dimLh && info?.lh && !info?.rh) || (dimRh && info?.rh && !info?.lh)
+                      );
+                      const isBoth = Boolean(info?.rh && info?.lh);
+                      const isPedalSustained = Boolean(info?.lhPedalSustained || info?.rhPedalSustained);
+                      const isPedalOnly = Boolean(
+                        !isBoth &&
+                          ((info?.rh === "held" && info?.rhPedalSustained) ||
+                            (info?.lh === "held" && info?.lhPedalSustained))
+                      );
+                      let fill = "url(#key-black)";
+                      if (isWrong) {
+                        fill = "#dc2626";
+                      } else if (isHit) {
+                        fill = "#16a34a";
+                      } else if (isPressed) {
+                        fill = scaffoldingHideTargets ? "#475569" : "#f59e0b";
+                      } else if (isBoth) {
+                        fill = "url(#piano-dual-overlap)";
+                      } else if (info?.rh === "active") {
+                        fill = dimRh ? "#5eead4" : "#0d9488";
+                      } else if (info?.rh === "held") {
+                        fill = dimRh ? "#99f6e4" : "#115e59";
+                      } else if (info?.lh === "active") {
+                        fill = dimLh ? "#a5b4fc" : "#4f46e5";
+                      } else if (info?.lh === "held") {
+                        fill = dimLh ? "#c7d2fe" : info?.lhPedalSustained ? "#4338ca" : "#3730a3";
+                      } else if (isAudition) {
+                        fill = "#d97706";
+                      }
+
+                      return (
+                        <g
+                          key={midi}
+                          data-testid={`piano-key-${midi}`}
+                          data-midi={midi}
+                          data-key-rh={info?.rh}
+                          data-key-lh={info?.lh}
+                          data-pedal-sustained={isPedalSustained ? "true" : undefined}
+                          data-wrong-note={isWrong ? "true" : undefined}
+                          data-hit-note={isHit ? "true" : undefined}
+                          data-accompaniment-dimmed={isAccompanimentOnly ? "true" : undefined}
+                          data-key-pressed={isPressed ? "true" : undefined}
+                          onMouseDown={() => handleKeyPointerDown(midi)}
+                          onMouseUp={() => handleKeyPointerUp(midi)}
+                          onMouseLeave={() => {
+                            if (pointerDownMidisRef.current.has(midi)) {
+                              handleKeyPointerUp(midi);
+                              pointerDownMidisRef.current.delete(midi);
+                            }
+                          }}
+                          onClick={() => handleKeyPress(midi)}
+                          className="cursor-pointer"
+                        >
+                          <rect
+                            x={x}
+                            y={KEYS_Y}
+                            width={BLACK_KEY_W}
+                            height={
+                              BLACK_KEY_H + (isPressed || isWrong || isHit ? 2 : keyDepth(midi) * 0.25)
+                            }
+                            rx={2}
+                            fill={fill}
+                            stroke={isWrong ? "#991b1b" : info?.isRepairedAnchor ? "#f87171" : "#334155"}
+                            strokeWidth={isWrong || info?.isRepairedAnchor ? 1.5 : 0.8}
+                            strokeDasharray={
+                              isPedalOnly && !isWrong && !info?.isRepairedAnchor ? "2,1.5" : undefined
+                            }
+                          />
+                          <path
+                            d={`M${x + 2} ${KEYS_Y + 3}v${BLACK_KEY_H - 9}h${BLACK_KEY_W - 4}`}
+                            fill="none"
+                            stroke="white"
+                            opacity=".19"
+                            strokeWidth=".85"
+                            pointerEvents="none"
+                          />
+                          {midi === 22 && commandKeyBadges?.[22] && (
+                            <g
+                              data-testid="piano-command-badge-22"
+                              data-command-disabled={commandKeyBadges[22].disabled ? "true" : "false"}
+                              opacity={commandKeyBadges[22].disabled ? 0.55 : 1}
+                            >
+                              {commandKeyBadges[22].title && <title>{commandKeyBadges[22].title}</title>}
+                              <rect
+                                x={x + 0.5}
+                                y={KEYS_Y + 6}
+                                width={BLACK_KEY_W - 1}
+                                height={14}
+                                rx={2}
+                                fill={commandKeyBadges[22].disabled ? "#64748b" : "#0f766e"}
+                              />
+                              <text
+                                x={x + BLACK_KEY_W / 2}
+                                y={KEYS_Y + 15.5}
+                                textAnchor="middle"
+                                fontSize={5.5}
+                                fontWeight={700}
+                                fill="#ffffff"
+                              >
+                                {commandKeyBadges[22].label}
+                              </text>
+                            </g>
+                          )}
+                        </g>
+                      );
+                    })}
+                  </g>
+
+                  {!scaffoldingHideTargets && (
+                    <g data-layer="hand-posture-simulation" opacity={0.46} pointerEvents="none">
+                      {physical &&
+                        [displayFrame.lh, displayFrame.rh]
+                          .filter((p) => {
+                            if (rows === 1) return true;
+                            const x = physical.world.hands[p.hand].wrist.x * PIANO_MM_TO_PX;
+                            return x >= left - 140 && x <= left + bandWidth + 140;
+                          })
+                          .map((p) => (
+                            <HandOverlay
+                              key={p.hand}
+                              posture={p}
+                              rig={physical.world.hands[p.hand]}
+                              dimmed={dim[p.hand]}
+                              skin={skin}
+                              zoom={enlarged}
+                              visible={!physical.check.hiddenHands.has(p.hand) && !p.isResting}
+                            />
+                          ))}
+                    </g>
+                  )}
+                  <g pointerEvents="none" fontSize={8} fill="#42556a" textAnchor="middle">
+                    {keysLayout.whites.map(
+                      ({ midi, x, label }) =>
+                        label &&
+                        (scaffoldingHideTargets || !displayFrame.activeKeyHighlights.has(midi)) && (
+                          <text key={midi} x={x + WHITE_KEY_W / 2} y={KEYS_Y + WHITE_KEY_H - 6}>
+                            {label}
+                          </text>
+                        )
+                    )}
+                  </g>
+                  {showUpcomingPreview && <UpcomingMarkers frame={displayFrame} dim={dim} />}
+                  {!scaffoldingHideTargets && <FingerLabels badges={badges} dim={dim} />}
+
+                  {/* Bridge Window Before/After HandPosition Markers */}
+                  {bridgeHandPreview && !scaffoldingHideTargets && (
+                    <g data-layer="bridge-hand-preview">
+                      {(
+                        [
+                          {
+                            side: "before",
+                            hand: "RH",
+                            span: bridgeHandPreview.beforeRange.rh,
+                            color: "#94a3b8",
+                            y: KEYS_Y - 12,
+                          },
+                          {
+                            side: "after",
+                            hand: "RH",
+                            span: bridgeHandPreview.afterRange.rh,
+                            color: "#0d9488",
+                            y: KEYS_Y - 6,
+                          },
+                          {
+                            side: "before",
+                            hand: "LH",
+                            span: bridgeHandPreview.beforeRange.lh,
+                            color: "#a5b4fc",
+                            y: KEYS_Y - 12,
+                          },
+                          {
+                            side: "after",
+                            hand: "LH",
+                            span: bridgeHandPreview.afterRange.lh,
+                            color: "#4338ca",
+                            y: KEYS_Y - 6,
+                          },
+                        ] as const
+                      ).map(({ side, hand, span, color, y }) => {
+                        if (!span) return null;
+                        const x1 = (midiToWhiteUnitX(span.thumbMidi) - 0.45) * WHITE_KEY_W;
+                        const x2 = (midiToWhiteUnitX(span.pinkyMidi) + 0.45) * WHITE_KEY_W;
+                        const w = Math.max(WHITE_KEY_W, x2 - x1);
+                        return (
+                          <g
+                            key={`${side}-${hand}`}
+                            data-testid={`bridge-preview-${side}-marker`}
+                            data-hand={hand}
+                          >
+                            <rect
+                              x={x1}
+                              y={y}
+                              width={w}
+                              height={4}
+                              rx={2}
+                              fill={color}
+                              opacity={side === "before" ? 0.65 : 0.95}
+                            />
+                          </g>
+                        );
+                      })}
+                    </g>
+                  )}
+                </svg>
+              );
+            })}
+          </svg>
+        </div>
+        {!scaffoldingHideTargets && badges.length > 0 && (
+          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 py-0.5 text-[11px] text-slate-600">
+            {(["LH", "RH"] as const).map((hand) => {
+              const entries = badges.filter((b) => b.hand === hand);
+              if (!entries.length) return null;
+              return (
+                <span key={hand} className={hand === "LH" ? "text-indigo-700" : "text-teal-800"}>
+                  {hand === "LH" ? "左手" : "右手"}{entries[0].targetOnly ? "目标" : ""}{"　"}
+                  {entries
+                    .map((b) => `${midiToPitchLabel(b.midi)} · ${b.finger} 指${b.held ? "保持" : ""}`)
+                    .join("　")}
+                </span>
+              );
+            })}
+            <span className="hidden text-slate-500 md:inline">
+              实心新按　双圈保持{showUpcomingPreview ? "　上沿预告下一步" : ""}
+              {badges.some((b) => b.targetOnly) && <span className="text-amber-800">　虚线为谱面目标</span>}
+            </span>
+          </div>
+        )}
       </div>
     </section>
   );

@@ -16,6 +16,7 @@ import { getMaxSpan, getSpanScale, toHandFramePos } from "./keyboard";
 import { analyzeScoreRepairSuggestions } from "./scoreRepair";
 import {
   advanceBeamLayer,
+  completeReleases,
   derivePositionsAndCues,
   prepareSegmentBeamContext,
   recordSliceEarlyReleases,
@@ -28,6 +29,7 @@ const LOCAL_MEASURE_RADIUS = 16;
 export interface LocalResolveInput {
   onsetSlices: OnsetSlice[];
   priorFingerByNoteUid: Record<string, Finger>;
+  priorReleases?: SolveResult["earlyReleasesByNoteUid"];
   targetNoteUid: string;
   override: AnchorOverride | null;
   anchors: Record<string, AnchorOverride>;
@@ -230,7 +232,7 @@ function solveWindowWithConvergence(
   const lastLayer = layers[convergedEndLocal];
   let bestIdx = 0;
   for (let i = 1; i < lastLayer.length; i++) {
-    if (lastLayer[i].totalCost < lastLayer[bestIdx].totalCost) {
+    if (lastLayer[i].losses === lastLayer[bestIdx].losses && lastLayer[i].totalCost < lastLayer[bestIdx].totalCost) {
       bestIdx = i;
     }
   }
@@ -277,12 +279,14 @@ export function localResolveFingering(input: LocalResolveInput): SolveResult {
     s.notes.some((n) => n.noteUid === input.targetNoteUid)
   );
 
+  const earlyReleasesByNoteUid: Record<string, HeldNoteRelease> = { ...input.priorReleases };
   if (!targetSlice) {
+    completeReleases(input.onsetSlices, fingerByNoteUid, profile, earlyReleasesByNoteUid);
     const { handPositions, transitionCues } = derivePositionsAndCues(
       input.onsetSlices,
       fingerByNoteUid,
       profile,
-      new Set<string>()
+      new Set<string>(), ignoreExistingFingerings, earlyReleasesByNoteUid
     );
     const warnings = transitionCues.filter((c) => c.severity === "warn" || c.severity === "danger");
     const repairSuggestions = analyzeScoreRepairSuggestions(input.onsetSlices, profile);
@@ -292,6 +296,7 @@ export function localResolveFingering(input: LocalResolveInput): SolveResult {
       transitionCues,
       warnings,
       repairedAnchorUids: [],
+      earlyReleasesByNoteUid,
       solveTimeMs: (typeof performance !== "undefined" ? performance.now() : Date.now()) - start,
       repairSuggestions,
     };
@@ -299,7 +304,15 @@ export function localResolveFingering(input: LocalResolveInput): SolveResult {
 
   let anchorConflictSliceIds = new Set<string>();
   const repairedAnchorUids: string[] = [];
-  const earlyReleasesByNoteUid: Record<string, HeldNoteRelease> = {};
+  // Invalidate releases in the edited phrase, including an incoming tied bass.
+  for (const slice of input.onsetSlices) {
+    if (slice.hand !== targetSlice.hand || slice.phraseId !== targetSlice.phraseId) continue;
+    for (const n of slice.notes) delete earlyReleasesByNoteUid[n.noteUid];
+    for (const h of slice.heldNotes) {
+      if (earlyReleasesByNoteUid[h.noteUid]?.releaseSec === slice.onsetSec)
+        delete earlyReleasesByNoteUid[h.noteUid];
+    }
+  }
 
   if (input.override !== null && input.override.mode === "pinOnly") {
     const handSlices = input.onsetSlices.filter((s) => s.hand === targetSlice.hand);
@@ -427,12 +440,14 @@ export function localResolveFingering(input: LocalResolveInput): SolveResult {
     input.removedRawAnchorUids ?? [],
     ignoreExistingFingerings
   );
+  completeReleases(effectiveSlices, fingerByNoteUid, profile, earlyReleasesByNoteUid);
   const { handPositions, transitionCues } = derivePositionsAndCues(
     effectiveSlices,
     fingerByNoteUid,
     profile,
     anchorConflictSliceIds,
-    ignoreExistingFingerings
+    ignoreExistingFingerings,
+    earlyReleasesByNoteUid
   );
   const warnings = transitionCues.filter((c) => c.severity === "warn" || c.severity === "danger");
   const repairSuggestions = analyzeScoreRepairSuggestions(effectiveSlices, profile);

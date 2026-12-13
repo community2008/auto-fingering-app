@@ -43,6 +43,7 @@ export interface NoteEvent {
   isTieStop: boolean;
   isTieStart: boolean;
   isArpeggiated?: boolean;
+  arpeggioDirection?: "up" | "down";
   tieChainRootUid?: string;
   anchorFinger?: Finger;
   anchorExitFinger?: Finger;

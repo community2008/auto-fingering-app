@@ -35,6 +35,7 @@ export function handleWorkerRequest(
             onsetSlices: req.onsetSlices,
             profile: req.profile,
             priorFingerByNoteUid: req.priorFingerByNoteUid,
+            priorReleases: req.priorReleases,
             targetNoteUid: req.targetNoteUid,
             override: req.override,
             anchors: req.anchors,

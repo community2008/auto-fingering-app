@@ -7,7 +7,9 @@ import {
   type OnsetSlice,
 } from "../domain/types";
 import {
+  contactInsetMm,
   evaluateHandKinematics2D,
+  REAL_WHITE_KEY_WIDTH_MM,
   type KinematicContact,
 } from "./handKinematics";
 import {
@@ -23,7 +25,6 @@ import { DEFAULT_COST_WEIGHTS, type CostWeights } from "./weights";
 export const IMPOSSIBLE_COST = 1e6;
 
 const ALL_FINGERS: Finger[] = [1, 2, 3, 4, 5];
-const EMPTY_HELD_FINGERS = new Map<Finger, number>();
 
 function generateMonotonicTuples(
   count: number,
@@ -112,57 +113,10 @@ function buildOuterPriorityChordTuple(count: number): Finger[] {
   return tuple;
 }
 
-function isBlockChordSlice(slice: OnsetSlice): boolean {
-  if (slice.notes.length < 3) return false;
-  const firstDur = slice.notes[0].durationTick;
-  return slice.notes.every((n) => n.durationTick === firstDur);
-}
-
-/**
- * Selects optimal chord fingering candidates (3+ notes) based on vertical chord
- * ergonomics. Returns a single fixed shape when no held notes are active, or
- * up to Top-3 diverse shapes (including best thumb-free and pinky-free alternatives)
- * when cross-slice held notes are present so DP/A* can avoid finger stealing.
- */
-function selectOptimalChordTuples(
-  slice: OnsetSlice,
-  candidates: Finger[][],
-  profile: HandSpanProfile
-): Finger[][] {
-  if (candidates.length <= 1) return candidates;
-  const scored = candidates.map((tuple) => ({
-    tuple,
-    cost: computeVerticalCost(slice, tuple, EMPTY_HELD_FINGERS, profile).cost,
-  }));
-  scored.sort((a, b) => a.cost - b.cost);
-
-  if (slice.heldNotes.length === 0) {
-    return [scored[0].tuple];
-  }
-
-  const selected: Finger[][] = [scored[0].tuple];
-  const addFirstMatching = (pred: (t: Finger[]) => boolean): void => {
-    const found = scored.find(
-      (item) => !selected.includes(item.tuple) && pred(item.tuple)
-    );
-    if (found) selected.push(found.tuple);
-  };
-
-  addFirstMatching((t) => !t.includes(1));
-  addFirstMatching((t) => !t.includes(5));
-  for (const item of scored) {
-    if (selected.length >= 3) break;
-    if (!selected.includes(item.tuple)) {
-      selected.push(item.tuple);
-    }
-  }
-  return selected;
-}
-
 /**
  * Returns candidate finger tuples aligned to `slice.notes` (which are sorted by
  * midi ascending). In LH frame, fingers run descending (thumb=1 on highest note).
- * Chords (3+ notes) use a fixed optimal fingering unless constrained by user anchors.
+ * Keep all ordered shapes until both neighbouring transitions and actual held fingers are known.
  * Minimally drops conflicting anchors when simultaneous anchors cannot be satisfied.
  */
 export function generateSliceCandidates(
@@ -213,15 +167,7 @@ export function generateSliceCandidates(
   };
 
   const allCandidates = baseTuples.map(toSliceOrder);
-  const isChord = isBlockChordSlice(slice);
-  if (ignoreAnchors) {
-    return {
-      candidates: isChord
-        ? selectOptimalChordTuples(slice, allCandidates, profile)
-        : allCandidates,
-      hadAnchorConflict: false,
-    };
-  }
+  if (ignoreAnchors) return { candidates: allCandidates, hadAnchorConflict: false };
 
   const anchoredIndices: number[] = [];
   for (let i = 0; i < notes.length; i++) {
@@ -233,9 +179,7 @@ export function generateSliceCandidates(
 
   if (anchoredIndices.length === 0) {
     return {
-      candidates: isChord
-        ? selectOptimalChordTuples(slice, allCandidates, profile)
-        : allCandidates,
+      candidates: allCandidates,
       hadAnchorConflict: false,
     };
   }
@@ -747,7 +691,7 @@ function evaluateDirectedNoteTransition(
   dt: number,
   profile: HandSpanProfile,
   weights: CostWeights,
-  allowSamePitchBonus: boolean,
+  monoPair: boolean,
   skipAirborneSameFinger = false
 ): {
   cost: number;
@@ -785,7 +729,7 @@ function evaluateDirectedNoteTransition(
     return { cost, isThumbUnder, isCrossOver, hasWideStretch, hasUnreachableSpan };
   }
 
-  if (allowSamePitchBonus && prevMidi === currMidi) {
+  if (monoPair && prevMidi === currMidi) {
     // Slow repeated note prefers staying on the same finger unless fast repeat calls for alternation
     if (dt >= hw.sameKeyRepeatFastThreshold) {
       cost += hw.sameKeyNewFingerSlowPenalty;
@@ -829,7 +773,13 @@ function evaluateDirectedNoteTransition(
     // Same-direction stretch check (covers octave-scale spans without a 5.5 blind spot)
     const maxSpan = getMaxSpan(prevFinger, currFinger, scale);
     const comfortSpan = getComfortSpan(prevFinger, currFinger, scale);
-    if (absD > maxSpan + 1e-6 && dt < 0.2) {
+    // Two successive single notes can use the near edges of their keys
+    // when sharing a wrist position. Do not relax simultaneous spans.
+    const width = absD * REAL_WHITE_KEY_WIDTH_MM;
+    const inset = monoPair && dt <= 0.16 && Math.abs(currMidi - prevMidi) <= 12
+      ? contactInsetMm(prevMidi, width, scale) + contactInsetMm(currMidi, width, scale)
+      : 0;
+    if (absD - inset / REAL_WHITE_KEY_WIDTH_MM > maxSpan + 1e-6 && dt < 0.2) {
       cost += hw.fastOverSpanBase + (absD - maxSpan) * hw.fastOverSpanSlope;
       hasUnreachableSpan = true;
     } else if (absD >= comfortSpan * weights.vertical.wideStretchThreshold - 1e-6 && dt < 0.4) {

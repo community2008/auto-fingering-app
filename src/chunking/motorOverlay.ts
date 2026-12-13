@@ -309,30 +309,26 @@ function fillWindowSlices(
   if (after2) out.push(after2);
 }
 
-function computeChunkJunctions(
-  staticResult: StaticChunkingResult,
-  scoreDoc: StaticScoreInput,
-  solveResult: SolveResult,
-  practiceMode: PracticeMode,
-  clusters: PassageCluster[],
-  rhSlicesByMeasure: OnsetSlice[][],
-  lhSlicesByMeasure: OnsetSlice[][],
-  options?: MotorOverlayOptions,
-): ChunkJunction[] {
-  const chunks = staticResult.motorChunks;
-  const M = scoreDoc.measureCount;
-  if (chunks.length < 2 || M <= 0) return [];
+// Changing practice mode or updating observed junction risk leaves the
+// solution intact. Reuse its indices, never its mode-specific risk scores.
+// Full solves and local edits both publish a new SolveResult.
+const solutionIndices = new WeakMap<SolveResult, {
+  cuesBySliceId: Map<string, TransitionCue[]>;
+  hpStartSliceIds: Set<string>;
+  clusters?: {
+    staticResult: StaticChunkingResult;
+    scoreDoc: StaticScoreInput;
+    byMode: Map<PracticeMode, PassageCluster[]>;
+  };
+}>();
 
-  const compactStepTicks = buildCompactStepTicks(
-    scoreDoc.onsetSlices,
-    scoreDoc.noteEvents,
-    practiceMode,
-  );
+function indexSolution(solveResult: SolveResult) {
+  const cached = solutionIndices.get(solveResult);
+  if (cached) return cached;
 
   const cuesBySliceId = new Map<string, TransitionCue[]>();
   for (let i = 0; i < solveResult.transitionCues.length; i++) {
     const cue = solveResult.transitionCues[i];
-    if (!isTargetHand(cue.hand, practiceMode)) continue;
     let list = cuesBySliceId.get(cue.sliceId);
     if (!list) {
       list = [];
@@ -357,6 +353,32 @@ function computeChunkJunctions(
     }
     hpStartSliceIds.add(hp.startSliceId);
   }
+
+  solutionIndices.set(solveResult, { cuesBySliceId, hpStartSliceIds });
+  return solutionIndices.get(solveResult)!;
+}
+
+function computeChunkJunctions(
+  staticResult: StaticChunkingResult,
+  scoreDoc: StaticScoreInput,
+  solveResult: SolveResult,
+  practiceMode: PracticeMode,
+  clusters: PassageCluster[],
+  rhSlicesByMeasure: OnsetSlice[][],
+  lhSlicesByMeasure: OnsetSlice[][],
+  options?: MotorOverlayOptions,
+): ChunkJunction[] {
+  const chunks = staticResult.motorChunks;
+  const M = scoreDoc.measureCount;
+  if (chunks.length < 2 || M <= 0) return [];
+
+  const compactStepTicks = buildCompactStepTicks(
+    scoreDoc.onsetSlices,
+    scoreDoc.noteEvents,
+    practiceMode,
+  );
+
+  const { cuesBySliceId, hpStartSliceIds } = indexSolution(solveResult);
 
   const switchByMeasure = new Map<number, SwitchPoint[]>();
   for (let i = 0; i < clusters.length; i++) {
@@ -436,6 +458,7 @@ function computeChunkJunctions(
         const cues = cuesBySliceId.size > 0 ? cuesBySliceId.get(curr.sliceId) : undefined;
         if (cues) {
           for (let c = 0; c < cues.length; c++) {
+            if (!isTargetHand(cues[c].hand, practiceMode)) continue;
             const h = cueHazardScore(cues[c], dt);
             if (h > d1) d1 = h;
             if (cues[c].type === "unreachable-span" && !reasonTags.includes("unreachable-span")) {
@@ -481,7 +504,9 @@ function computeChunkJunctions(
 
         let physicalHeld = 0;
         for (let hIdx = 0; hIdx < curr.heldNotes.length; hIdx++) {
-          if (!curr.heldNotes[hIdx].pedalSustained) physicalHeld++;
+          const held = curr.heldNotes[hIdx];
+          const lift = solveResult.earlyReleasesByNoteUid?.[held.noteUid];
+          if (!held.pedalSustained && (!lift || lift.releaseSec > curr.onsetSec)) physicalHeld++;
         }
         if (physicalHeld > maxHeld) maxHeld = physicalHeld;
       }
@@ -714,14 +739,25 @@ export function analyzeMotorOverlay(
     ? buildSlicesByHandMeasure(scoreDoc.onsetSlices, scoreDoc.measureCount)
     : { rhSlicesByMeasure: [], lhSlicesByMeasure: [] };
 
-  const passageClusters = recomputeClusterMotorReuse(
-    staticResult.passageClusters,
-    scoreDoc,
-    solveResult,
-    practiceMode,
-    rhSlicesByMeasure,
-    lhSlicesByMeasure,
-  );
+  // Repeating a practice attempt changes empirical junction risk only.
+  // Recompare every note in a repeated passage on a new score or fingering.
+  const index = indexSolution(solveResult);
+  if (index.clusters?.staticResult !== staticResult || index.clusters.scoreDoc !== scoreDoc) {
+    index.clusters = { staticResult, scoreDoc, byMode: new Map() };
+  }
+  const byMode = index.clusters.byMode;
+  let passageClusters = byMode.get(practiceMode);
+  if (!passageClusters) {
+    passageClusters = recomputeClusterMotorReuse(
+      staticResult.passageClusters,
+      scoreDoc,
+      solveResult,
+      practiceMode,
+      rhSlicesByMeasure,
+      lhSlicesByMeasure,
+    );
+    byMode.set(practiceMode, passageClusters);
+  }
   const chunkJunctions = computeChunkJunctions(
     staticResult,
     scoreDoc,

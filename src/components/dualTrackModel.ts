@@ -288,7 +288,8 @@ function projectSingleHandTrack(
 
   if (activeSlice) {
     heldFingers = activeSlice.heldNotes
-      .filter((h) => !activeMidis.has(h.midi))
+      .filter((h) => !activeMidis.has(h.midi) && !h.pedalSustained &&
+        !((solveResult.earlyReleasesByNoteUid?.[h.noteUid]?.releaseSec ?? Infinity) <= selectedSlice.onsetSec))
       .map((h) => ({
         noteUid: h.noteUid,
         midi: h.midi,
@@ -299,7 +300,8 @@ function projectSingleHandTrack(
     for (const ev of scoreDoc.noteEvents) {
       if (ev.hand !== hand || ev.isTieStop || ev.isGrace || ev.durationTick <= 0) continue;
       const endTick = chainEndByRoot.get(ev.noteUid) ?? ev.onsetTick + ev.durationTick;
-      if (ev.onsetTick < selectedSlice.onsetTick && endTick > selectedSlice.onsetTick) {
+      if (ev.onsetTick < selectedSlice.onsetTick && endTick > selectedSlice.onsetTick &&
+          (solveResult.earlyReleasesByNoteUid?.[ev.noteUid]?.releaseSec ?? Infinity) > selectedSlice.onsetSec) {
         heldFingers.push({
           noteUid: ev.noteUid,
           midi: ev.midi,

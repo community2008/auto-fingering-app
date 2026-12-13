@@ -1,0 +1,139 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>续练卡片 · 交互原型</title>
+<style>
+  * { box-sizing: border-box }
+  body { margin: 0; background: #f4f6f3; color: #20342e; font: 16px/1.65 system-ui, sans-serif }
+  main { max-width: 640px; margin: clamp(32px, 12vh, 120px) auto; padding: 0 20px }
+  header, footer { color: #4d625a; font-size: 14px }
+  article { margin: 12px 0; padding: clamp(20px, 5vw, 38px); border: 1px solid #cfdbd4; border-radius: 16px; background: white }
+  h1 { margin: 6px 0; font-size: clamp(24px, 5vw, 32px); line-height: 1.35 }
+  p { margin: 12px 0 24px }
+  .actions { display: flex; flex-wrap: wrap; gap: 10px }
+  button, select { padding: 10px 14px; border: 1px solid #a3b4ab; border-radius: 8px; background: white; color: inherit; font: inherit; cursor: pointer }
+  .primary { background: #17654f; border-color: #17654f; color: white }
+  button:focus-visible, select:focus-visible { outline: 3px solid #b47714; outline-offset: 3px }
+  footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px }
+  footer select { padding: 5px 8px; font-size: 14px }
+  .chooser { display: grid; gap: 8px; margin: 20px 0 }
+  .chooser button { text-align: left }
+  [hidden] { display: none !important }
+</style>
+<main>
+  <header>练琴工作台 ／ 示范曲《晚风》</header>
+  <article>
+    <h1 id="title" tabindex="-1">接着练《晚风》</h1>
+    <p id="detail"></p>
+    <div id="choices" class="chooser" hidden></div>
+    <div class="actions">
+      <button id="start" class="primary" type="button"></button>
+      <button id="other" type="button"></button>
+    </div>
+  </article>
+  <footer>
+    <label for="scenario">原型场景</label>
+    <select id="scenario">
+      <option value="return">两遍在同一小节漏音</option>
+      <option value="saved">已指定下次弹副歌</option>
+      <option value="slow">只放慢过一次</option>
+      <option value="new">第一次打开</option>
+      <option value="interrupted">上次中途离开</option>
+      <option value="unknown">上次位置不确定</option>
+    </select>
+    <span>模拟记录 · 无需连接 MIDI</span>
+  </footer>
+</main>
+<script>
+  const sections = [
+    { name: '前奏', measure: 1 },
+    { name: '主歌', measure: 9 },
+    { name: '换手前一句', measure: 16 },
+    { name: '副歌', measure: 25 }
+  ];
+  // Each entry describes one separate pass in this simulated practice history.
+  const repeatedMisses = [{ missedAt: 17 }, { missedAt: 17 }];
+  const scenarios = {
+    return: { passes: repeatedMisses, last: 25 },
+    saved: { passes: repeatedMisses, last: 25, next: 25 },
+    slow: { passes: [{ slowedAt: 17 }], last: 17 },
+    new: { passes: [] },
+    interrupted: { passes: [], last: 25 },
+    unknown: { passes: [{}] }
+  };
+  const title = document.querySelector('#title');
+  const detail = document.querySelector('#detail');
+  const start = document.querySelector('#start');
+  const other = document.querySelector('#other');
+  const choices = document.querySelector('#choices');
+  const scenario = document.querySelector('#scenario');
+  let selectedMeasure = 16;
+  let nextMeasure;
+
+  function show(titleText, description, primaryText, primaryAction, secondaryText, secondaryAction) {
+    title.textContent = titleText;
+    detail.textContent = description;
+    choices.hidden = true;
+    start.hidden = !primaryText;
+    start.textContent = primaryText;
+    start.onclick = primaryAction;
+    other.hidden = false;
+    other.textContent = secondaryText;
+    other.onclick = secondaryAction;
+  }
+
+  function showHome() {
+    const record = scenarios[scenario.value];
+    const saved = nextMeasure ?? record.next;
+    const [first, second] = record.passes.slice(-2);
+    let measure = record.last;
+    let description = '上次练到第 ' + measure + ' 小节。';
+    if (saved != null) {
+      measure = saved;
+      description = '你上次选了从第 ' + saved + ' 小节开始。';
+    } else if (first?.missedAt != null && first.missedAt === second?.missedAt) {
+      measure = Math.max(1, first.missedAt - 1);
+      description = '最近两遍在第 ' + first.missedAt + ' 小节都有漏音。可以从前一小节弹进去。';
+    }
+    if (measure == null) {
+      const prompt = scenario.value === 'new' ? '第一次练这首曲子。' : '上次的练习位置没有记清。';
+      chooseSection(prompt + '点选今天想弹的段落。');
+      return;
+    }
+    show('接着练《晚风》', description, '从第 ' + measure + ' 小节开始',
+      () => begin(measure), '今天弹别处', () => chooseSection());
+  }
+
+  function chooseSection(prompt) {
+    show('今天想弹哪一段？', prompt ?? '点选段落即可从那里开始。', '', null, '返回续练卡片', showHome);
+    other.hidden = Boolean(prompt);
+    choices.hidden = false;
+  }
+
+  function begin(measure) {
+    selectedMeasure = measure;
+    const section = sections.find(item => item.measure === measure);
+    show('练习起点 · 第 ' + measure + ' 小节', section ? '《晚风》 · ' + section.name : '《晚风》',
+      '结束这次练习', finish, '换一段', () => chooseSection());
+  }
+
+  function finish() {
+    show('本次试用结束', '这次选择的练习起点是第 ' + selectedMeasure + ' 小节。',
+      '下次从这里开始', () => { nextMeasure = selectedMeasure; showHome(); }, '返回续练卡片', showHome);
+  }
+
+  for (const section of sections) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = section.name + '　·　第 ' + section.measure + ' 小节';
+    button.onclick = () => begin(section.measure);
+    choices.append(button);
+  }
+  document.querySelector('article').addEventListener('click', event => {
+    if (event.target.closest('button')) title.focus();
+  });
+  scenario.onchange = () => { nextMeasure = undefined; showHome(); };
+  showHome();
+</script>
+</html>

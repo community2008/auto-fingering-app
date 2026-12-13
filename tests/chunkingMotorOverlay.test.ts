@@ -322,7 +322,13 @@ describe("chunking synchronous motor overlay (< 2 ms)", () => {
     const overlay = analyzeMotorOverlay(staticRes, input, solveWithUnreachable, "rh-only");
     const j4 = overlay.chunkJunctions.find((j) => j.measureIndex === 4)!;
     expect(j4.dimensions.d1TransitionHazard).toBe(1.0);
-    expect(j4.dimensions.d4HeldFingerLoad).toBeGreaterThan(0);
+    // The ninth forces C4 to lift. Only a genuinely held C4 adds load.
+    expect(j4.dimensions.d4HeldFingerLoad).toBe(0);
+    const held = analyzeMotorOverlay(staticRes, input, {
+      ...solveWithUnreachable, earlyReleasesByNoteUid: {},
+    }, "rh-only");
+    expect(held.chunkJunctions.find(j => j.measureIndex === 4)!.dimensions.d4HeldFingerLoad)
+      .toBeGreaterThan(0);
     expect(j4.priorRisk).toBeGreaterThanOrEqual(0.75);
 
     const lowRiskJ = overlay.chunkJunctions.find((j) => j.measureIndex !== 4) ?? j4;

@@ -35,6 +35,7 @@ export interface LocalResolveClientInput {
   onsetSlices: OnsetSlice[];
   profile: HandSpanProfile;
   priorFingerByNoteUid: Record<string, Finger>;
+  priorReleases?: SolveResult["earlyReleasesByNoteUid"];
   targetNoteUid: string;
   override: AnchorOverride | null;
   anchors: Record<string, AnchorOverride>;
@@ -179,6 +180,7 @@ export function createSolverClient(
           onsetSlices: input.onsetSlices,
           profile: input.profile,
           priorFingerByNoteUid: input.priorFingerByNoteUid,
+          priorReleases: input.priorReleases,
           targetNoteUid: input.targetNoteUid,
           override: input.override,
           anchors: input.anchors,

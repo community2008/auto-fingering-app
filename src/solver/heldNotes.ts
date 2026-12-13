@@ -1,6 +1,5 @@
 import type { HandSpanProfile, OnsetSlice } from "../domain/types";
 import { MAX_OCTAVE_SPAN, getMaxSpan, getSpanScale, keyPos } from "./keyboard";
-import { DEFAULT_COST_WEIGHTS } from "./weights";
 
 export const SHORT_ROLL_MAX_IOI_SEC = 0.08;
 
@@ -114,42 +113,11 @@ export function analyzeHandHeldNotes(
 ): HandHeldAnalysis {
   const scale = getSpanScale(profile);
   const maxOuterSpan = Math.min(getMaxSpan(1, 5, scale), MAX_OCTAVE_SPAN);
-  const wideThreshold = maxOuterSpan * DEFAULT_COST_WEIGHTS.vertical.wideStretchThreshold;
-
-  // Pass 1: Look ahead for held notes that eventually exceed max outer (1-5) reach
-  // against struck notes OR newer simultaneously held notes (joint envelope check)
-  const eventuallyUnreachableUids = new Set<string>();
   const boundsBySlice = handSlices.map((s) =>
     s.notes.length > 0 ? sliceNotePosBounds(s) : null
   );
 
-  for (let t = 0; t < handSlices.length; t++) {
-    const slice = handSlices[t];
-    const bounds = boundsBySlice[t];
-    if (slice.heldNotes.length === 0) continue;
-
-    const nonPedalNewestFirst = slice.heldNotes
-      .filter((h) => !h.pedalSustained)
-      .sort((a, b) => (b.onsetTick ?? 0) - (a.onsetTick ?? 0));
-
-    let envMin = bounds ? bounds.minPos : Infinity;
-    let envMax = bounds ? bounds.maxPos : -Infinity;
-
-    for (const h of nonPedalNewestFirst) {
-      const hPos = keyPos(h.midi);
-      const nextMin = Math.min(envMin, hPos);
-      const nextMax = Math.max(envMax, hPos);
-      const requiredOuterSpan = nextMin === Infinity ? 0 : nextMax - nextMin;
-      if (requiredOuterSpan > maxOuterSpan + 1e-6) {
-        eventuallyUnreachableUids.add(h.noteUid);
-      } else {
-        envMin = nextMin;
-        envMax = nextMax;
-      }
-    }
-  }
-
-  // Pass 2: Chronological monotonic release scan (once lifted, a held note is not re-pressed)
+  // A later leap need not shorten a note while its current span is playable.
   const releasedUids = new Set<string>();
   const activeHeldBySlice: OnsetSlice["heldNotes"][] = [];
   const releasedHeldBySlice: ReleasedHeldNote[][] = [];
@@ -199,19 +167,6 @@ export function analyzeHandHeldNotes(
           minOverSpan: requiredOuterSpan - maxOuterSpan,
         });
       } else if (releasedUids.has(h.noteUid)) {
-        releasedMap.set(h.noteUid, {
-          noteUid: h.noteUid,
-          midi: h.midi,
-          endTick: h.endTick,
-          onsetTick: h.onsetTick,
-          reason: "pre-release",
-          minOverSpan: 0,
-        });
-      } else if (
-        eventuallyUnreachableUids.has(h.noteUid) &&
-        requiredOuterSpan >= wideThreshold
-      ) {
-        releasedUids.add(h.noteUid);
         releasedMap.set(h.noteUid, {
           noteUid: h.noteUid,
           midi: h.midi,

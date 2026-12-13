@@ -608,7 +608,7 @@ describe("handPostureModel continuous 88-key kinematics", () => {
     }
   });
 
-  it("lifts pinky off unreachable held bass Bb2 at m.19 C4/D4 while keeping Bb2 pedal-highlighted, and renders data-pedal-sustained", () => {
+  it("lifts pinky off unreachable held bass Bb2 at m.19 C4/D4 without inventing pedal sustain", () => {
     const xml = `<?xml version="1.0" encoding="UTF-8"?>
 <score-partwise version="4.0">
   <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
@@ -645,8 +645,8 @@ describe("handPostureModel continuous 88-key kinematics", () => {
       );
       expect(frame.lh.fingers[5].targetMidi).toBeNull();
       expect(frame.lh.fingers[5].isHeld).toBe(false);
-      expect(frame.activeKeyHighlights.get(46)?.lh).toBe("held");
-      expect(frame.activeKeyHighlights.get(46)?.lhPedalSustained).toBe(true);
+      expect(frame.activeKeyHighlights.get(46)?.lh).toBeUndefined();
+      expect(frame.activeKeyHighlights.get(46)?.lhPedalSustained).toBeUndefined();
       expect(Math.abs(frame.lh.fingers[5].xUnit - frame.lh.fingers[1].xUnit)).toBeLessThanOrEqual(6.0);
     }
 
@@ -659,8 +659,8 @@ describe("handPostureModel continuous 88-key kinematics", () => {
     );
     const dom = new JSDOM(svgHtml);
     const bb2Key = dom.window.document.querySelector('[data-midi="46"]');
-    expect(bb2Key?.getAttribute("data-key-lh")).toBe("held");
-    expect(bb2Key?.getAttribute("data-pedal-sustained")).toBe("true");
+    expect(bb2Key?.getAttribute("data-key-lh")).toBeNull();
+    expect(bb2Key?.getAttribute("data-pedal-sustained")).toBeNull();
   });
 
   it("distributes idle fingers anatomically across playable held octaves instead of bunching near thumb", () => {
@@ -748,8 +748,8 @@ describe("handPostureModel continuous 88-key kinematics", () => {
         Math.max(...activeMidisHeld.map(keyPos)) - Math.min(...activeMidisHeld.map(keyPos));
       expect(span).toBeLessThanOrEqual(MAX_OCTAVE_SPAN + 1e-4);
     }
-    expect(frameHeld.activeKeyHighlights.get(40)?.lh).toBe("held");
-    expect(frameHeld.activeKeyHighlights.get(40)?.lhPedalSustained).toBe(true);
+    expect(frameHeld.activeKeyHighlights.get(40)?.lh).toBeUndefined();
+    expect(frameHeld.activeKeyHighlights.get(40)?.lhPedalSustained).toBeUndefined();
 
     // Case 2: Fast < 0.08s arpeggiated roll (E2 -> E3 -> Ab3, each 0.03125s at 240 BPM)
     const shortRollXml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -788,10 +788,10 @@ describe("handPostureModel continuous 88-key kinematics", () => {
     }
   });
 
-  it("lifts non-thumb inverted held notes to pedal highlight in hand posture while preserving thumb crossings", () => {
+  it("lifts non-thumb inverted held notes without pedal evidence while preserving thumb crossings", () => {
     const profileL = { preset: "L" as const, avoidThumbOnBlack: true, preferStablePosition: false };
 
-    // Case 1: Held E5 on finger 3 while B4 is manually pinned to finger 5 -> E5 must lift to pedal highlight
+    // Case 1: Held E5 on finger 3 while B4 is manually pinned to finger 5 -> E5 must lift
     const invXml = `<?xml version="1.0" encoding="UTF-8"?>
 <score-partwise version="4.0">
   <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
@@ -810,6 +810,8 @@ describe("handPostureModel continuous 88-key kinematics", () => {
     const invSolve = solveFingering(invDoc.onsetSlices, profileL);
     const e5Note = invDoc.noteEvents.find((n) => n.midi === 76)!;
     const b4Note = invDoc.noteEvents.find((n) => n.midi === 71)!;
+    // Manually edited legacy assignments have no solver release records.
+    delete invSolve.earlyReleasesByNoteUid;
     invSolve.fingerByNoteUid[e5Note.noteUid] = 3;
     invSolve.fingerByNoteUid[b4Note.noteUid] = 5;
 
@@ -817,8 +819,8 @@ describe("handPostureModel continuous 88-key kinematics", () => {
     const invFrame = projectDualHandPostureAtSlice(invDoc, invSolve, b4Slice.sliceId, profileL);
     expect(invFrame.rh.fingers[5].targetMidi).toBe(71);
     expect(invFrame.rh.fingers[3].targetMidi).toBeNull();
-    expect(invFrame.activeKeyHighlights.get(76)?.rh).toBe("held");
-    expect(invFrame.activeKeyHighlights.get(76)?.rhPedalSustained).toBe(true);
+    expect(invFrame.activeKeyHighlights.get(76)?.rh).toBeUndefined();
+    expect(invFrame.activeKeyHighlights.get(76)?.rhPedalSustained).toBeUndefined();
 
     // Case 2: Held E4 on finger 2 while thumb 1 plays F4 (short thumb-under crossing) -> both stay physically pressed
     const thumbXml = `<?xml version="1.0" encoding="UTF-8"?>
@@ -839,6 +841,7 @@ describe("handPostureModel continuous 88-key kinematics", () => {
     const thumbSolve = solveFingering(thumbDoc.onsetSlices, profileL);
     const e4Note = thumbDoc.noteEvents.find((n) => n.midi === 64)!;
     const f4Note = thumbDoc.noteEvents.find((n) => n.midi === 65)!;
+    delete thumbSolve.earlyReleasesByNoteUid;
     thumbSolve.fingerByNoteUid[e4Note.noteUid] = 2;
     thumbSolve.fingerByNoteUid[f4Note.noteUid] = 1;
 
@@ -1090,10 +1093,10 @@ describe("handPostureModel continuous 88-key kinematics", () => {
     // Same-slice pinOnly chord notes B4(1) and D5(5) must be preserved
     expect(frame.rh.fingers[1].targetMidi).toBe(71);
     expect(frame.rh.fingers[5].targetMidi).toBe(74);
-    // Conflicting prior-slice held G4(2) must be lifted to pedal sustain
+    // Conflicting prior-slice held G4(2) must be lifted
     expect(frame.rh.fingers[2].targetMidi).toBeNull();
-    expect(frame.activeKeyHighlights.get(67)?.rh).toBe("held");
-    expect(frame.activeKeyHighlights.get(67)?.rhPedalSustained).toBe(true);
+    expect(frame.activeKeyHighlights.get(67)?.rh).toBeUndefined();
+    expect(frame.activeKeyHighlights.get(67)?.rhPedalSustained).toBeUndefined();
   });
 
   it("scales rendered knuckle spacing, finger lengths, and idle clearances coherently with solver feasibility across S/M/L", () => {
@@ -1197,6 +1200,13 @@ describe("handPostureModel continuous 88-key kinematics", () => {
         reason: "roll",
       },
     };
+
+    const latePedal = { ...scoreDoc, pedalIntervals: [
+      { startTick: slice2.onsetTick + 1, endTick: slice2.onsetTick + 8, freshPress: true }
+    ] };
+    expect(projectDualHandPostureAtSlice(latePedal, solveWithRelease, slice2.sliceId)
+      .activeKeyHighlights.get(67)?.rhPedalSustained).toBeUndefined();
+    scoreDoc.pedalIntervals = [{ startTick: 0, endTick: slice2.onsetTick + scoreDoc.ticksPerQuarter, freshPress: true }];
 
     const discreteFrame = projectDualHandPostureAtSlice(
       scoreDoc,

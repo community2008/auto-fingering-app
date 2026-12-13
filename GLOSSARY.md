@@ -21,8 +21,20 @@ All newly struck Note Events for the same hand starting at the exact same musica
 _Avoid_: Chord group, beat cluster, vertical slice
 
 **Held Finger**:
-A Finger Assignment from an earlier Onset Slice that remains physically occupied while its Note Event or Tie Continuation sustains across subsequent Onset Slices, making that finger unavailable until released.
+A finger that continues to depress a key from an earlier **Onset Slice**, including through a **Tie Continuation**. Sound sustained by the pedal alone leaves the finger free.
 _Avoid_: Occupied finger, locked finger, sustain finger
+
+**Early Release**:
+Lifting a finger before the end of the written duration of a **Note Event**, including any **Tie Continuation**. The sound may continue under the pedal.
+_Avoid_: Shortened note, pedal hold, deleted note
+
+**Key Contact**:
+The interval from a finger depressing a key to that finger lifting off it. A change of finger on a held key ends one **Key Contact** and begins another without a new strike.
+_Avoid_: Sounding duration, note length
+
+**Pedal Sustain**:
+Sound that continues after **Key Contact** ends because the sustain pedal is down.
+_Avoid_: Held finger, extended key contact
 
 **Grace Note**:
 A zero-duration ornamental Note Event placed immediately before a main Onset Slice that requires its own Finger Assignment without advancing the musical beat timeline.
@@ -45,7 +57,7 @@ The five-key resting span `[thumbKey .. pinkyKey]` implied by a phrase's Finger 
 _Avoid_: Finger window, zone, keyboard box
 
 **Hand Posture**:
-The instantaneous physical pose of one hand at a given score moment—comprising palm/wrist center, five individual finger key positions, active key-strike depths, Held Finger anchors, and cross-over or thumb-under offsets—derived from Hand Position and Transition Cues.
+The position and orientation of the wrist, palm and each finger joint at a particular moment in the score, including which fingertips are in **Key Contact** and how far they depress the keys. A **Held Finger** can remain in contact as the rest of the hand moves.
 _Avoid_: Hand shape, fake hand, animation pose, hand shadow
 
 **Transition Cue**:
@@ -53,8 +65,16 @@ A visual indicator marking a technique change or reach warning between consecuti
 _Avoid_: Move hint, arrow warning
 
 **Hand Span Profile**:
-A user-selected physical reach preset (`S`, `M`, `L`) combined with preference flags that parameterize comfortable and maximum finger-pair distances in the solver.
+A pianist's reach preset (`S`, `M`, `L`) and playing preferences, including the **Comfortable Span** and **Maximum Span** of each finger pair.
 _Avoid_: Hand size, difficulty level
+
+**Comfortable Span**:
+The distance a particular pair of fingers can hold apart comfortably on the keyboard for a given **Hand Span Profile**. A wider interval may still be playable briefly.
+_Avoid_: Maximum reach, warning threshold
+
+**Maximum Span**:
+The widest interval a particular pair of fingers is considered able to press simultaneously for a given **Hand Span Profile**. Moving between keys after releasing the first key is a separate action.
+_Avoid_: Leap distance, comfortable reach
 
 **Measure Timeline**:
 The parsed per-measure timing metadata in a Score Document—recording start/end ticks and seconds, active time signature (`beats`/`beat-type`), tempo points, and pickup-measure status—used to drive the metronome, count-in, and A-B Loop.

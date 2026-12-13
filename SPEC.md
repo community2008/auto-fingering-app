@@ -4,9 +4,9 @@
 >
 > **前置基准文档**：
 > - 领域词汇表：[GLOSSARY.md](./GLOSSARY.md)
-> - 架构决策记录：[ADR-0001 双手88键时间轴工作室](./docs/adr/0001-dual-hand-88key-timeline-studio.md)、[ADR-0002 交互练琴（节拍器/MIDI/等待模式/A-B循环）](./docs/adr/0002-interactive-practice-midi-waiting-loop.md)
+> - 架构决策记录：[ADR-0001 双手88键时间轴工作室](./docs/adr/0001-dual-hand-88key-timeline-studio.md)、[ADR-0002 交互练琴（节拍器/MIDI/等待模式/A-B循环）](./docs/adr/0002-interactive-practice-midi-waiting-loop.md)、[ADR-0004 触键与踏板](./docs/adr/0004-key-contact-and-pedal-sustain.md)、[ADR-0005 双手骨骼与琴键物理模拟](./docs/adr/0005-simulate-hands-and-keys.md)
 > - 回归测试样本集：[test-corpus/README.md](./test-corpus/README.md)（含真实样本 [05-realworld-wuchang.musicxml](./test-corpus/05-realworld-wuchang.musicxml)）
-> - 交互原型参考：[prototype-preview-ux.html](./.scratch/musicxml-auto-fingering/prototype-preview-ux.html)
+> - 交互原型参考：[prototype-preview-ux.html](./.scratch/musicxml-auto-fingering/prototype-preview-ux.html)、[半透明手型与实拍对照](./docs/fingering/preview.html)
 
 ---
 
@@ -240,6 +240,7 @@ export interface ScoreTimelineMetadata {
 2. **分段求解与前瞻校验**：
    - 按 `phraseId` 独立分段求解，Web Worker 内以整数/位掩码编码状态，Beam 宽度设为 **`BEAM = 24–32`**。
    - 对每一分段内的 `Finger Anchor` 执行前瞻可行性校验，若后续存在锁定锚点，提前剪除不可达分支或保留锚点可达路径，避免远方锚点被中途剪枝误删。
+   - 对没有锚点限制的三音和四音和弦保留所有顺序指组。以实际保持指校验可达性，有可行路径时优先保留音符时值。比较必须松键的组合时允许单独松开内声部。完整求解和局部重算共用松键记录，踏板只延续松键时仍在发声的音。
 3. **基线代价权重与极端容错**：
    - **默认基线**：采用实谱调优权重 `LEARNED_W`（覆盖纵向拉伸/挤压、弱指、黑键、Held Finger 抢指 `steal`、穿指/跨指、同指异音、移位速度 `velocity`）叠加轻量 `W_FIGURE` 音阶/琶音软偏置。
    - **6 音和弦与超极限跨度降级**：
@@ -250,7 +251,7 @@ export interface ScoreTimelineMetadata {
 基准 `M` 档白键极限跨度 `MAX_SPAN`：`(1,2): 5.5`, `(1,3): 6.5`, `(1,4): 7.2`, `(1,5): 8.3`（约九度），`(2,3): 2.7`, `(2,4): 4.6`, `(2,5): 6.0`, `(3,4): 2.4`, `(3,5): 4.3`, `(4,5): 2.6`。
 - **`S`（小手）**：`MAX_SPAN` 与舒适距离整体缩放 `0.82`（`1–5` 极限约纯八度），强惩罚 `1–4` 白键八度。
 - **`M`（标准手，默认）**：缩放 `1.00`。
-- **`L`（大手）**：缩放 `1.18`（`1–5` 极限约十度，放宽 `1–4` 八度与连续扩指）。
+- **`L`（大手）**：缩放 `1.18`（放宽连续扩指，同时触键仍受八度上限约束）。
 - **偏好开关**：
   - `avoidThumbOnBlack`：大幅乘数上调 `thumb_black` 与 `cross_thumb_black` 权重；
   - `preferStablePosition`：提高 `shift_cost` 移位惩罚并略放宽同把位内 `finger_4` / `finger_5` 代价。
@@ -307,7 +308,8 @@ export interface ScoreTimelineMetadata {
      - **速度控制**：快捷倍率档位（`0.25x / 0.5x / 0.6x / 0.75x / 0.9x / 1.0x / 1.25x / 1.5x`）、`-/+` 步进微调，以及可点击直接输入目标 BPM 的 `倍速 × ♩=BPM` 读数按钮；
      - **练琴核心开关**：`节拍器`（附带当前拍点视觉闪烁指示）、`等待模式`、`A-B 循环`。
 4. **底部全宽 88 键物理键盘与连续双手模拟（`UnifiedPiano88`）**：
-   - 88 键共用物理键盘，左右手以靛蓝/青绿区分键帽高亮、上方双层 `Hand Position` / `Transition Cue` 通道，以及基于连续 `scoreSec` 驱动的半透明双手 `Hand Posture` SVG 骨骼模拟（含 `Held Finger` 锚定、穿跨指层级与提前量移位缓动）。
+   - 双手共用 88 键。保留靛蓝左手、青绿右手的琴键高亮和上方双层 `Hand Position` / `Transition Cue` 通道。俯视图内双手始终半透明，交叠时统一应用透明度。指号独立置顶，键缝、音名和琴键反馈保持可见，手型不拦截点击。
+   - **正式实现要求**　依照 [ADR 0005](docs/adr/0005-simulate-hands-and-keys.md)，完整模拟双手三维骨骼与 88 键之间的物理作用，按 `scoreSec` 显示连续的 `Hand Posture`。二维插图、关键帧插值或单独的逆运动学均不足以通过第 7.5 节验收。
    - 接入练琴扩展：在 `Practice Mode` 下对伴奏手视觉降噪突出当前练习手；`Waiting Mode` 下高亮当前待弹目标键并支持**错音红色警示键**与 **MIDI 实时按键按下反馈**；支持点击琴键或电脑键盘快捷键触发虚拟 MIDI `NoteOn`/`NoteOff` 以便无琴测试。
 
 ---
@@ -382,3 +384,12 @@ export interface ScoreTimelineMetadata {
 2. **纯 TS 前向对齐**：`src/prior/lumikeyTransformer.ts` 对 `@lumikey/piano-fingering-model` 导出的左右手权重（`public/models/lumikey-prior-{left,right}.bin`）在 26×5 特征下的输出 logits 与 ONNX 参考图最大误差 `< 1e-3`。
 3. **物理与锚点一票否决不变量**：先验仅作为封顶附加代价项 `priorCost(slice, cand) = λ · Σ min(cap, -logP[note][finger])`（默认 `cap = 6.0`）进入候选重排，永不参与 `generateSliceCandidates` 过滤；无论 `λ` 如何调节，`Finger Anchor` 保持率 100%、不出现同手和弦重指冲突、不越过 `S`/`M`/`L` 最大跨度、不新增 `unreachable-span` 或 `anchor-conflict` 警告；模型加载失败或抛错时静默回退至经典启发式求解。
 4. **合规与降级开关**：支持构建期通过 `VITE_BUNDLE_PRIOR=0` 禁用内置权重并在设置面板填入自定义模型 URL（详见 [ADR-0003](./docs/adr/0003-pretrained-fingering-prior.md) 与 [NOTICE](./NOTICE)）。
+
+### 7.5 双手骨骼与琴键物理模拟验收
+
+[当前实现与回归数据](docs/fingering/README.md#正式版回归数据)列出已验证的片段、仿真回退和未通过项。
+
+1. **双手骨骼**　S/M/L 各档均覆盖前臂、腕、掌和十指的关节链。逐物理步检查三维骨长、关节轴和活动范围。验证拇指对掌、穿指、跨指和双手交叉，禁止拉长指骨、反折关节或穿透其他手指来够键。
+2. **受力与触键**　记录关节力矩、接触力、按键深度与回弹。控制相同起始姿态和驱动力矩，改变琴键回弹刚度应改变键程或回弹轨迹。移除手指施力后琴键自行复位。黑白键具有各自的高度、形状和行程，悬空手指不得误压邻键。
+3. **演奏时序**　将仿真实际压下与释放的键、手指、时刻和顺序逐项对照 [Key Contact](docs/adr/0004-key-contact-and-pedal-sustain.md)。覆盖黑键八度、保持音加和弦、同键无声换指、同音重奏、踏板余音和有序琶音。对可演奏的验收片段要求零漏键、零错键、零额外击键，时间误差在一个物理步内。不能通过直接改写键深或指尖坐标让测试通过。
+4. **连续性与可读性**　同一段落用不同显示帧率、暂停续播、拖动和循环回放，核对同一谱面时刻的触键和姿态。检查全景、放大、窄屏及双手交叠下的键缝、音名、指号和点击。隐藏练习目标时同步隐藏手型。仿真失败的帧须明确标记，不能计为通过，也不能改变谱面、音频或指法。

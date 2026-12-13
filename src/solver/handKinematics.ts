@@ -1,11 +1,11 @@
 import type { Finger, SpanPreset } from "../domain/types";
-import { MAX_OCTAVE_SPAN, SPAN_PRESET_SCALE } from "./keyboard";
+import { isBlackKey, MAX_OCTAVE_SPAN, SPAN_PRESET_SCALE } from "./keyboard";
 
 export const PIANO_WHITE_KEY_W = 24;
-export const PIANO_WHITE_KEY_H = 112;
+export const PIANO_WHITE_KEY_H = 142;
 export const PIANO_BLACK_KEY_W = 14.5;
-export const PIANO_BLACK_KEY_H = 70;
-export const PIANO_KEYS_Y = 50;
+export const PIANO_BLACK_KEY_H = 100;
+export const PIANO_KEYS_Y = 20;
 export const PIANO_KEYBED_BOTTOM_Y = PIANO_KEYS_Y + PIANO_WHITE_KEY_H; // 162
 export const PIANO_KNUCKLE_BASE_Y = PIANO_KEYBED_BOTTOM_Y + 11; // 173
 export const PIANO_WRIST_Y = PIANO_KEYBED_BOTTOM_Y + 62; // 224
@@ -25,6 +25,12 @@ function clamp(val: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, val));
 }
 
+/** Inward pad placement available on a stretched pair, in millimetres. */
+export function contactInsetMm(midi: number, width: number, scale: number) {
+  const stretch = clamp((width - 129 * scale) / 27, 0, 1) * clamp((1 - scale) / 0.18, 0, 1);
+  return stretch * (isBlackKey(midi) ? 3.5 : 5);
+}
+
 /** Natural white-key contact Y by finger (3 deepest, 2/4 mid, 5 shorter, 1 frontmost). */
 export const WHITE_TIP_Y: Record<Finger, number> = {
   1: 148,
@@ -34,7 +40,7 @@ export const WHITE_TIP_Y: Record<Finger, number> = {
   5: 141,
 };
 
-/** Natural black-key contact Y by finger (black keys occupy y = 50..120). */
+/** Natural black-key contact Y by finger (black keys occupy y = 20..120). */
 export const BLACK_TIP_Y: Record<Finger, number> = {
   1: 108,
   2: 96,

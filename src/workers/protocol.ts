@@ -24,6 +24,7 @@ export interface LocalResolveWorkerRequest {
   onsetSlices: OnsetSlice[];
   profile: HandSpanProfile;
   priorFingerByNoteUid: Record<string, Finger>;
+  priorReleases?: SolveResult["earlyReleasesByNoteUid"];
   targetNoteUid: string;
   override: AnchorOverride | null;
   anchors: Record<string, AnchorOverride>;

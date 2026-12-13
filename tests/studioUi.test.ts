@@ -531,7 +531,19 @@ describe("Slice 4: Top-Bottom Split Studio layout & warning/gutter interaction s
 
     // Piano SVG shows full palm by default (244), hides overhead by default, and supports toggling in settings
     const pianoSvg = mountedContainer.querySelector('[data-testid="unified-piano-88"] svg') as SVGSVGElement;
-    expect(pianoSvg.getAttribute("viewBox")).toBe("0 46 1248 198");
+    const hands = pianoSvg.querySelector('[data-layer="hand-posture-simulation"]')!;
+    expect(hands.getAttribute("opacity")).toBe("0.46");
+    expect(hands.getAttribute("pointer-events")).toBe("none");
+    expect(hands.querySelector('[data-layer="finger-labels"]')).toBeNull();
+    expect(pianoSvg.querySelector('[data-layer="finger-labels"]')).not.toBeNull();
+    const skin = mountedContainer.querySelector('[data-testid="piano-skin"]') as HTMLButtonElement;
+    const zoom = mountedContainer.querySelector('[data-testid="piano-zoom"]') as HTMLButtonElement;
+    await act(async () => { skin.click(); zoom.click(); });
+    expect(skin.getAttribute("aria-pressed")).toBe("true");
+    expect(zoom.getAttribute("aria-pressed")).toBe("true");
+    expect(hands.getAttribute("opacity")).toBe("0.46");
+    await act(async () => { skin.click(); zoom.click(); });
+    expect(pianoSvg.getAttribute("viewBox")).toBe("0 -16 1248 260");
     expect(mountedContainer.querySelector('[data-testid="top-status-warning-bar"]')).not.toBeNull();
     expect(mountedContainer.querySelector('[data-testid="overhead-lane-RH"]')).toBeNull();
 
@@ -556,7 +568,7 @@ describe("Slice 4: Top-Bottom Split Studio layout & warning/gutter interaction s
     expect(mountedContainer.querySelector('[data-testid="overhead-lane-RH"]')).not.toBeNull();
     expect(mountedContainer.querySelector('[data-testid="overhead-lane-LH"]')).not.toBeNull();
     expect(mountedContainer.querySelector('[data-layer="hand-posture-simulation"]')).not.toBeNull();
-    expect(pianoSvg.getAttribute("viewBox")).toBe("0 0 1248 164");
+    expect(pianoSvg.getAttribute("viewBox")).toBe("0 -62 1248 226");
   });
 
   it("aggregates vertical MarginRiskGutter by system row when measureGeometry is provided and renders system pills in TransportPracticeBar", () => {
