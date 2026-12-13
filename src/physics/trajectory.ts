@@ -1,8 +1,7 @@
 import type { Finger, Hand, SpanPreset } from "../domain/types";
 import {
-  BASE_FINGER_LENGTH_MM,
   contactInsetMm,
-  METACARPAL_1_LENGTH_MM,
+  getFingerReachMm,
   REAL_WHITE_KEY_WIDTH_MM,
 } from "../solver/handKinematics";
 import type { HandPostureIndex } from "../components/handPostureModel";
@@ -16,10 +15,12 @@ import {
   keyTop,
   keyX,
   point,
+  preferredReach,
   radius,
   rearBounds,
   travel,
   wristAcceleration,
+  type Collision,
   type Goals,
   type Point,
   type Target,
@@ -42,10 +43,9 @@ interface Pose extends Target {
   down: Map<Finger, Stroke>;
   ambiguous: boolean;
   conflict?: boolean;
-  flight?: number;
+  flight?: { duration: number; rise: number; settle: number };
   resetKeys?: Set<number>;
   blackEdges: boolean;
-  wide: boolean;
 }
 const ease = (x: number) => {
   const t = clamp(x, 0, 1);
@@ -58,12 +58,24 @@ const spread = [0, -54, -26, -3, 20, 45];
 const whiteY = [0, 149, 143, 143, 143, 145],
   blackY = [0, 107, 95, 89, 96, 105];
 
+// Rise at the knuckle line for the nominal -0.025 rad wrist pitch.
+const knuckleRise = 1.8;
+
+// Plan a near-vertical attack and a more open arc while hovering. The
+// lateral component of a spread finger already uses some of its reach.
+function forwardReach(f: Finger, scale: number, across: number, drop: number, hovering: boolean) {
+  const angle = hovering ? (70 * Math.PI) / 180 : Math.PI / 2;
+  const reach = preferredReach(f, scale, drop, angle);
+  return Math.sqrt(Math.max(0, reach * reach - across * across));
+}
+
 function placeHand(
   down: Map<Finger, Stroke>,
   dir: number,
   scale: number,
   time: number,
-  prev?: Pose
+  prev?: Pose,
+  crowdedRun = false
 ): Pose {
   const pressed = [...down.values()];
   const low = Math.min(...pressed.map((n) => keyX(n.midi)));
@@ -92,6 +104,9 @@ function placeHand(
   // When the two outer fingers play black keys, the white contacts in
   // between move towards the narrower part of the key as reach runs out.
   const stretch = clamp(((high - low) / scale - 164) / 36, 0, 1);
+  // In a chromatic run the raised fingers need room to uncurl beside
+  // the moving ones. Keep the white-key knuckles farther behind the pads.
+  const whiteForward = crowdedRun && !blackEdges ? 23 * scale : 13 - 10 * stretch;
   const inner = pressed.filter((n) => !isBlackKey(n.midi));
   const dense = blackEdges && inner.length > 1;
   // With little room between the index and thumb, a tightly constrained
@@ -127,13 +142,43 @@ function placeHand(
   // Fit the wrist, not the bones. Penalize unreachable tips and knuckles
   // in front of their white-key targets (the middle link can snag a black key).
   if (pressed.length) {
-    const anchors = pressed.map((n) => ({
-      f: n.finger,
-      root: bases[n.finger],
-      black: isBlackKey(n.midi),
-      targetX: xFor(n),
-      targetY: yFor(n),
-    }));
+    // Until the transfer, an outgoing finger still has to reach its old
+    // key. Limit the preferred wrist retreat to the far side of its reach
+    // sphere. An impossible transfer is handled by the lift planner below.
+    let retreatLimit = Infinity;
+    if (prev && !mixed) {
+      for (const [f, note] of prev.down) {
+        if (down.has(f) || pressed.some((n) => n.midi === note.midi)) continue;
+        const tip = prev.tips[f];
+        const root = bases[f];
+        const dx = tip.x - cx - root.x * dir * scale;
+        const dz = cz + (root.z + knuckleRise) * scale - tip.z;
+        const available = getFingerReachMm(f, scale) ** 2 - dx * dx - dz * dz;
+        if (available > 0) {
+          const limit = tip.y - root.y * scale + Math.sqrt(available);
+          retreatLimit = Math.min(retreatLimit, Math.max(cy, limit));
+        }
+      }
+    }
+    const anchors = pressed.map((n) => {
+      const f = n.finger;
+      const root = bases[f];
+      const black = isBlackKey(n.midi);
+      const targetX = xFor(n);
+      const targetY = yFor(n);
+      // The thumb lands on its side. Mixed chords need the knuckles closer
+      // to the keys to clear the raised fronts between white notes.
+      let preferredY = -Infinity;
+      if (f !== 1 && !mixed) {
+        const drop = cz + (root.z + knuckleRise - radius[f]) * scale - keyTop(black) + travel(black);
+        // Use the neutral palm here so rotating the wrist cannot artificially
+        // increase horizontal reach at the expense of the arch.
+        const across = targetX - cx - root.x * dir * scale;
+        const depth = targetY - root.y * scale + forwardReach(f, scale, across, drop, false);
+        preferredY = Math.min(depth, retreatLimit);
+      }
+      return { f, root, black, targetX, targetY, preferredY };
+    });
     const holding = prev && pressed.some((n) => prev.down.get(n.finger) === n);
     const homeX = cx,
       homeY = cy,
@@ -149,11 +194,11 @@ function placeHand(
       if (prev && holding) {
         cost += 0.032 * ((x - r * 73 * scale - prev.x) ** 2 + (y + c * 73 * scale - prev.y) ** 2);
       }
-      for (const { f, root, black, targetX, targetY } of anchors) {
+      for (const { f, root, black, targetX, targetY, preferredY } of anchors) {
         const dx = targetX - x - (root.x * dir * c - root.y * r) * scale;
         const forward = y + (root.y * c + root.x * dir * r) * scale - targetY;
-        const dz = z + (root.z + 1.8) * scale - keyTop(black) - radius[f] * scale + travel(black) + 3;
-        const len = (BASE_FINGER_LENGTH_MM[f] + (f === 1 ? METACARPAL_1_LENGTH_MM : 0)) * scale;
+        const dz = z + (root.z + knuckleRise) * scale - keyTop(black) - radius[f] * scale + travel(black) + 3;
+        const len = getFingerReachMm(f, scale);
         const span = Math.sqrt(dx * dx + forward * forward + dz * dz);
         const angle = Math.abs(Math.atan2(dx, forward) - a);
         if (blackEdges && !black) {
@@ -165,9 +210,10 @@ function placeHand(
           if (!tight) cost += 1800 * Math.max(0, angle - 0.58) ** 2;
         }
         cost += 8 * Math.max(0, span - len * 0.96) ** 2;
-        cost += Math.max(0, (black ? 7 : 13 - 10 * stretch) - forward) ** 2;
+        cost += Math.max(0, (black ? 7 : whiteForward) - forward) ** 2;
         cost += 1100 * Math.max(0, angle - (f === 1 ? 1.45 : 1.03)) ** 2;
         if (f === 1) cost += 0.04 * Math.max(0, 70 * scale - span) ** 2;
+        if (preferredY > y) cost += 0.18 * (1 - reach) * (preferredY - y) ** 2;
       }
       return cost;
     }
@@ -199,7 +245,7 @@ function placeHand(
   const tips = [point()];
   const restX = [0, -54, -29, -6, 18, 44],
     openX = [0, -87, -8, 30, 55, 80];
-  const restY = [0, 0, -45, -52, -43, -25],
+  const tuckedY = [0, 0, -45, -52, -43, -25],
     openY = [0, -8, -68, -71, -51, -16];
   for (const f of digits) {
     const n = down.get(f);
@@ -240,20 +286,20 @@ function placeHand(
       // Curl an idle outer digit over its knuckle when its inner neighbour
       // reaches laterally. A fully extended finger sweeps through the PIP.
       const curl = f >= 4 ? ease((x - bases[f].x - 30) / 22) : 0;
-      tips.push(
-        point(
-          cx + dir * x * scale,
-          cy + mix(mix(restY[f], openY[f], reach), -11, curl) * scale,
-          25 + 4 * reach + (f === 3 ? 3 : 0) + curl * 13
-        )
-      );
+      const height = 25 + 4 * reach + (f === 3 ? 3 : 0) + curl * 13;
+      const drop = cz + (bases[f].z + knuckleRise) * scale - height;
+      const across = (restX[f] - bases[f].x) * scale;
+      const restY = mixed
+        ? tuckedY[f]
+        : bases[f].y - forwardReach(f, scale, across, drop, true) / scale;
+      const y = mix(mix(restY, openY[f], reach), -11, curl);
+      tips.push(point(cx + dir * x * scale, cy + y * scale, height));
     }
   }
   return {
     time,
     down,
     blackEdges,
-    wide: high - low > 140,
     ambiguous: pressed.some((n) => n.ambiguous),
     tips,
     x: cx - 73 * scale * Math.sin(yaw),
@@ -296,12 +342,18 @@ function groupRuns(poses: Pose[], dir: number, scale: number) {
       span.set(n.finger, n);
     }
     if (span.size > 1) {
-      const shape = placeHand(span, dir, scale, first.time);
+      const keys = [...span.values()].map((n) => keyPos(n.midi));
+      const crowded = keys.some((x) => keys.some((y) => y > x && y - x < 1));
+      const shape = placeHand(span, dir, scale, first.time, undefined, crowded);
+      const relaxed = crowded ? placeHand(new Map(), dir, scale, first.time, shape) : null;
       for (let k = i; k < j; k++) {
         const { down, time } = poses[k];
-        const tips = shape.tips.map((p, f) =>
-          down.has(f as Finger) ? p : { ...p, z: Math.max(25, p.z) }
-        );
+        const tips = shape.tips.map((p, f) => {
+          if (down.has(f as Finger)) return p;
+          // Hover partway back toward the natural finger spacing.
+          const x = relaxed ? mix(p.x, relaxed.tips[f].x, 0.5) : p.x;
+          return { ...p, x, z: Math.max(25, p.z) };
+        });
         poses[k] = { ...shape, time, down, tips };
       }
       // A following rest was fitted to the last isolated note. Refit it
@@ -316,7 +368,23 @@ function groupRuns(poses: Pose[], dir: number, scale: number) {
   }
 }
 
-const landingTime = (pose: Pose) => (pose.blackEdges ? 0.045 : 0.02);
+// Without a lift the wrist arrives before the outgoing finger releases.
+// Check the old contact in the new wrist frame, including the hand's scale.
+function canStayDown(tip: Point, f: Finger, wrist: Target, dir: number, scale: number) {
+  const dx = tip.x - wrist.x,
+    dy = tip.y - wrist.y,
+    dz = tip.z - wrist.z;
+  const c = Math.cos(wrist.yaw),
+    s = Math.sin(wrist.yaw);
+  const cp = Math.cos(wrist.pitch),
+    sp = Math.sin(wrist.pitch);
+  const base = bases[f];
+  const back = dy * c - dx * s;
+  const across = (dx * c + dy * s) * dir - base.x * scale;
+  const forward = (base.y - 73) * scale - (back * cp + dz * sp);
+  const drop = base.z * scale - (dz * cp - back * sp);
+  return forward >= 0 && Math.hypot(across, forward, drop) <= getFingerReachMm(f, scale);
+}
 
 export class HandTrack {
   readonly poses: Pose[] = [];
@@ -325,6 +393,7 @@ export class HandTrack {
     side: Hand,
     private readonly scale: number
   ) {
+    const dir = side === "RH" ? 1 : -1;
     const changes = new Map<number, Stroke[]>();
     for (const n of strokes) {
       if (n.end <= n.start) continue;
@@ -347,18 +416,19 @@ export class HandTrack {
         duplicate ||= down.has(n.finger);
         down.set(n.finger, n);
       }
-      const pose = placeHand(down, side === "RH" ? 1 : -1, scale, t, this.poses.at(-1));
+      const pose = placeHand(down, dir, scale, t, this.poses.at(-1));
       pose.ambiguous = ambiguous;
       pose.conflict = duplicate;
       this.poses.push(pose);
     }
-    groupRuns(this.poses, side === "RH" ? 1 : -1, scale);
+    groupRuns(this.poses, dir, scale);
     for (let i = 1; i < this.poses.length; i++) {
       const a = this.poses[i - 1],
         b = this.poses[i];
       if (!a.down.size || !b.down.size) continue;
       let leap = 0;
       let held = false,
+        needsLift = false,
         swap = false;
       for (const n of a.down.values()) {
         const dest = b.down.get(n.finger);
@@ -375,23 +445,35 @@ export class HandTrack {
         if (dest && n.midi !== dest.midi) {
           leap = Math.max(leap, Math.abs(keyX(n.midi) - keyX(dest.midi)));
         }
+        if (!dest && !a.resetKeys?.has(n.midi)) {
+          needsLift ||= !canStayDown(a.tips[n.finger], n.finger, b, dir, scale);
+        }
       }
       const shift = Math.hypot(b.x - a.x, b.y - a.y);
       // A white-key finger can snag the raised key behind it if the
       // wrist retreats before the raised outer notes have been released.
       const retreat = (a.blackEdges || a.resetKeys) && b.y < a.y - 20;
       const verticalLanding = b.blackEdges && !a.resetKeys;
-      if (held || swap || (!verticalLanding && !retreat && leap < 20 && shift < 68)) continue;
+      if (held || swap || (!needsLift && !verticalLanding && !retreat && leap < 20 && shift < 68)) continue;
       // Budget the movement between a constant-acceleration reversal
       // (4 * distance / duration²) and cubic easing (6 * distance / duration²).
       // The motor still enforces the force limit for short, infeasible gaps.
       const accel = wristAcceleration(scale);
-      const duration = Math.max(0.023, Math.sqrt((4.5 * shift) / accel), shift / 2600, leap / 3000);
-      // Land vertically when both outer pads need the narrow exposed
-      // surfaces of black keys. A lateral arrival can catch the front edge.
-      a.flight = Math.min(0.21, duration + 0.01 + landingTime(b), (b.time - a.time) * 0.67);
+      const transit = Math.max(0.023, Math.sqrt((4.5 * shift) / accel), shift / 2600, leap / 3000);
+      // For a single new note, let the fingers finish lifting as the wrist accelerates.
+      // Repeats need a reset and chords need a steadier vertical landing,
+      // particularly with both outer pads on the edges of black keys.
+      const single = b.down.size === 1 && !a.resetKeys;
+      const rise = single ? 0.005 : 0.01;
+      const settle = single ? 0.016 : b.blackEdges ? 0.045 : 0.02;
+      const duration = Math.min(0.21, transit + rise + settle, (b.time - a.time) * 0.67);
+      a.flight = {
+        duration,
+        rise: Math.min(rise, duration * 0.16),
+        settle: Math.min(settle, duration * 0.45),
+      };
     }
-    const rest = placeHand(new Map(), side === "RH" ? 1 : -1, scale, -Infinity, this.poses[0]);
+    const rest = placeHand(new Map(), dir, scale, -Infinity, this.poses[0]);
     if (!this.poses.length) {
       rest.y += 240;
       rest.tips.forEach((p) => (p.y += 240));
@@ -410,9 +492,9 @@ export class HandTrack {
     return i;
   }
 
-  goal(time: number): Target {
+  goal(time: number, corrections?: ReadonlyMap<Stroke, number>): Target {
     const i = this.at(time);
-    const goal = this.prepare(time, i);
+    const goal = this.prepare(time, i, corrections);
     const pose = this.poses[i],
       prev = this.poses[i - 1];
     const age = time - pose.time;
@@ -449,18 +531,18 @@ export class HandTrack {
     return isBlackKey(pose.down.get(f)!.midi) ? 0.01 : 0.009;
   }
 
-  private prepare(time: number, i: number): Target {
+  private prepare(time: number, i: number, corrections?: ReadonlyMap<Stroke, number>): Target {
     const current = this.poses[i],
       next = this.poses[i + 1];
     if (!next) return current;
     const dt = next.time - time;
     const flight = current.flight;
     const prep =
-      flight ??
+      flight?.duration ??
       Math.min(current.down.size && next.down.size ? 0.112 : 0.16, (next.time - current.time) * 0.72);
     if (dt > prep) return current;
-    const rise = flight ? Math.min(0.01, flight * 0.16) : 0;
-    const settle = flight ? Math.min(landingTime(next), flight * 0.45) : 0.021;
+    const rise = flight?.rise ?? 0;
+    const settle = flight?.settle ?? 0.021;
     const duration = Math.max(0.005, prep - rise - settle);
     const phase = (prep - rise - dt) / duration;
     const shift = ease(phase);
@@ -486,13 +568,14 @@ export class HandTrack {
         b = next.down.get(f);
       const old = current.tips[f],
         dest = next.tips[f];
+      const correction = b ? (corrections?.get(b) ?? 0) : 0;
       if (flight) {
         const p = midpoint(old, dest, shift);
-        const raised = a ? mix(old.z, 30, ease((flight - dt) / 0.021)) : old.z;
+        const raised = a ? mix(old.z, 30, ease((prep - dt) / 0.021)) : old.z;
         const reset = b && current.resetKeys?.has(b.midi);
         const resetDelay = this.scale < 1 ? 0.011 : 0.006;
         const lead = (f === 1 ? 0.046 : 0.035) - (reset ? resetDelay : 0);
-        p.z = b ? mix(raised, dest.z, ease((lead - dt) / 0.032)) : mix(raised, dest.z, shift);
+        p.z = b ? mix(raised, dest.z, ease((lead + correction - dt) / 0.032)) : mix(raised, dest.z, shift);
         goal.tips.push(p);
         continue;
       }
@@ -502,7 +585,7 @@ export class HandTrack {
           // Let the action reset, then accelerate toward the very same key.
           const lift = ease((this.liftLead(current, f) - dt) / 0.017);
           const lead = f === 1 ? 0.032 + (this.scale - 1) * 0.032 : 0.024 + (this.scale - 1) * 0.008;
-          const land = ease((lead - dt) / 0.022);
+          const land = ease((lead + correction - dt) / 0.022);
           const p = midpoint(old, dest, lift);
           p.z += 23 * lift * (1 - land);
           goal.tips.push(p);
@@ -516,48 +599,46 @@ export class HandTrack {
         const u = ease((transit - 0.009 - dt) / Math.max(0.008, transit - 0.042));
         const p = midpoint(old, dest, u);
         const lead = f === 1 ? 0.045 : 0.035;
-        p.z = mix(mix(old.z, 28, lift), dest.z, ease((lead - dt) / 0.031));
+        p.z = mix(mix(old.z, 28, lift), dest.z, ease((lead + correction - dt) / 0.031));
         goal.tips.push(p);
       } else if (a) {
-        const lift = ease((this.liftLead(current, f) - dt) / 0.018);
-        const exit = current.resetKeys?.has(a.midi) ? this.liftLead(current, f) - 0.01 : 0.009;
+        const lead = this.liftLead(current, f);
+        const lift = ease((lead - dt) / 0.018);
+        // On a re-strike, clear the incoming finger as soon as the pad lifts.
+        const exit = current.resetKeys?.has(a.midi) ? lead - 0.004 : 0.009;
         const p = next.down.size ? midpoint(old, dest, ease((exit - dt) / 0.018)) : { ...old };
         p.z = mix(old.z, Math.max(33, dest.z), lift);
         goal.tips.push(p);
       } else if (b) {
-        const p = midpoint(
-          old,
-          dest,
-          ease((Math.min(0.13, prep) - dt) / Math.max(0.01, Math.min(0.13, prep) - 0.045))
-        );
-        // Compensate for actuator lag until the key crosses its strike
-        // threshold. The shorter fingers accelerate faster than the thumb.
-        const thumbDelay =
-          next.down.size >= 4 ? (current.down.size ? -4 : -2) : next.down.size > 1 ? 0 : 1;
-        const black = isBlackKey(b.midi);
-        let offset = f === 1 ? (black ? 2 : thumbDelay) : black ? 7 : 6;
-        if (black && next.down.size === 1) {
-          if (f === 1) offset += this.scale < 1 ? 4 : 2;
-          if (f === 5) offset += 1;
-        }
-        if (black && f === 2 && this.scale < 1 && next.down.size === 2 && !next.wide) offset--;
-        // The incoming finger has less key travel left after a partial
-        // return than after a full rest.
-        if (current.resetKeys?.has(b.midi)) {
-          offset += 1.6;
-          if (black && f === 1 && next.down.size > 1) offset += 2;
-        }
-        if (next.blackEdges) {
-          if (f === 1) offset -= 3 * clamp((this.scale - 0.82) / 0.18, 0, 1);
-          else offset += black ? -1 : 1;
-          if (next.down.size >= 4) {
-            if (f === 1 && this.scale < 1) offset += 2;
-            if (!black) offset--;
-          }
-        } else if (!black && next.wide && (f === 1 || f === 5)) offset--;
-        p.z = mix(Math.max(old.z, 24), dest.z, ease((0.048 - offset * STEP - dt) / 0.032));
+        const ready = ease((Math.min(0.13, prep) - dt) / Math.max(0.01, Math.min(0.13, prep) - 0.045));
+        const p = midpoint(old, dest, ready);
+        // When moving in towards the black keys, open the fingers in the
+        // wrist frame. Reaching over a held finger before the wrist arrives
+        // can wedge the new pad against the side of the neighbouring key.
+        p.y += Math.max(0, goal.y - mix(current.y, next.y, ready));
+        const lead = f === 1 ? 0.044 : 0.036;
+        p.z = mix(Math.max(old.z, 24), dest.z, ease((lead + correction - dt) / 0.032));
         goal.tips.push(p);
       } else goal.tips.push(next.down.size ? midpoint(old, dest, shift) : old);
+    }
+    // During a legato transfer the wrist can arrive while a pad is still
+    // down. Let its idle neighbours follow the releasing finger until they
+    // can move with the wrist. Keep both endpoint poses and all contacts.
+    if (!flight && next.down.size) {
+      for (const f of current.down.keys()) {
+        if (next.down.has(f)) continue;
+        for (const j of digits) {
+          if (Math.abs(f - j) !== 1 || current.down.has(j) || next.down.has(j)) continue;
+          const before = current.tips[j].x - current.tips[f].x;
+          const after = next.tips[j].x - next.tips[f].x;
+          if (before * after <= 0) continue;
+          const dir = Math.sign(before);
+          const width = (radius[f] + radius[j]) * this.scale * 1.3;
+          const gap = Math.min(Math.abs(before), Math.abs(after), width);
+          const separation = dir * (goal.tips[j].x - goal.tips[f].x);
+          if (separation < gap) goal.tips[j].x += dir * (gap - separation);
+        }
+      }
     }
     return goal;
   }
@@ -606,6 +687,28 @@ export interface Validation {
   overlap: number;
 }
 
+const contactTimingWindow = 0.016;
+const strikeDepth = (black: boolean) => 0.6 * travel(black);
+
+function hasTipPressure(world: PianoWorld, hand: Hand, note: Stroke) {
+  return world.contacts.some(
+    (c) => c.hand === hand && c.finger === note.finger && c.midi === note.midi && c.tip && c.force > 0.01
+  );
+}
+
+// An early landing or late release is still an extra contact. Keep the
+// motion visible only for the assigned fingertip on the adjacent note.
+function isMistimedContact(track: HandTrack, time: number, hit: Collision) {
+  if (!hit.tip || !hit.finger) return false;
+  const i = track.at(time);
+  const previous = track.poses[i - 1]?.down.get(hit.finger);
+  const next = track.poses[i + 1]?.down.get(hit.finger);
+  return (
+    (previous?.midi === hit.midi && time - previous.end <= contactTimingWindow) ||
+    (next?.midi === hit.midi && next.start - time <= contactTimingWindow)
+  );
+}
+
 function nearLanding(tip: Point, pose: Pose, finger: Finger, world: PianoWorld) {
   const note = pose.down.get(finger);
   if (!note) return false;
@@ -621,6 +724,8 @@ function nearLanding(tip: Point, pose: Pose, finger: Finger, world: PianoWorld) 
 
 const warmupTicks = Math.round(0.3 / STEP);
 const approachTicks = Math.round(0.05 / STEP);
+const predictionTicks = Math.round(0.125 / STEP);
+const strikeWindowTicks = 6;
 
 function approach(goals: Goals, amount: number) {
   const lift = (target: Target) => ({
@@ -630,16 +735,83 @@ function approach(goals: Goals, amount: number) {
   return { RH: lift(goals.RH), LH: lift(goals.LH) };
 }
 
+function stepFromRest(world: PianoWorld, goals: Goals, elapsed: number) {
+  world.step(elapsed < approachTicks ? approach(goals, ease(1 - elapsed / approachTicks)) : goals);
+}
+
 export class PianoMotion {
   // Keep complete simulation states (including velocities and the previous
   // collision samples) for recently visited score intervals.
   private readonly states = new Map<number, { tick: number; world: PianoWorld }>();
+  private readonly corrections = new Map<Stroke, number>();
+
   constructor(
     readonly tracks: Record<Hand, HandTrack>,
     readonly preset: SpanPreset
   ) {}
+
   goals(t: number): Goals {
-    const goals = { RH: this.tracks.RH.goal(t), LH: this.tracks.LH.goal(t) };
+    // Calibrate once per onset, before the longest possible finger descent.
+    for (const track of [this.tracks.RH, this.tracks.LH]) {
+      const next = track.poses[track.at(t) + 1];
+      if (!next || next.time - t > 0.065) continue;
+      for (const n of next.down.values()) {
+        if (n.start === next.time && !this.corrections.has(n)) this.predictStrike(n.start);
+      }
+    }
+    return this.targets(t, this.corrections);
+  }
+
+  // A short independent simulation measures motor lag and key return for
+  // this particular posture. Always sample the uncorrected targets here:
+  // a seek must produce the same result as playing through the passage.
+  private predictStrike(start: number) {
+    const attacks: { hand: Hand; note: Stroke; rebound: number }[] = [];
+    for (const hand of ["RH", "LH"] as const) {
+      const track = this.tracks[hand];
+      const pose = track.poses[track.at(start)];
+      for (const note of pose.down.values()) {
+        if (note.start !== start) continue;
+        this.corrections.set(note, 0);
+        if (!note.substitution && !pose.ambiguous && !pose.conflict) {
+          attacks.push({ hand, note, rebound: 0 });
+        }
+      }
+    }
+    if (!attacks.length) return;
+    const onset = Math.ceil(start / STEP - 1e-7);
+    const begin = onset - predictionTicks;
+    const probe = new PianoWorld(approach(this.targets(begin * STEP), 1), this.preset);
+    for (let tick = begin + 1; tick <= onset + strikeWindowTicks; tick++) {
+      stepFromRest(probe, this.targets(tick * STEP), tick - begin);
+      const error = tick - onset;
+      if (error < -strikeWindowTicks) continue;
+      for (let i = attacks.length - 1; i >= 0; i--) {
+        const attack = attacks[i];
+        const { hand, note } = attack;
+        const key = probe.keys[note.midi - 21];
+        if (!key) continue;
+        const threshold = strikeDepth(key.black);
+        if (key.depth < threshold) {
+          attack.rebound = Math.max(attack.rebound, 1 - key.depth / threshold);
+          continue;
+        }
+        if (!hasTipPressure(probe, hand, note)) continue;
+        // Leave one-step quantization alone. Apply a damped correction to
+        // descent timing only. Advancing too far on a partly returned key
+        // can merge two successive attacks into a single held contact.
+        if (Math.abs(error) > 1) {
+          const ticks = clamp(0.84 * error, -3, 4 * attack.rebound);
+          this.corrections.set(note, ticks * STEP);
+        }
+        attacks.splice(i, 1);
+      }
+      if (!attacks.length) break;
+    }
+  }
+
+  private targets(t: number, corrections?: ReadonlyMap<Stroke, number>): Goals {
+    const goals = { RH: this.tracks.RH.goal(t, corrections), LH: this.tracks.LH.goal(t, corrections) };
     const s = SPAN_PRESET_SCALE[this.preset];
     const gap = Math.abs(goals.RH.x - goals.LH.x);
     // Withdraw idle thumbs when both hands converge in the same register.
@@ -653,7 +825,7 @@ export class PianoMotion {
         const tips = pose.tips.slice();
         tips[1] = midpoint(
           thumb,
-          point(pose.x + (hand === "RH" ? -30 : 30) * s, pose.y - 63 * s, 20),
+          point(pose.x + (hand === "RH" ? -30 : 30) * s, pose.y - 79 * s, 20),
           weight
         );
         goals[hand] = { ...pose, tips };
@@ -680,9 +852,7 @@ export class PianoMotion {
     while (state.tick < end) {
       const goals = this.goals(++state.tick * STEP);
       const elapsed = state.tick - (start - warmupTicks);
-      state.world.step(
-        elapsed < approachTicks ? approach(goals, ease(1 - elapsed / approachTicks)) : goals
-      );
+      stepFromRest(state.world, goals, elapsed);
     }
     return state.world;
   }
@@ -707,14 +877,7 @@ export class PianoMotion {
       for (const n of pose.down.values()) {
         expected.add(n.midi);
         const k = world.keys[n.midi - 21];
-        if (
-          !k ||
-          k.depth < 0.6 * travel(k.black) ||
-          !world.contacts.some(
-            (c) =>
-              c.hand === hand && c.finger === n.finger && c.midi === n.midi && c.tip && c.force > 0.01
-          )
-        ) {
+        if (!k || k.depth < strikeDepth(k.black) || !hasTipPressure(world, hand, n)) {
           missing.push(n);
           invalidHands.add(hand);
           // Keep a real lift/landing visible, flagged as a mismatch. An
@@ -724,23 +887,25 @@ export class PianoMotion {
           // During a repeat the same finger descends again before the
           // old contact window ends. Show both sides of that approach.
           const landing =
-            (time - n.start <= 0.016 && nearLanding(tip, pose, n.finger, world)) ||
-            (next?.time === n.end && n.end - time <= 0.016 && nearLanding(tip, next, n.finger, world));
+            (time - n.start <= contactTimingWindow && nearLanding(tip, pose, n.finger, world)) ||
+            (next?.time === n.end &&
+              n.end - time <= contactTimingWindow &&
+              nearLanding(tip, next, n.finger, world));
           const lifting =
             next?.time === n.end &&
-            (goal ??= track.goal(time)).tips[n.finger].z > target.z + 1 &&
+            (goal ??= track.goal(time, this.corrections)).tips[n.finger].z > target.z + 1 &&
             tip.z > target.z;
           if (!lifting && !landing) hiddenHands.add(hand);
         }
       }
     }
     for (const k of world.keys) {
-      if (expected.has(k.midi) || k.depth < 0.6 * travel(k.black)) continue;
+      if (expected.has(k.midi) || k.depth < strikeDepth(k.black)) continue;
       const hits = world.contacts.filter((c) => c.midi === k.midi && c.force > 0.01);
       if (hits.length) extra.push(k.midi);
       for (const hit of hits) {
         invalidHands.add(hit.hand);
-        hiddenHands.add(hit.hand);
+        if (!isMistimedContact(this.tracks[hit.hand], time, hit)) hiddenHands.add(hit.hand);
       }
     }
     return {

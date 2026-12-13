@@ -1,4 +1,4 @@
-import { clamp, point, type Point, type Rig } from "../physics/piano";
+import { clamp, point, type Digit, type Point, type Rig } from "../physics/piano";
 
 // Orthographic skin over the simulated links. Each pixel keeps the topmost
 // dorsal surface, so a thumb can go under another finger without SVG seams.
@@ -7,6 +7,53 @@ const mix = (a: number, b: number, t: number) => a + t * (b - a);
 const between = (a: Point, b: Point, t: number) =>
   point(mix(a.x, b.x, t), mix(a.y, b.y, t), mix(a.z, b.z, t));
 const unit = (x: number) => clamp(x, 0, 1);
+
+// The first two motor axes share a joint (spread and flexion). The thumb
+// starts inside the palm at the CMC, with only MCP and IP on the free digit.
+function jointRadii(d: Digit) {
+  return d.jointKinds.map((kind, i) => {
+    const flex = unit(Math.abs(d.joints[i + 1].q));
+    if (kind === "cmc") return d.pad * 1.3;
+    if (kind === "mcp") return d.pad * ((d.finger === 1 ? 1.18 : 1.38) + flex * 0.08);
+    return d.pad * ((kind === "pip" ? 1.16 : 1.04) + flex * 0.08);
+  });
+}
+
+// Draw in the frame of the hinge. The broad knuckles, paired PIP folds
+// and finer distal folds have different profiles even at the same angle.
+function drawJoint(
+  ctx: CanvasRenderingContext2D,
+  kind: Digit["jointKinds"][number],
+  radius: number,
+  flexion: number,
+  skin: boolean
+) {
+  const knuckle = kind === "mcp";
+  const span = radius * (knuckle ? 0.8 : 0.72);
+  const bow = radius * (knuckle ? 0.42 : 0.22);
+  const flex = unit(Math.abs(flexion));
+  const arc = (y: number, width: number) => {
+    ctx.moveTo(-span * width, y);
+    ctx.quadraticCurveTo(0, y - bow * width, span * width, y);
+  };
+  const fold = ctx.createLinearGradient(-span, 0, span, 0);
+  const ink = skin ? "#76311c" : "#142c52";
+  fold.addColorStop(0, ink + "00");
+  fold.addColorStop(0.27, ink + "87");
+  fold.addColorStop(0.7, ink + "93");
+  fold.addColorStop(1, ink + "00");
+  ctx.lineWidth = radius * (0.11 + 0.03 * flex);
+  ctx.strokeStyle = fold;
+  ctx.beginPath();
+  arc(bow * 0.55, 1);
+  if (kind === "pip") arc(-radius * (0.12 + 0.06 * flex), 0.76);
+  ctx.stroke();
+  ctx.lineWidth = radius * 0.1;
+  ctx.strokeStyle = "#fff9ee58";
+  ctx.beginPath();
+  arc(bow * 0.55 + radius * 0.13, 0.61);
+  ctx.stroke();
+}
 
 // A short, rounded nail within the fingertip. The local unit is one pad
 // radius, with the free edge pointing away from the wrist.
@@ -36,6 +83,9 @@ function drawNail(ctx: CanvasRenderingContext2D, skin: boolean) {
 }
 
 export class HandSurface {
+  private left = 0;
+  private right = 0;
+  private top = 0;
   private readonly height: Float32Array;
   private readonly coverage: Float32Array;
   private readonly temp: Float32Array;
@@ -57,7 +107,7 @@ export class HandSurface {
 
   // Width and dorsal relief are independent. The metacarpals form a
   // shallow arch, while each phalanx has a rounder cross section.
-  private segment(a: Point, b: Point, ra: number, rb: number, relief = 1, blend = 0) {
+  private segment(a: Point, b: Point, ra: number, rb: number, relief = 1, blend = 0, taper = 0) {
     const { zoom, width, rows, height, coverage } = this;
     const margin = Math.max(4, blend);
     const r = Math.max(ra, rb) + margin;
@@ -65,6 +115,9 @@ export class HandSurface {
     const xmax = Math.min(width, Math.ceil((Math.max(a.x, b.x) + r) * zoom));
     const ymin = Math.max(0, Math.floor((Math.min(a.y, b.y) - r) * zoom));
     const ymax = Math.min(rows, Math.ceil((Math.max(a.y, b.y) + r) * zoom));
+    this.left = Math.min(this.left, xmin);
+    this.right = Math.max(this.right, xmax);
+    this.top = Math.min(this.top, ymin);
     const dx = b.x - a.x,
       dy = b.y - a.y,
       length = dx * dx + dy * dy || 1;
@@ -73,7 +126,7 @@ export class HandSurface {
       for (let i = xmin; i < xmax; i++) {
         const x = i / zoom - a.x,
           t = unit((x * dx + y * dy) / length),
-          rad = mix(ra, rb, t);
+          rad = mix(ra, rb, t) - 4 * t * (1 - t) * taper;
         const d2 = (x - dx * t) ** 2 + (y - dy * t) ** 2;
         const gap = rad - Math.sqrt(d2);
         if (gap < -margin) continue;
@@ -89,31 +142,40 @@ export class HandSurface {
     }
   }
   private blur(field: Float32Array, r: number) {
-    const { width, rows, temp } = this;
+    // Most frames only occupy half of the tile. Restrict both passes to
+    // the padded bounds and write the vertical pass back into the field.
+    const { width, rows, temp, left, right, top } = this;
     for (const stride of [1, width]) {
-      const n = stride === 1 ? width : rows;
-      for (let line = 0; line < (stride === 1 ? rows : width); line++) {
-        const start = stride === 1 ? line * width : line;
-        let sum = field[start] * r;
-        for (let k = 0; k <= r; k++) sum += field[start + stride * k];
+      const horizontal = stride === 1;
+      const src = horizontal ? field : temp;
+      const dst = horizontal ? temp : field;
+      const n = horizontal ? right - left : rows - top;
+      const lines = horizontal ? rows - top : right - left;
+      for (let line = 0; line < lines; line++) {
+        const start = top * width + left + (horizontal ? line * width : line);
+        let sum = src[start] * r;
+        for (let k = 0; k <= r; k++) sum += src[start + stride * k];
         for (let i = 0; i < n; i++) {
-          temp[start + i * stride] = sum / (2 * r + 1);
+          dst[start + i * stride] = sum / (2 * r + 1);
           sum +=
-            field[start + Math.min(n - 1, i + r + 1) * stride] -
-            field[start + Math.max(0, i - r) * stride];
+            src[start + Math.min(n - 1, i + r + 1) * stride] -
+            src[start + Math.max(0, i - r) * stride];
         }
       }
-      field.set(temp);
     }
   }
   draw(rig: Rig, skin: boolean) {
     const { ctx, zoom, width, height, rows, coverage, image } = this;
     const s = rig.scale;
+    this.left = width;
+    this.right = 0;
+    this.top = rows;
     height.fill(-6);
     coverage.fill(-10);
     const local = (p: Point) => point(p.x - rig.wrist.x - tile.left, p.y - rig.wrist.y - tile.top, p.z);
     const w = local(rig.wrist);
     const joints = rig.fingers.map((f) => f.points.map(local));
+    const radii = rig.fingers.map(jointRadii);
     const bases = joints.map(([base]) => base);
     const elbow = local(rig.forearm);
     const arm = between(w, elbow, 0.34);
@@ -152,24 +214,27 @@ export class HandSurface {
     for (const f of rig.fingers) {
       const p = joints[f.finger - 1],
         r = f.pad;
-      // Retain the full contact pad at the tip. Taper the shaft and
-      // give the middle joint a small rise beneath the skin.
-      const proximal = between(p[0], p[1], 0.64);
-      this.segment(p[0], proximal, r * 1.34, r * 1.1);
-      this.segment(proximal, p[1], r * 1.1, r * 1.19);
-      this.segment(p[1], p[2], r * 1.19, r * 1.03);
-      this.segment(p[2], p[3], r * 1.03, r);
+      // Narrow the shafts between raised joints. Round caps keep the
+      // upper joint visible even when the next link projects to a point.
+      const [base, bend, last] = radii[f.finger - 1];
+      this.segment(p[0], p[1], base, bend, 1, 0, r * 0.18);
+      this.segment(p[1], p[2], bend, last, 1, 0, r * 0.13);
+      this.segment(p[2], p[3], last, r, 1, 0, r * 0.08);
+      for (let i = f.finger === 1 ? 1 : 0; i < 3; i++) {
+        const radius = radii[f.finger - 1][i];
+        this.segment(p[i], p[i], radius, radius, 1.22);
+      }
     }
     this.blur(coverage, Math.round(1.8 * zoom));
-    this.blur(coverage, Math.round(1.45 * zoom));
+    this.blur(coverage, Math.round(1.1 * zoom));
     this.blur(height, Math.round(2.2 * zoom));
-    this.blur(height, Math.round(1.7 * zoom));
+    this.blur(height, Math.round(1.25 * zoom));
     const tint = skin ? [221, 163, 144] : rig.side === "RH" ? [67, 186, 164] : [125, 126, 222];
     const rgb = image.data;
     rgb.fill(0);
-    for (let y = 1; y < rows - 1; y++) {
+    for (let y = Math.max(1, this.top); y < rows - 1; y++) {
       const fade = unit((w.y + 43 - y / zoom) / 48);
-      for (let x = 1; x < width - 1; x++) {
+      for (let x = Math.max(1, this.left); x < Math.min(width - 1, this.right); x++) {
         const k = y * width + x;
         if (coverage[k] < -0.5) continue;
         const dx = (height[k + 1] - height[k - 1]) * zoom * 0.5;
@@ -192,35 +257,37 @@ export class HandSurface {
       return unit((0.36 * p.z + radius + 4 - height[y * width + x]) / 4);
     };
     for (const f of rig.fingers) {
-      const [base, bend, last, tip] = joints[f.finger - 1];
-      const angle = Math.atan2(last.x - base.x, base.y - last.y);
+      const chain = joints[f.finger - 1];
+      const [, , last, tip] = chain;
+      const angle = Math.atan2(f.lateral.y, f.lateral.x);
       const curl = (tip.x - last.x) * Math.sin(angle) - (tip.y - last.y) * Math.cos(angle);
-      ctx.save();
-      ctx.globalAlpha = exposure(bend, f.pad * 1.19);
-      ctx.translate(bend.x, bend.y);
-      ctx.rotate(angle);
-      ctx.lineWidth = 0.65;
-      ctx.strokeStyle = skin ? "#92463363" : "#29486157";
-      ctx.beginPath();
-      for (const y of [-1.3, 0.6]) {
-        const span = f.pad * (y > 0 ? 0.55 : 0.42);
-        ctx.moveTo(-span, y * s);
-        ctx.quadraticCurveTo(0, (y - 1) * s, span, y * s);
+      for (const [i, kind] of f.jointKinds.entries()) {
+        if (kind === "cmc") continue;
+        const joint = chain[i];
+        const radius = radii[f.finger - 1][i];
+        const visibility = exposure(joint, radius * 1.22);
+        if (!visibility) continue;
+        ctx.save();
+        ctx.globalAlpha = visibility;
+        ctx.translate(joint.x, joint.y);
+        ctx.rotate(angle);
+        drawJoint(ctx, kind, radius, f.joints[i + 1].q, skin);
+        ctx.restore();
       }
-      ctx.stroke();
-      ctx.restore();
       // The nail rolls over the pad as the last joint bends. Project
       // its length and let the free edge disappear last when tucked.
-      const facing = unit(curl / f.bones[2] + 0.25);
+      const facing = unit(curl / f.bones[2] + 0.16);
       if (!facing) continue;
       const r = f.pad;
       const thumb = f.finger === 1;
       const elevation = (last.z - tip.z) / f.bones[2];
+      const forward = (0.62 * elevation - 0.25 * facing) * r;
+      const nail = point(tip.x + forward * Math.sin(angle), tip.y - forward * Math.cos(angle), tip.z);
       ctx.save();
-      ctx.globalAlpha = exposure(tip, r) * unit(facing * 3);
-      ctx.translate(tip.x, tip.y);
+      ctx.globalAlpha = exposure(nail, r) * unit(facing * 3);
+      ctx.translate(nail.x, nail.y);
       ctx.rotate(angle);
-      ctx.translate(thumb ? -rig.dir * r * 0.36 : 0, -0.48 * r * elevation);
+      if (thumb) ctx.translate(-rig.dir * r * 0.36, 0);
       ctx.scale(thumb ? 0.62 * r : r, r * facing);
       drawNail(ctx, skin);
       ctx.restore();

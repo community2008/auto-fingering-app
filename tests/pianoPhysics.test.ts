@@ -16,6 +16,82 @@ function motion(rh: Stroke[], lh: Stroke[] = [], preset: SpanPreset = "M") {
 }
 
 describe("articulated piano simulation", () => {
+  it.each(["S", "M", "L"] as const)(
+    "keeps the middle phalanx open and the striking pad nearly vertical (%s)",
+    (preset) => {
+      for (const midi of [60, 61]) {
+        const play = motion([note(midi, 3)], [note(100 - midi, 3)], preset);
+        const world = play.at(0.2);
+        expect(play.check(0.2, world).invalidHands.size).toBe(0);
+        for (const rig of Object.values(world.hands)) {
+          const middle = rig.fingers[2];
+          const [, pip, dip, tip] = middle.points;
+          expect(pip.y - dip.y).toBeGreaterThan(middle.pad);
+          expect(Math.abs(tip.y - dip.y)).toBeLessThan(middle.pad);
+          for (const digit of rig.fingers) {
+            if (digit !== middle) expect(digit.tip.y).toBeLessThan(digit.points[2].y);
+          }
+        }
+      }
+    }
+  );
+
+  it("moves the thumb in with the wrist past an index finger on a white key", () => {
+    const play = motion([note(83, 2, 0, 0.4), note(82, 1, 0.4, 0.8), note(86, 3, 0.4, 0.8)], [], "S");
+    for (const t of [0.44, 0.52, 0.65]) {
+      const w = play.at(t);
+      expect(play.check(t, w).invalidHands.size).toBe(0);
+    }
+  });
+
+  it.each(["S", "M", "L"] as const)(
+    "keeps the raised ring finger clear of the outgoing middle finger during a shift (%s)",
+    (preset) => {
+      const play = motion([], [note(51, 3, 0, 0.4), note(58, 1, 0.4, 1)], preset);
+      for (let tick = 140; tick <= 215; tick++) {
+        const w = play.at(tick * STEP);
+        expect(w.maxOverlap).toBeLessThanOrEqual(5);
+        const [, , middle, ring] = w.hands.LH.fingers;
+        expect(ring.tip.x).toBeLessThan(middle.tip.x);
+      }
+      expect(play.check(0.45, play.at(0.45)).invalidHands.size).toBe(0);
+    }
+  );
+
+  it.each([
+    {
+      preset: "S",
+      side: "RH",
+      before: [[82, 1], [86, 2], [89, 3], [94, 5]],
+      after: [[82, 1], [94, 5]],
+      key: 82,
+    },
+    {
+      preset: "L",
+      side: "LH",
+      before: [[53, 4], [58, 2]],
+      after: [[46, 5], [53, 3], [58, 1]],
+      key: 58,
+    },
+  ] as const)("leaves room for a repeated black key to rebound between chords ($preset)", ({
+    preset, side, before, after, key,
+  }) => {
+    const notes = [
+      ...before.map(([m, f]) => note(m, f)),
+      ...after.map(([m, f]) => note(m, f, 0.5, 1)),
+    ];
+    const play = side === "RH" ? motion(notes, [], preset) : motion([], notes, preset);
+    const depths = [];
+    for (let tick = 210; tick <= 264; tick++) {
+      depths.push(play.at(tick * STEP).keys[key - 21].depth);
+    }
+    const threshold = 0.6 * travel(true);
+    expect(depths[0]).toBeGreaterThan(threshold);
+    expect(Math.min(...depths)).toBeLessThan(threshold);
+    expect(depths.at(-1)).toBeGreaterThan(threshold);
+    expect(play.check(0.55, play.at(0.55)).invalidHands.size).toBe(0);
+  });
+
   it.each(["RH", "LH"] as const)(
     "transfers tip loads through pitched and turned joints (%s)",
     (side) => {
@@ -126,6 +202,23 @@ describe("articulated piano simulation", () => {
         expect(distance(wrist, track.goal(t))).toBeLessThan(0.01);
         expect(track.poses[track.at(t)].down.size).toBe(1);
         expect(play.check(t, play.at(t)).invalidHands.size).toBe(0);
+      }
+    }
+  );
+
+  it.each(["S", "M", "L"] as const)(
+    "clears neighbouring fingers in a chromatic run on a shared wrist (%s)",
+    (preset) => {
+      const rh = [note(67, 1, 0, 0.1), note(68, 2, 0.1, 0.2), note(69, 3, 0.2)];
+      const lh = rh.map((n) => ({ ...n, midi: 100 - n.midi }));
+      const play = motion(rh, lh, preset);
+      for (let tick = 0; tick < 144; tick++) {
+        const t = tick * STEP;
+        const world = play.at(t);
+        const check = play.check(t, world);
+        expect(world.maxOverlap).toBeLessThanOrEqual(5);
+        expect(check.hiddenHands.size).toBe(0);
+        if (tick % 48 === 24) expect(check.invalidHands.size).toBe(0);
       }
     }
   );
@@ -298,6 +391,48 @@ describe("articulated piano simulation", () => {
       expect(check.missing).toHaveLength(1);
       expect(check.invalidHands).toEqual(new Set(["RH"]));
       expect(check.hiddenHands.size).toBe(0);
+    }
+  });
+
+  it.each([
+    ["S", 3],
+    ["S", 5],
+    ["M", 4],
+    ["M", 5],
+    ["L", 4],
+    ["L", 5],
+  ] as const)("keeps both hands visible leaving a sustained black-key octave (%s, LH %i)", (preset, finger) => {
+    // zhizhan, bars 8–9. The next LH finger depends on the span and solver mode.
+    const play = motion(
+      [note(66, 1), note(73, 3, 0.5, 0.8)],
+      [note(39, 5), note(51, 1), note(49, finger, 0.5, 0.8)],
+      preset
+    );
+    const hidden = [];
+    for (let tick = 180; tick <= 264; tick++) {
+      const t = tick * STEP;
+      const check = play.check(t, play.at(t));
+      if (check.hiddenHands.size) hidden.push([tick, ...check.hiddenHands]);
+      // Keep pressure through the hold and land promptly after the transfer.
+      if (t <= 0.42 || t >= 0.51) expect(check.invalidHands.size).toBe(0);
+    }
+    expect(hidden).toEqual([]);
+  });
+
+  it("flags an early or lingering fingertip without hiding the hand or excusing wrong keys", () => {
+    const planned = motion([note(61, 2, 0.25, 0.5)]);
+    const actual = motion([note(61, 2, 0, 0.8)]).at(0.3);
+    for (const t of [0.245, 0.505]) {
+      const check = planned.check(t, actual);
+      expect(check.extra).toEqual([61]);
+      expect(check.invalidHands).toEqual(new Set(["RH"]));
+      expect(check.hiddenHands.size).toBe(0);
+    }
+    expect(planned.check(0.1, actual).hiddenHands).toEqual(new Set(["RH"]));
+    const wrongKey = motion([note(63, 2)]).at(0.3);
+    const wrongFinger = motion([note(61, 3)]).at(0.3);
+    for (const world of [wrongKey, wrongFinger]) {
+      expect(planned.check(0.245, world).hiddenHands).toEqual(new Set(["RH"]));
     }
   });
 

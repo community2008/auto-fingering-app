@@ -57,7 +57,6 @@ export function HandOverlay({
       {rig.fingers.map((digit) => {
         const f = digit.finger,
           fp = posture.fingers[f];
-        const joints = f === 1 ? ["cmc", "mcp", "ip"] : ["mcp", "pip", "dip"];
         return (
           <g
             key={f}
@@ -66,19 +65,17 @@ export function HandOverlay({
             data-press-depth={fp.pressDepth.toFixed(2)}
             data-held={fp.isHeld}
           >
-            {joints.map((name, i) => {
+            {/* Metadata only. The canvas handles depth and occlusion for the skin. */}
+            {digit.jointKinds.map((name, i) => {
               const p = digit.points[i];
               return (
-                <ellipse
+                <g
                   key={name}
-                  cx={p.x}
-                  cy={p.y}
-                  rx={digit.pad * 0.84}
-                  ry={2.2}
                   data-joint-kind={name}
+                  data-x={p.x.toFixed(2)}
+                  data-y={p.y.toFixed(2)}
                   data-height={p.z.toFixed(2)}
-                  fill={skin ? "#924633" : "#1e4063"}
-                  opacity={0.09}
+                  data-flexion={digit.joints[i + 1].q.toFixed(3)}
                 />
               );
             })}
@@ -111,19 +108,21 @@ export function contactBadges(
     for (const fp of posture.contacts ?? []) {
       const { finger, targetMidi: midi } = fp;
       const x = midiToWhiteUnitX(midi) * PIANO_WHITE_KEY_W;
-      const projected =
-        !invalid?.has(posture.hand) && world?.hands[posture.hand].fingers[finger - 1].tip;
-      const anchorY =
-        projected && Math.abs(projected.x * PIANO_MM_TO_PX - x) < 7
-          ? projected.y * PIANO_MM_TO_PX
-          : fp.isBlack
-            ? 103
-            : 139;
-      const start = Math.max(89, Math.min(149, anchorY));
+      const digit = !invalid?.has(posture.hand) && world?.hands[posture.hand].fingers[finger - 1];
+      const projected = digit && Math.abs(digit.tip.x * PIANO_MM_TO_PX - x) < 7;
+      const anchorY = projected ? digit.tip.y * PIANO_MM_TO_PX : fp.isBlack ? 103 : 139;
+      // A vertical pad can hide the entire last joint behind a number.
+      // Place the badge just beyond both, on the same key.
+      const start = projected
+        ? Math.max(
+            fp.isBlack ? 55 : 125,
+            Math.min(anchorY, digit.points[2].y * PIANO_MM_TO_PX) - digit.pad * PIANO_MM_TO_PX - 11
+          )
+        : anchorY;
       let y = start;
-      for (let i = 0; i < 36; i++) {
+      for (let i = 0; i < 50; i++) {
         const test = start + (i % 2 === 0 ? 1 : -1) * Math.ceil(i / 2) * 4;
-        if (test < 85 || test > 155) continue;
+        if (test < 55 || test > 155) continue;
         if (placed.every((b) => (x - b.x) ** 2 + (test - b.y) ** 2 >= 22 ** 2)) {
           y = test;
           break;
@@ -161,7 +160,9 @@ export function FingerLabels({ badges, dim }: { badges: Badge[]; dim: Record<Han
             aria-label={label}
           >
             <title>{label}</title>
-            {Math.abs(y - anchorY) > 10 && <line y2={anchorY - y} stroke={color} strokeWidth={1.5} />}
+            {Math.abs(y - anchorY) > 15 && (
+              <line y2={anchorY - y - 5 * Math.sign(anchorY - y)} stroke={color} strokeWidth={1.5} />
+            )}
             <circle
               r={10}
               fill="white"

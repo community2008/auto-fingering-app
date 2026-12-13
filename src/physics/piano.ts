@@ -101,6 +101,38 @@ const thumbLimits = [
   [0, 1.75],
   [-0.15, 1.52],
 ];
+
+function boneLengths(f: Finger, scale: number) {
+  const length = BASE_FINGER_LENGTH_MM[f] * scale;
+  return f === 1
+    ? [METACARPAL_1_LENGTH_MM * scale, length * 0.56, length * 0.44]
+    : [length * 0.46, length * 0.3, length * 0.24];
+}
+
+const distalCoupling = (finger: Finger) => (finger === 1 ? 0.82 : 0.65);
+
+// In the flexion plane, prescribe the last link's inclination below the
+// horizontal and solve for the bend that accounts for the vertical drop.
+// This is a preferred reach for the planner. Digit.aim still solves the
+// actual 3D target, including the near-vertical correction for tight chords.
+export function preferredReach(f: Finger, scale: number, drop: number, inclination: number) {
+  const [a, b, c] = boneLengths(f, scale);
+  const ratio = distalCoupling(f);
+  const ranges = f === 1 ? thumbLimits : limits;
+  let lo = Math.max(0, (inclination - ranges[1][1]) / (1 + ratio));
+  let hi = Math.min(ranges[2][1], (inclination - ranges[1][0]) / (1 + ratio));
+  const remaining = drop - c * Math.sin(inclination);
+  for (let i = 0; i < 10; i++) {
+    const bend = (lo + hi) * 0.5;
+    const middle = inclination - ratio * bend;
+    if (a * Math.sin(middle - bend) + b * Math.sin(middle) > remaining) lo = bend;
+    else hi = bend;
+  }
+  const bend = (lo + hi) * 0.5;
+  const middle = inclination - ratio * bend;
+  return a * Math.cos(middle - bend) + b * Math.cos(middle) + c * Math.cos(inclination);
+}
+
 export class Axis {
   q = 0;
   velocity = 0;
@@ -142,23 +174,23 @@ export const bases = [
 
 export class Digit {
   readonly joints: Axis[];
+  readonly jointKinds: readonly ["cmc", "mcp", "ip"] | readonly ["mcp", "pip", "dip"];
   readonly bones: number[];
   readonly points = [point(), point(), point(), point()];
   readonly goal = [0, 0, 0, 0];
   readonly masses: number[];
   readonly pad: number;
   private readonly radial = point();
-  private readonly lateral = point();
+  // Common flexion axis in world space. It stays defined even when a
+  // phalanx points straight down and has no projected length.
+  readonly lateral = point();
   constructor(
     readonly finger: Finger,
     readonly hand: Rig
   ) {
     const s = hand.scale;
-    const length = BASE_FINGER_LENGTH_MM[finger] * s;
-    this.bones =
-      finger === 1
-        ? [METACARPAL_1_LENGTH_MM * s, length * 0.56, length * 0.44]
-        : [length * 0.46, length * 0.3, length * 0.24];
+    this.jointKinds = finger === 1 ? ["cmc", "mcp", "ip"] : ["mcp", "pip", "dip"];
+    this.bones = boneLengths(finger, s);
     this.pad = radius[finger] * s;
     this.masses = this.bones.map((l) => Math.PI * this.pad ** 2 * l * 1.1e-6);
     this.joints = (finger === 1 ? thumbLimits : limits).map((range, i) => {
@@ -196,7 +228,7 @@ export class Digit {
     const [l1, l2, l3] = this.bones;
     const length2 = planar * planar + z * z;
     // Monotone inversion of the three-link reach with coupled distal curl.
-    const coupling = this.finger === 1 ? 0.82 : 0.65;
+    const coupling = distalCoupling(this.finger);
     // For a nearly vertical press keep the distal pad pointing down by
     // transferring some curl to the PIP. Taper the correction to zero at
     // the PIP limit so the same minimum reach remains available.
