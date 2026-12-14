@@ -111,11 +111,11 @@ export interface SolveOptions {
   ignoreExistingFingerings?: boolean;
   /** Precomputed soft prior table (single-pass). */
   prior?: PriorTable | null;
-  /** Pluggable FingeringPrior model (runs up to 2 teacher-forced rounds). */
+  /** Score models run once. History-conditioned models can run a second pass. */
   priorModel?: FingeringPrior | null;
-  /** Soft prior strength multiplier `lambda >= 0` (default `0.85`). */
+  /** Nonnegative prior strength. Omit to use the model's default. */
   priorLambda?: number;
-  /** Per-note cap on `-logProb` before scaling by `lambda` (default `6.0`). */
+  /** Cap on the log loss before scaling by lambda. Does not affect mismatch loss. */
   priorPerNoteCap?: number;
 }
 

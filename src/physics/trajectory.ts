@@ -7,11 +7,13 @@ import {
 import type { HandPostureIndex } from "../components/handPostureModel";
 import { getMaxSpan, isBlackKey, keyPos, SPAN_PRESET_SCALE } from "../solver/keyboard";
 import {
+  MAX_OVERLAP_MM,
   PianoWorld,
   STEP,
   bases,
   clamp,
   digits,
+  fingerClearanceProbe,
   keyTop,
   keyX,
   point,
@@ -41,6 +43,8 @@ export interface Stroke {
 interface Pose extends Target {
   time: number;
   down: Map<Finger, Stroke>;
+  /** Digits sharing this wrist position during a run, including upcoming attacks. */
+  runFingers?: ReadonlySet<Finger>;
   ambiguous: boolean;
   conflict?: boolean;
   flight?: { duration: number; rise: number; settle: number };
@@ -346,6 +350,7 @@ function groupRuns(poses: Pose[], dir: number, scale: number) {
       const crowded = keys.some((x) => keys.some((y) => y > x && y - x < 1));
       const shape = placeHand(span, dir, scale, first.time, undefined, crowded);
       const relaxed = crowded ? placeHand(new Map(), dir, scale, first.time, shape) : null;
+      const runFingers = new Set(span.keys());
       for (let k = i; k < j; k++) {
         const { down, time } = poses[k];
         const tips = shape.tips.map((p, f) => {
@@ -354,7 +359,7 @@ function groupRuns(poses: Pose[], dir: number, scale: number) {
           const x = relaxed ? mix(p.x, relaxed.tips[f].x, 0.5) : p.x;
           return { ...p, x, z: Math.max(25, p.z) };
         });
-        poses[k] = { ...shape, time, down, tips };
+        poses[k] = { ...shape, time, down, tips, runFingers };
       }
       // A following rest was fitted to the last isolated note. Refit it
       // too, so the wrist stays over the run until the last finger lifts.
@@ -494,11 +499,16 @@ export class HandTrack {
     return i;
   }
 
-  goal(time: number, corrections?: ReadonlyMap<Stroke, number>, poses: readonly Pose[] = this.poses): Target {
+  goal(
+    time: number,
+    corrections?: ReadonlyMap<Stroke, number>,
+    poses: readonly Pose[] = this.poses,
+    fit?: (pose: Pose) => Pose
+  ): Target {
     const i = this.at(time);
-    const pose = poses[i],
-      prev = poses[i - 1],
-      next = poses[i + 1];
+    const pose = fit ? fit(poses[i]) : poses[i];
+    const prev = fit && poses[i - 1] ? fit(poses[i - 1]) : poses[i - 1];
+    const next = fit && poses[i + 1] ? fit(poses[i + 1]) : poses[i + 1];
     const goal = this.prepare(time, pose, next, corrections);
     const age = time - pose.time;
     // A planned flight to rest has already lifted the fingers. Otherwise
@@ -697,6 +707,73 @@ function planRestClearance(track: HandTrack, other: HandTrack, dir: number, scal
   return poses;
 }
 
+// A free fingertip may have room while the proximal phalanx crowds a
+// neighbour. Search a small cone above its rest position. Neither the
+// wrist nor the fingertips playing the chord are optimization variables.
+const hoverDirections = [[0, 0], [-1, 0], [1, 0], [0, 1], [0, -1]];
+
+function planHover(hand: Hand, preset: SpanPreset) {
+  const probe = fingerClearanceProbe(hand, preset);
+  const cache = new WeakMap<Pose, Pose>();
+  function solve(pose: Pose): Pose {
+    const assigned = pose.runFingers ?? pose.down;
+    if (!assigned.size || assigned.size === 5 || pose.conflict || pose.ambiguous) return pose;
+    // A strike aims below the key to generate pressure. Estimate the resting
+    // pose with the pad on the depressed key surface, not below it.
+    const tips = pose.tips.slice();
+    for (const [f, n] of pose.down) {
+      const black = isBlackKey(n.midi);
+      tips[f] = { ...tips[f], z: keyTop(black) + probe.fingers[f - 1].pad - travel(black) };
+    }
+    probe.pose({ ...pose, tips });
+    let changed = false;
+    for (const digit of probe.fingers) {
+      const f = digit.finger;
+      const tip = pose.tips[f];
+      if (assigned.has(f)) {
+        tips[f] = tip;
+        continue;
+      }
+      const initial = probe.overlap(f);
+      if (initial <= MAX_OVERLAP_MM) continue;
+      // Compare fractional pad compression and travel relative to finger length.
+      const length = digit.bones[0] + digit.bones[1] + digit.bones[2];
+      const weight = (2 * digit.pad / length) ** 2;
+      let best = initial ** 2;
+      for (let step = 1; step <= 3; step++) {
+        const lift = step * digit.pad;
+        const effort = weight * lift * lift;
+        if (effort >= best) break;
+        for (const [x, y] of hoverDirections) {
+          const trial = point(tip.x + probe.dir * x * lift, tip.y + y * lift, tip.z + lift);
+          // Do not clear a knuckle by crossing an idle finger over a neighbour.
+          if (digits.some(other => (other - f) * (tips[other].x - trial.x) * probe.dir < 0)) continue;
+          probe.place(f, trial);
+          const overlap = probe.overlap(f);
+          const cost = effort * (1 + x * x + y * y) + overlap ** 2;
+          if (overlap <= MAX_OVERLAP_MM && cost < best) {
+            best = cost;
+            tips[f] = trial;
+          }
+        }
+      }
+      probe.place(f, tips[f]);
+      changed ||= tips[f] !== tip;
+    }
+    // Keep the original motion if the hand as a whole still cannot fit.
+    if (!changed || digits.some(f => probe.overlap(f) > MAX_OVERLAP_MM)) return pose;
+    return { ...pose, tips };
+  }
+  return (pose: Pose) => {
+    let fit = cache.get(pose);
+    if (!fit) {
+      fit = solve(pose);
+      cache.set(pose, fit);
+    }
+    return fit;
+  };
+}
+
 export function scoreTracks(index: HandPostureIndex) {
   const forHand = (hand: Hand) => {
     const data = hand === "RH" ? index.rh : index.lh;
@@ -798,12 +875,14 @@ export class PianoMotion {
   private readonly states = new Map<number, { tick: number; world: PianoWorld }>();
   private readonly corrections = new Map<Stroke, number>();
   private readonly poses: Record<Hand, Pose[]>;
+  private readonly hover: Record<Hand, (pose: Pose) => Pose>;
 
   constructor(
     readonly tracks: Record<Hand, HandTrack>,
     readonly preset: SpanPreset
   ) {
     const scale = SPAN_PRESET_SCALE[preset];
+    this.hover = { RH: planHover("RH", preset), LH: planHover("LH", preset) };
     this.poses = {
       RH: planRestClearance(tracks.RH, tracks.LH, 1, scale),
       LH: planRestClearance(tracks.LH, tracks.RH, -1, scale),
@@ -872,8 +951,8 @@ export class PianoMotion {
 
   private targets(t: number, corrections?: ReadonlyMap<Stroke, number>): Goals {
     const goals = {
-      RH: this.tracks.RH.goal(t, corrections, this.poses.RH),
-      LH: this.tracks.LH.goal(t, corrections, this.poses.LH),
+      RH: this.tracks.RH.goal(t, corrections, this.poses.RH, this.hover.RH),
+      LH: this.tracks.LH.goal(t, corrections, this.poses.LH, this.hover.LH),
     };
     const s = SPAN_PRESET_SCALE[this.preset];
     const gap = Math.abs(goals.RH.x - goals.LH.x);
@@ -969,7 +1048,7 @@ export class PianoMotion {
         pose = this.poses[hand][index],
         next = this.poses[hand][index + 1];
       if (pose.ambiguous) unorderedHands.add(hand);
-      if (pose.ambiguous || pose.conflict || world.overlap[hand] > 5) {
+      if (pose.ambiguous || pose.conflict || world.overlap[hand] > MAX_OVERLAP_MM) {
         invalidHands.add(hand);
         hiddenHands.add(hand);
       }
@@ -993,7 +1072,7 @@ export class PianoMotion {
               nearLanding(tip, next, n.finger, world));
           const lifting =
             next?.time === n.end &&
-            (goal ??= track.goal(time, this.corrections, this.poses[hand])).tips[n.finger].z > target.z + 1 &&
+            (goal ??= track.goal(time, this.corrections, this.poses[hand], this.hover[hand])).tips[n.finger].z > target.z + 1 &&
             tip.z > target.z;
           if (!lifting && !landing) hiddenHands.add(hand);
         }

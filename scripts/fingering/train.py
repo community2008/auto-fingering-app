@@ -1,7 +1,6 @@
 """Train the optional local TCN on CPU and export folded float32 weights."""
 
 import argparse
-import itertools
 import json
 import struct
 import zlib
@@ -10,59 +9,13 @@ from pathlib import Path
 
 import numpy as np
 import torch
+from features import encode, reverse
 from torch import nn
 
 # Match INPUTS, WIDTH, and DILATIONS in src/prior/temporal.ts.
 INPUTS, WIDTH, DILATIONS = 52, 48, (1, 2, 4, 8)
 BATCH, WINDOW, EPOCHS = 64, 64, 27
 DROPOUT, WEAK_WEIGHT = 0.25, 0.2
-
-
-def encode(ex):
-    """Order simultaneous attacks thumb to pinky in either hand."""
-    hand = 1 if ex["hand"] == "RH" else -1
-    data = np.array(ex["notes"])
-    idx = np.lexsort((data[:, 2] * hand, data[:, 0]))
-    notes = data[idx]
-    n = len(notes)
-    t = (notes[:, 0] - notes[0, 0]) * ex["sec"]
-    p = notes[:, 2] * hand
-    dur = np.maximum(0.1, notes[:, 1] * ex["sec"])
-    black = np.isin(notes[:, 2] % 12, [1, 3, 6, 8, 10])
-    x = np.zeros((len(t), INPUTS), np.float32)
-    x[:, 0] = 1
-    x[:, 1] = black
-    x[:, 2] = np.minimum(1, dur)
-    x[:, 3] = hand
-    i = np.arange(n)
-    first = np.searchsorted(t, t, "left")
-    last = np.searchsorted(t, t, "right") - 1
-    x[:, 4] = (i - first) / 4
-    x[:, 5] = (last - i) / 4
-    x[:, 6] = np.minimum(1, (p - p[first]) / 12)
-    x[:, 7] = np.minimum(1, (p[last] - p) / 12)
-    for offset, direction in ((8, -1), (30, 1)):
-        j = i + direction
-        other = np.clip(j, 0, n - 1)
-        dt = np.abs(t - t[other])
-        delta = p[other] - p
-        gap = dt - (dur[other] if direction < 0 else dur)
-        sl = x[:, offset : offset + 22]
-        sl[:, 0] = j == other
-        sl[:, 1] = np.minimum(1, dt)
-        sl[:, 2] = (dt == 0) & (j == other)
-        sl[:, 3] = np.clip(gap, -0.5, 0.5)
-        sl[:, 4] = np.clip(delta / 12, -1, 1)
-        sl[:, 5] = np.sign(delta)
-        sl[:, 6] = black[other]
-        sl[i, 13 + np.clip(delta, -6, 6)] = 1
-        sl[j != other] = 0
-        window = p[np.clip(i[:, None] + direction * np.arange(1, 6)[None, :], 0, n - 1)]
-        sl[:, 20] = np.clip((np.min(window, 1) - p) / 12, -1, 1)
-        sl[:, 21] = np.clip((np.max(window, 1) - p) / 12, -1, 1)
-    y = np.array(ex["labels"][0])[idx]
-    w = np.array(ex.get("weak", ex["labels"][0]))[idx]
-    return x, y, w, idx
 
 
 def flatten(data):
@@ -171,13 +124,7 @@ def train(directory):
     data = json.loads((directory / "with-weak.json").read_text())
     train = [e for e in data if e["cat"] == "train"]
     dev = [e for e in data if e["cat"] == "dev"]
-    for e in list(train):
-        # reverse simultaneous attacks together, avoiding conflicts by clipping to the next onset
-        t0 = max(n[0] for n in e["notes"])
-        times = sorted({t0 - n[0] for n in e["notes"]})
-        limit = {a: b - a for a, b in itertools.pairwise(times)}
-        ns = [[t0 - t, min(d, limit.get(t0 - t, d)), p] for t, d, p in e["notes"]]
-        train.append({**e, "notes": ns})
+    train.extend([reverse(e) for e in train])
     X, Y, L = flatten(train)
     print(f"Examples after time reversal: {len(train)}, validation: {len(dev)}")
     net = Net()

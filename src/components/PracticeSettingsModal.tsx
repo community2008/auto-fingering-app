@@ -1,4 +1,6 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import priorNotice from "../../NOTICE?raw";
+import { train as trainingSet } from "../../scripts/fingering/dataset-v1.json";
 import { DEFAULT_PRIOR_MODE, defaultStrength, isBundledPriorDisabled } from "../prior/types";
 import {
   DEFAULT_PIANO_TIMBRE,
@@ -17,16 +19,126 @@ import {
 } from "../guided/motorFsrs";
 import type { MidiConnectionState } from "../midi/webMidi";
 import type { PriorLoadProgress } from "../prior/loader";
+import { PRIOR_LABELS, strengthLabel } from "./priorLabels";
 import {
   CoachSettingsSection,
   type CoachSettingsSectionProps,
 } from "./CoachSettingsSection";
 
-const SPAN_PRESETS: Array<{ preset: SpanPreset; title: string }> = [
-  { preset: "S", title: "小手型（偏保守跨度，0.82×）" },
-  { preset: "M", title: "标准手型（1.00×）" },
-  { preset: "L", title: "大手型（上限纯八度，放宽八度内内指跨度，1.18×）" },
+const SPAN_PRESETS: Array<{ preset: SpanPreset; label: string; title: string }> = [
+  { preset: "S", label: "小", title: "小手型（偏保守跨度，0.82×）" },
+  { preset: "M", label: "中", title: "标准手型（1.00×）" },
+  { preset: "L", label: "大", title: "大手型（上限纯八度，放宽八度内内指跨度，1.18×）" },
 ];
+
+const NOTICE_URL = `data:text/plain;charset=utf-8,${encodeURIComponent(priorNotice)}`;
+
+// Counts after overlap masking. See docs/fingering/training-data.md.
+const { labelsBySource } = trainingSet;
+const TRAINING_SOURCES = [
+  { name: "Mutopia", count: labelsBySource.mutopia, url: "https://github.com/MutopiaProject/MutopiaProject/tree/af5f362f7544c78691b66f72d1529ffa68c7e6cb/ftp" },
+  { name: "RANOTE", count: labelsBySource.ranote, url: "https://ranote.zzxxccvv.com/en/about/sources" },
+  { name: "PDMX v9", count: labelsBySource.pdmx, url: "https://zenodo.org/records/15571083" },
+];
+
+function PriorSources() {
+  return (
+    <details data-testid="prior-sources" className="text-xs leading-5 text-slate-600">
+      <summary className="cursor-pointer py-2 font-medium text-teal-800">模型与数据来源</summary>
+      <p>
+        乐句模型使用 {trainingSet.labels.toLocaleString("en-US")} 个谱面指号训练。同一乐句可以有多种合理指法，
+        练习时以自己能放松、连贯地弹奏为准。
+      </p>
+      <ul className="my-2 grid grid-cols-3 gap-2">
+        {TRAINING_SOURCES.map(({ name, count, url }) => (
+          <li key={name}>
+            <a
+              className="block rounded-md border border-slate-200 py-1.5 text-center hover:bg-teal-50"
+              href={url}
+              target="_blank"
+              rel="noreferrer"
+            >
+              <span className="font-medium text-teal-800 underline underline-offset-2">{name}</span>
+              <span className="block tabular-nums">{count.toLocaleString("en-US")} 个指号</span>
+            </a>
+          </li>
+        ))}
+      </ul>
+      <p>轻量网络使用 Mutopia 乐谱和经典算法补充的指法。Lumikey 使用独立的预训练权重。</p>
+      <a
+        href={NOTICE_URL}
+        data-testid="prior-notice"
+        download="NOTICE.txt"
+        className="inline-block py-2 text-teal-800 underline underline-offset-2"
+      >
+        下载署名与许可说明
+      </a>
+    </details>
+  );
+}
+
+function PriorStrength({ mode, value, onChange }: {
+  mode: PriorMode;
+  value: number;
+  onChange?: (strength: number) => void;
+}) {
+  // Re-solving parses and renders the score. Commit a pointer drag once on
+  // release, and let keyboard users adjust the setting one step at a time.
+  const [draft, setDraft] = useState<number | null>(null);
+  const shown = draft ?? value;
+  const normal = defaultStrength(mode);
+  const label = strengthLabel(mode, shown);
+  return (
+    <div>
+      <div className="flex items-center gap-2">
+        <label htmlFor="prior-lambda-slider" className="font-medium text-slate-900">
+          模型影响程度
+        </label>
+        <span data-testid="prior-lambda-label" className="text-xs font-semibold tabular-nums text-teal-800">
+          {label} · {shown.toFixed(2)}
+        </span>
+        <button
+          type="button"
+          data-testid="prior-strength-reset"
+          className="ml-auto min-h-10 rounded-md px-2 text-xs text-teal-800 hover:bg-teal-50 disabled:text-slate-400"
+          disabled={shown === normal}
+          onClick={() => onChange?.(normal)}
+        >恢复默认</button>
+      </div>
+      <input
+        id="prior-lambda-slider"
+        data-testid="prior-lambda-slider"
+        type="range"
+        min={mode === "sequence" ? 0.5 : 0.1}
+        max={mode === "sequence" ? 12 : 2}
+        step={mode === "sequence" ? 0.5 : 0.05}
+        value={shown}
+        aria-valuetext={`${label}，权重 ${shown}`}
+        onPointerDown={e => {
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          setDraft(value);
+        }}
+        onChange={e => {
+          const next = e.currentTarget.valueAsNumber;
+          if (draft === null) onChange?.(next);
+          else setDraft(next);
+        }}
+        onPointerUp={e => {
+          const next = e.currentTarget.valueAsNumber;
+          setDraft(null);
+          if (next !== value) onChange?.(next);
+        }}
+        onPointerCancel={() => setDraft(null)}
+        onLostPointerCapture={() => setDraft(null)}
+        className="block h-10 w-full accent-teal-700"
+      />
+      <div className="flex justify-between text-[11px] text-slate-600">
+        <span>更看重手指移动的舒适度</span>
+        <span>更多参考模型建议</span>
+      </div>
+    </div>
+  );
+}
 
 export interface PracticeSettingsModalProps {
   open: boolean;
@@ -822,38 +934,39 @@ export function PracticeSettingsModal({
             <div className="space-y-2.5 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <div className="font-semibold text-slate-800">手型大小与指法求解偏好</div>
+                  <div className="font-semibold text-slate-800">手型与指法偏好</div>
                   <div className="text-[11px] text-slate-500">
-                    调整手掌跨度预设（S/M/L）与自动指法倾向
+                    按能轻松够到的跨度选择手型
                   </div>
                 </div>
                 <div
-                  className="inline-flex rounded-lg border border-slate-300 bg-white p-0.5 text-xs font-medium"
+                  className="inline-flex shrink-0 gap-0.5 rounded-lg border border-slate-300 bg-white p-0.5 text-xs font-medium"
                   role="group"
                   aria-label="手型跨度预设"
                 >
-                  {SPAN_PRESETS.map(({ preset, title }) => (
+                  {SPAN_PRESETS.map(({ preset, label, title }) => (
                     <button
                       key={preset}
+                      data-testid={`hand-span-${preset}`}
                       type="button"
                       title={title}
                       aria-pressed={handSpanProfile.preset === preset}
                       onClick={() =>
                         onChangeHandSpanProfile({ ...handSpanProfile, preset })
                       }
-                      className={`rounded-md px-2.5 py-1 transition ${
+                      className={`min-h-11 min-w-14 rounded-md px-2.5 transition ${
                         handSpanProfile.preset === preset
-                          ? "bg-slate-900 text-white shadow-xs"
+                          ? "bg-teal-700 text-white shadow-xs"
                           : "text-slate-600 hover:text-slate-900"
                       }`}
                     >
-                      {preset}
+                      {preset} {label}
                     </button>
                   ))}
                 </div>
               </div>
 
-              <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-slate-200/70 pt-2">
+              <label className="flex min-h-10 cursor-pointer items-center justify-between gap-3 border-t border-slate-200/70">
                 <span className="font-medium text-slate-900">尽量避免大拇指弹黑键</span>
                 <input
                   type="checkbox"
@@ -865,11 +978,11 @@ export function PracticeSettingsModal({
                       avoidThumbOnBlack: e.target.checked,
                     })
                   }
-                  className="h-4 w-4 shrink-0 accent-blue-600"
+                  className="h-5 w-5 shrink-0 accent-teal-700"
                 />
               </label>
 
-              <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-slate-200/70 pt-2">
+              <label className="flex min-h-10 cursor-pointer items-center justify-between gap-3 border-t border-slate-200/70">
                 <span className="font-medium text-slate-900">优先保持手位稳定</span>
                 <input
                   type="checkbox"
@@ -881,40 +994,38 @@ export function PracticeSettingsModal({
                       preferStablePosition: e.target.checked,
                     })
                   }
-                  className="h-4 w-4 shrink-0 accent-blue-600"
+                  className="h-5 w-5 shrink-0 accent-teal-700"
                 />
               </label>
 
               {onChangePriorMode && (
                 <div className="space-y-2 border-t border-slate-200/70 pt-2.5">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <div className="font-semibold text-slate-800">指法风格</div>
                       <div className="text-[11px] text-slate-500">
                         {isBundledPriorDisabled()
                           ? "此版本未内置模型。使用 Lumikey 需提供权重地址。"
-                          : "三种方式都在本机计算，保留可行的锁指并检查跨度。"}
+                          : "在本机计算，保留可行的锁指并检查跨度。"}
                       </div>
                     </div>
                     <div
                       data-testid="prior-mode-selector"
-                      className="inline-flex shrink-0 rounded-lg border border-slate-300 bg-white p-0.5 text-xs font-medium"
+                      className="flex w-full gap-0.5 rounded-lg border border-slate-300 bg-white p-0.5 text-xs font-medium"
                       role="group"
                       aria-label="指法风格"
                     >
-                      {([
-                        ["temporal", "temporal", "轻量网络"],
-                        ["model-assist", "assist", "Lumikey"],
-                        ["classic", "classic", "经典"],
-                      ] as const).filter(([mode]) => mode !== "temporal" || !isBundledPriorDisabled()).map(([mode, testName, label]) => (
+                      {(["sequence", "temporal", "model-assist", "classic"] as const)
+                        .filter(mode => !isBundledPriorDisabled() || mode === "classic" || mode === "model-assist")
+                        .map(mode => (
                         <button key={mode} type="button"
-                          data-testid={`prior-mode-${testName}-btn`}
+                          data-testid={`prior-mode-${mode === "model-assist" ? "assist" : mode}-btn`}
                           aria-pressed={priorMode === mode}
                           onClick={() => onChangePriorMode(mode)}
-                          className={`rounded-md px-2.5 py-1.5 transition ${
+                          className={`min-h-10 flex-1 rounded-md px-2 py-1.5 transition ${
                             priorMode === mode ? "bg-teal-700 text-white shadow-xs" : "text-slate-600 hover:bg-slate-100"
                           }`}
-                        >{label}</button>
+                        >{PRIOR_LABELS[mode]}</button>
                       ))}
                     </div>
                   </div>
@@ -925,35 +1036,17 @@ export function PracticeSettingsModal({
                       className="space-y-2 rounded-lg border border-slate-200 bg-white p-2.5"
                     >
                       <p className="text-xs text-slate-600">
-                        {priorMode === "temporal"
-                          ? "轻量网络同时参考前后音符，适合长曲和反复修改指法。首次载入约 120 KB。"
+                        {priorMode === "sequence"
+                          ? "根据前后音符和已有指法安排换指。用「局部重算」锁定一个音后，模型会重新评估附近的指法。"
+                          : priorMode === "temporal"
+                          ? "轻量网络参考前后音符，适合快速浏览长曲。首次载入约 120 KB。"
                           : "Lumikey 根据先前的手指位置预测下一个音，长曲计算较慢。首次载入约 790 KB。"}
                       </p>
-                      <div className="flex items-center justify-between">
-                        <label htmlFor="prior-lambda-slider" className="font-medium text-slate-900">
-                          模型影响程度
-                        </label>
-                        <span
-                          data-testid="prior-lambda-label"
-                          className="text-[11px] font-semibold text-slate-700"
-                        >
-                          {priorLambda === defaultStrength(priorMode) ? "默认" :
-                            priorLambda < defaultStrength(priorMode) ? "较弱" : "较强"}{" "}
-                          · λ={priorLambda.toFixed(2)}
-                        </span>
-                      </div>
-                      <input
-                        id="prior-lambda-slider"
-                        data-testid="prior-lambda-slider"
-                        type="range"
-                        min={0.1}
-                        max={2.0}
-                        step={0.05}
+                      <PriorStrength
+                        key={priorMode}
+                        mode={priorMode}
                         value={priorLambda}
-                        onChange={(e) =>
-                          onChangePriorLambda?.(Number.parseFloat(e.target.value))
-                        }
-                        className="w-full accent-blue-600"
+                        onChange={onChangePriorLambda}
                       />
 
                       {!priorFallbackReason && (priorLoading || priorProgress) && (
@@ -987,6 +1080,8 @@ export function PracticeSettingsModal({
                           已切换为经典算法。{priorFallbackReason}
                         </div>
                       )}
+
+                      <PriorSources />
 
                       {priorMode === "model-assist" && onChangeCustomModelBaseUrl && (
                         <div className="pt-1">

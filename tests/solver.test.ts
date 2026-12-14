@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { JSDOM } from "jsdom";
 import { parseMusicXml } from "../src/musicxml/parser";
 import { readMxlContainer } from "../src/musicxml/mxl";
-import { derivePositionsAndCues, solveFingering } from "../src/solver/solveFingering";
+import { computeAnchorLookahead, derivePositionsAndCues, solveFingering } from "../src/solver/solveFingering";
 import {
   IMPOSSIBLE_COST,
   computeHorizontalCost,
@@ -21,6 +21,66 @@ import { DEFAULT_HAND_SPAN_PROFILE, type Finger } from "../src/domain/types";
 import { perfBudget } from "./perfBudget";
 
 describe("solver seam: solveFingering", () => {
+  it("skips both sides of rejected shapes but keeps the diagnostic path for impossible chords", () => {
+    const { DOMParser } = new JSDOM("").window;
+    const xml = readFileSync(resolve(__dirname, "../test-corpus/01-single-staff-melody.musicxml"), "utf-8");
+    const [a, b] = parseMusicXml(xml, { DOMParser }).onsetSlices;
+    a.notes[0].midi = 60;
+    b.notes[0].midi = 62;
+    for (const s of [a, b]) {
+      s.notes.push({ ...s.notes[0], noteUid: s.sliceId + "-top", midi: s.notes[0].midi + 12 });
+    }
+    const shapes: Finger[][] = [[1, 5], [2, 3]];
+    const look = () => computeAnchorLookahead([a, b], [shapes, shapes], DEFAULT_HAND_SPAN_PROFILE);
+    const expected = computeHorizontalCost(a, shapes[0], b, shapes[0], DEFAULT_HAND_SPAN_PROFILE);
+    expect(look().horizontal[0]).toEqual([[expected.cost, Infinity], [Infinity, Infinity]]);
+    for (const s of [a, b]) s.notes[1].midi += 4;
+    const fallback = look();
+    expect(fallback.horizontal[0].flat().every(Number.isFinite)).toBe(true);
+    expect(fallback.backward[0].every(Number.isFinite)).toBe(true);
+  });
+
+  it("keeps reused transition matrices exact across edits, durations and hand preferences", () => {
+    const { DOMParser } = new JSDOM("").window;
+    const xml = readFileSync(resolve(__dirname, "../test-corpus/01-single-staff-melody.musicxml"), "utf-8");
+    const [a, b] = parseMusicXml(xml, { DOMParser }).onsetSlices;
+    const from: Finger[][] = [[1], [2], [3]];
+    const to: Finger[][] = [[2], [3], [5]];
+    function check(ignore = false, profile = DEFAULT_HAND_SPAN_PROFILE) {
+      const look = computeAnchorLookahead([a, b], [from, to], profile, ignore);
+      expect(look.horizontal[0]).toEqual(from.map(f => to.map(g =>
+        computeHorizontalCost(a, f, b, g, profile, ignore).cost
+      )));
+      look.horizontal[0][0][0] = -999;
+    }
+    a.notes[0].midi = 69;
+    b.notes[0].midi = 70;
+    b.onsetSec = a.onsetSec + 0.14;
+    check();
+    check();
+    a.notes[0].durationSec = 0.05;
+    check();
+    a.notes[0].anchorFinger = 1;
+    a.notes[0].anchorExitFinger = 4;
+    check();
+    check(true);
+    check(false, { ...DEFAULT_HAND_SPAN_PROFILE, avoidThumbOnBlack: false });
+    to.reverse();
+    check();
+    b.onsetSec += 0.013;
+    check();
+    b.notes[0].midi += 4;
+    check();
+    check(false, { ...DEFAULT_HAND_SPAN_PROFILE, preset: "S", preferStablePosition: true });
+    // The upper note of a chord can be the nearest departure key.
+    a.notes.push({ ...a.notes[0], midi: 73, noteUid: "upper", durationSec: 0.04,
+      anchorFinger: undefined, anchorExitFinger: undefined });
+    for (const shape of from) shape.push(5);
+    check();
+    a.notes[1].durationSec = 0.13;
+    check();
+  });
+
   it("prices the wrist motion beyond a grip continuously across the 200 ms warning threshold", () => {
     const move = (seconds: number) => evaluateDirectedNoteTransition(
       60, 2, 72, 5, "RH", 1, seconds, DEFAULT_HAND_SPAN_PROFILE, DEFAULT_COST_WEIGHTS, true

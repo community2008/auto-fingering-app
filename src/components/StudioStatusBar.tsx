@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { movementHint } from "./warningUtils";
+import { PRIOR_LABELS, strengthLabel } from "./priorLabels";
 import type {
   PriorMode,
   ScoreRepairOption,
@@ -147,12 +148,13 @@ export function StudioStatusBar({
             <strong>换指提示:</strong> {solveResult.transitionCues.length}
           </span>
         )}
-        {solveResult?.priorUsed && (
+        {solveResult?.priorUsed && priorMode !== "classic" && (
           <span
             data-testid="prior-used-badge"
+            title={`模型权重 ${priorLambda.toFixed(2)}`}
             className="hidden shrink-0 rounded-md bg-teal-50 px-2 py-1 text-[11px] font-medium text-teal-800 lg:inline"
           >
-            {priorMode === "temporal" ? "轻量网络" : "Lumikey"} · λ={priorLambda.toFixed(2)}
+            {PRIOR_LABELS[priorMode]} · {strengthLabel(priorMode, priorLambda)}
           </span>
         )}
         {priorFallbackReason && (

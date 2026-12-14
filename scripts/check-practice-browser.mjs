@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { chromium, webkit } from "playwright-core";
 
 const app = new URL(process.env.STUDIO_URL || "https://localhost:5173/");
@@ -79,7 +80,7 @@ try {
   await byId("step-current").locator("[data-step-pitch]").nth(3).waitFor();
   engraver.resolve();
   await waitForScore();
-  assert.deepEqual(models, ["/models/temporal-v1.bin"]);
+  assert.deepEqual(models, ["/models/sequence-v1.bin"]);
   assert.match(await score.locator("svg").first().textContent(), /琶音与和弦/);
   assert.equal(await byId("step-current").locator("[data-step-pitch]").count(), 4);
   await checkFit();
@@ -196,18 +197,59 @@ try {
   assert.deepEqual(uploads, [], "Built-in scores must stay out of the upload library");
 
   const badge = byId("prior-used-badge");
-  assert.match(await badge.textContent(), /轻量网络/);
+  assert.match(await badge.textContent(), /乐句模型/);
+  const requestsBeforeSwitch = models.length;
   await click("header-midi-status-btn");
+  const spans = page.getByRole("group", { name: "手型跨度预设" }).getByRole("button");
+  assert.equal(await spans.count(), 3);
+  for (const button of await spans.all()) {
+    const box = await button.boundingBox();
+    assert.ok(box.width >= 44 && box.height >= 44, "Hand size presets should be easy to tap");
+  }
+  const sources = byId("prior-sources");
+  await sources.locator("summary").click();
+  const { train } = JSON.parse(readFileSync(new URL("./fingering/dataset-v1.json", import.meta.url)));
+  assert.ok((await sources.innerText()).includes(train.labels.toLocaleString("en-US")));
+  const counts = train.labelsBySource;
+  for (const [i, count] of [counts.mutopia, counts.ranote, counts.pdmx].entries()) {
+    assert.ok((await sources.locator("li").nth(i).innerText()).includes(count.toLocaleString("en-US")));
+  }
+  assert.deepEqual(await sources.locator("a[target=_blank]").evaluateAll(links =>
+    links.map(link => new URL(link.href).hostname)), ["github.com", "ranote.zzxxccvv.com", "zenodo.org"]);
+  const notice = await byId("prior-notice").getAttribute("href");
+  assert.match(notice, /^data:text\/plain/);
+  assert.match(decodeURIComponent(notice), /RANOTE[\s\S]*PDMX v9/);
+  await sources.locator("summary").click();
   await click("prior-mode-classic-btn");
   await badge.waitFor({ state: "detached" });
   await click("prior-mode-assist-btn");
   await badge.waitFor({ state: "attached" });
   assert.match(await badge.textContent(), /Lumikey/);
+  assert.deepEqual(models.slice(-2).sort(), ["/models/lumikey-prior-left.bin", "/models/lumikey-prior-right.bin"]);
   await click("prior-mode-temporal-btn");
   await byId("prior-download-progress").filter({ hasText: "已就绪" }).waitFor();
   assert.match(await badge.textContent(), /轻量网络/);
+  assert.equal(models.at(-1), "/models/temporal-v1.bin");
+  await click("prior-mode-sequence-btn");
+  await byId("prior-download-progress").filter({ hasText: "已就绪" }).waitFor();
+  assert.match(await badge.textContent(), /乐句模型/);
+  assert.equal(models.length, requestsBeforeSwitch + 3, "Switching back must reuse the sequence model");
+  const strength = byId("prior-lambda-slider");
+  const initialStrength = await strength.inputValue();
+  await strength.scrollIntoViewIfNeeded();
+  const track = await strength.boundingBox();
+  await page.mouse.move(track.x + track.width / 2, track.y + track.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(track.x + track.width / 8, track.y + track.height / 2, { steps: 6 });
+  assert.notEqual(await strength.inputValue(), initialStrength);
+  assert.match(await badge.textContent(), /默认/, "Applying the model should wait for pointer release");
+  await page.mouse.up();
+  await badge.filter({ hasText: "较弱" }).waitFor({ state: "attached" });
+  await click("prior-strength-reset");
+  await badge.filter({ hasText: "默认" }).waitFor({ state: "attached" });
+  assert.equal(await strength.inputValue(), initialStrength);
+  assert.equal(models.length, requestsBeforeSwitch + 3);
   await click("practice-settings-close-btn");
-  assert.deepEqual(models.slice(-2).sort(), ["/models/lumikey-prior-left.bin", "/models/lumikey-prior-right.bin"]);
 
   // Landscape Safari leaves less vertical space once its controls are visible.
   // Zoom and the optional position lanes must leave the bottom of each key playable.
@@ -235,7 +277,7 @@ try {
   await head.tap();
   await click("finger-btn-2");
   await byId("anchor-indicators").getByRole("button").first().waitFor();
-  assert.match(await badge.textContent(), /轻量网络/);
+  assert.match(await badge.textContent(), /乐句模型/);
   if (await byId("popover-close-btn").isVisible()) await click("popover-close-btn");
   await click("reading-mode");
   await click("reading-fingers");
@@ -296,12 +338,12 @@ try {
   await click("header-midi-status-btn");
   await click("prior-mode-classic-btn");
   await byId("prior-fallback-alert").waitFor({ state: "detached" });
-  await click("prior-mode-temporal-btn");
+  await click("prior-mode-sequence-btn");
   await byId("prior-fallback-alert").waitFor();
   assert.equal(await byId("prior-download-progress").count(), 0, "Invalid weights reported ready");
   corruptModel = false;
   await click("prior-mode-classic-btn");
-  await click("prior-mode-temporal-btn");
+  await click("prior-mode-sequence-btn");
   await byId("prior-download-progress").filter({ hasText: "已就绪" }).waitFor();
   assert.equal(await byId("prior-fallback-alert").count(), 0);
   assert.deepEqual(errors, []);

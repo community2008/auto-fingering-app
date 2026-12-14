@@ -16,6 +16,46 @@ function motion(rh: Stroke[], lh: Stroke[] = [], preset: SpanPreset = "M") {
 }
 
 describe("articulated piano simulation", () => {
+  it.each(["RH", "LH"] as const)("clears the idle fingers without moving held contacts on the %s", hand => {
+    for (const chord of [
+      [note(63, 1), note(71, 2)],
+      [note(64, 1), note(69, 3), note(70, 5)],
+    ]) {
+      const notes = hand === "RH" ? chord : chord.map(n => ({ ...n, midi: 124 - n.midi }));
+      const play = hand === "RH" ? motion(notes, [], "L") : motion([], notes, "L");
+      const track = play.tracks[hand];
+      const initial = structuredClone(track.goal(0.2));
+      for (const t of [0.04, 0.2, 0.36]) {
+        const target = play.goals(t)[hand];
+        const world = play.at(t);
+        for (const n of notes) {
+          expect(target.tips[n.finger]).toEqual(initial.tips[n.finger]);
+          expect(world.contacts.some(c => c.hand === hand && c.finger === n.finger &&
+            c.tip && c.midi === n.midi && c.force > 0.01)).toBe(true);
+        }
+        expect(world.maxOverlap).toBeLessThanOrEqual(5);
+        expect(play.check(t, world).invalidHands.size).toBe(0);
+      }
+      expect(track.goal(0.2)).toEqual(initial);
+    }
+  });
+
+  it("keeps idle fingers in order when clearing a close three-note grip", () => {
+    for (const [preset, chord] of [
+      ["S", [note(60, 1), note(61, 4), note(64, 5)]],
+      ["M", [note(62, 1), note(63, 3), note(69, 5)]],
+      ["L", [note(65, 1), note(66, 3), note(68, 5)]],
+    ] as const) {
+      const play = motion([...chord], [], preset);
+      for (const time of [0.04, 0.18]) {
+        const result = play.check(time, play.at(time));
+        expect(result.overlap).toBeLessThanOrEqual(5);
+        expect(result.missing).toHaveLength(0);
+        expect(result.extra).toHaveLength(0);
+      }
+    }
+  });
+
   it("freezes a real contact before the finger lifts for a fast repeat, without retiming playback", () => {
     const play = motion([note(60, 1, 0.3, 0.38), note(60, 1, 0.38, 0.6)]);
     const release = play.at(0.34).keys[39].depth;

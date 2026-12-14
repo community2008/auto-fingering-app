@@ -17,7 +17,7 @@
 
 ## 功能特性
 
-- **指法推导与乐谱修复**。默认使用约 120 KiB 的本地时序卷积网络，结合手型、持音、移动时间和原谱指法选择整段路径。可切换经典算法和 Lumikey，手动锁定某个音后局部重算。
+- **指法推导与乐谱修复**。默认的乐句模型约 164 KiB，直接在浏览器里运行。它结合前后音符和已知指号估计每个音的指法，再按手型、持音和移动时间选择路径。手动锁定一个音时，附近的指法也会参考这个选择。
 - **基本功与逐步练习**。12 个大调 × 音阶或大三和弦琶音 × 一个或两个八度，共 48 份双手谱。可分手练、试听当前步、循环当前小节，练完后查看一次弹对的步数并重练易错小节。
 - **双手 88 键与风险可视化**：五线谱内联指法气泡、`Hand Position` 色带、`Transition Cue`（穿指/跨指/移把/大跨度）与画布左侧逐小节风险边栏；支持多行分页与横向卷轴切换、缩放及 `<` `>` 警告跳转；底部 88 键共用键盘以靛蓝/青绿区分左右手，并用连续骨骼 SVG 模拟双手 `Hand Posture`。
 - **智能组块拆合与检索锚点**：在独立 Web Worker（`chunking.worker`）中进行符号组块切分、重复族（`Passage Cluster`）识别与运动叠加分析；支持在小节线手动拆合（Split/Merge）及编辑 `Performance Cue` 检索锚点。
@@ -65,7 +65,7 @@ npm run preview
 ## 使用流程
 
 1. **选谱**。在首页或乐谱库打开「基本功练习」，先试 C 大调音阶、两个八度、仅右手。也可以上传 `.musicxml`、`.xml` 或 `.mxl`。
-2. **选指法**。在设置里选择 S、M、L 手型。默认的轻量网络权重为 `λ = 1.25`，可改为经典算法或 Lumikey（`λ = 0.85`）。用「忽略原指法」重算前，可先导出一份当前版本。
+2. **选指法**。在设置里选 S、M、L 手型。先试「乐句模型」，需要微调时拖动「模型影响程度」，松手后重算。也可改用轻量网络、Lumikey 或经典算法。用「忽略原指法」重算前，可先导出一份当前版本。
 3. **查看、拆合组块与微调**：选择多行分页或横向卷轴浏览，点击 `<` `>` 在警告/高风险之间跳转；点击「组块拆合 · 检索锚点 · 编辑」微调分段与提示语；停止状态下点击音符设置锚点并局部重算。
 4. **练琴**。用 `←` `→` 逐步读谱，点「听本步」试听，点「练本节」从小节开头等待并循环。选择「等待模式」后按播放，可以边弹边前进。需要按键回声时打开「按键发声」。熟悉后进入「专注读谱」，点「隐藏指法」自测，按 `Esc` 退出。
    - PC 上点击「电脑键位」查看按键，`Z–M` 和 `Q–I` 对应两排白键，`[` 和 `]` 降低或升高一个八度。点击谱面缩放百分比可恢复自动大小。
@@ -77,7 +77,7 @@ npm run preview
 ```mermaid
 flowchart LR
   A[".musicxml / .mxl"] --> B["主线程解析<br/>Score Document"]
-  B --> C["fingering.worker<br/>本地时序卷积网络 + 约束求解"]
+  B --> C["fingering.worker<br/>本地双向 LSTM + CRF + 约束求解"]
   B --> I["chunking.worker<br/>符号组块 + 重复族"]
   C --> D["Hand Position / Transition Cue<br/>风险与换指提示"]
   D --> E["OSMD 渲染<br/>+ 88 键可视化"]
@@ -111,7 +111,7 @@ src/
 ├── domain/              # 领域模型与纯数据契约（NoteEvent / OnsetSlice / PracticeStep ...）
 ├── musicxml/            # 解析、无损回写、乐谱修复写回、.mxl 容器读写
 ├── solver/              # 动态规划、A*、束搜索、重复音型、动作代价、局部锚点重算与修复建议
-├── prior/               # 本地 TCN、可选 Lumikey Transformer、权重加载与校验
+├── prior/               # 本地乐句模型、TCN、Lumikey、权重加载与校验
 ├── chunking/            # 符号组块静态分析、运动叠加分析、手动拆合覆盖
 ├── guided/              # 科学练琴内核（Motor-FSRS、交错调度、声学画像、EHS、渐隐脚手架、琴键指令等）
 ├── coach/               # 闭世界外部聚焦教练（本地模板、摘要载荷、校验与 BYOK 适配器）
@@ -138,6 +138,8 @@ test-corpus/             # 01–05 回归样本（含真实曲目《武昌》）
 | `npm run build` | 生产构建到 `dist/` |
 | `npm run preview` | 预览生产构建（默认 <https://localhost:4173>） |
 | `npm run typecheck` | `tsc --noEmit` 类型检查 |
+| `npm run dataset:fingering` | [从公开谱本重建训练集](docs/fingering/training-data.md#重建训练集)。加 `-- --offline` 可复用缓存，`-- --verify` 只校验已生成的文件 |
+| `npm run benchmark:fingering` | 用《武昌》测本机指法推理、整谱重算和局部锁指，不用下载训练集 |
 | `npm test` | 运行全部 Vitest 用例 |
 | `npm run musescore:import` | 运行 MuseScore 4 转 MusicXML CLI（`bin/musescore-import.mjs`） |
 | `npx vitest run --coverage` | 生成覆盖率报告（`coverage/`） |
@@ -147,7 +149,7 @@ test-corpus/             # 01–05 回归样本（含真实曲目《武昌》）
 回归样本位于 [`test-corpus/`](test-corpus/)，固定了以下验收标准（详见 [SPEC.md](SPEC.md) 第 7 节）：
 
 - 硬约束零违规：既有 `Finger Anchor`（无物理冲突时）遵循率 100%，`Tie Continuation` 不写指法，同手同拍无非允许重指冲突。
-- 《武昌》样本含 73 小节、1,290 个起音。经典算法的整谱求解预算为 200 ms。经典算法和已载入的轻量网络都检查 20 ms 的局部锚点重算预算。
+- 《武昌》样本含 73 小节、1,290 个音符事件，其中 1,224 个起音需要指法。经典算法的整谱求解预算为 200 ms。经典算法、已载入的乐句模型和轻量网络都检查 20 ms 的局部改指预算。
 - 导出兼容：回写后的 `.musicxml` / `.mxl` 在 OSMD 与 piano.cishoon.top 中正常加载，`<lyric>`、`<direction>`、`<slur>` 等原谱信息无损。
 - 交互练琴与科学练琴：节拍器与预备拍、等比调速、Web MIDI 事件解析、等待模式状态机、A-B 循环、符号组块、Motor-FSRS、声学画像、EHS 遮罩与渐隐脚手架均有独立单元测试。
 - 在本地用 `npm test` 测量原始性能预算。V8 采集覆盖率会影响计时，可单独运行 `PERF_BUDGET_SCALE=3 npm test -- --coverage` 复现 CI 默认的计时倍率。
@@ -193,4 +195,4 @@ test-corpus/             # 01–05 回归样本（含真实曲目《武昌》）
 
 本项目基于 [Apache License 2.0](LICENSE) 发布，版权归 sunstrikes 所有（见 [NOTICE](NOTICE)）。
 
-默认 [轻量网络](docs/practice-and-fingering.md) 使用选定的 Mutopia CC0 乐谱及经典算法辅助标注训练。可选的 [Lumikey](https://github.com/lumikey/piano-fingering-model) 使用不同的训练数据，其权重出处、PIG 数据说明及构建开关见 [NOTICE](NOTICE)。
+默认[乐句模型](docs/practice-and-fingering.md)从 Mutopia、RANOTE 和 PDMX 选取带指法的谱本，去重后使用 34,911 个训练指号。参见[公开语料、来源对照与筛选](docs/fingering/training-data.md)。可选的 [Lumikey](https://github.com/lumikey/piano-fingering-model) 使用不同的训练数据。各项署名、PIG 数据说明及构建开关见 [NOTICE](NOTICE)。

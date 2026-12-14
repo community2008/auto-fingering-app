@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { Hand, OnsetSlice } from "../src/domain/types";
-import { slicesToPriorNotes } from "../src/prior/lumikeyAdapter";
+import { buildPriorTableForSlices, slicesToPriorNotes } from "../src/prior/lumikeyAdapter";
+import { createSequencePrior, SEQUENCE_MODEL_BYTES } from "../src/prior/sequence";
+import { scoreFeatures, SEQUENCE_INPUTS } from "../src/prior/scoreFeatures";
+import { computeCandidatePriorCost } from "../src/prior/types";
 import { createTemporalPrior } from "../src/prior/temporal";
 import { solveFingering } from "../src/solver/solveFingering";
 import { DEFAULT_HAND_SPAN_PROFILE } from "../src/domain/types";
@@ -27,22 +30,28 @@ function excerpt(hand: Hand): OnsetSlice[] {
   return slices;
 }
 
-describe("local temporal fingering model", () => {
-  it("loads just the local network, retries bad data, and keeps it cached for anchor edits", async () => {
+describe("local fingering models in the worker", () => {
+  it.each(["temporal", "sequence"] as const)("retries bad %s data and reuses the model for edits", async priorMode => {
+    const url = `/models/${priorMode}-v1.bin`;
+    const bytes = readFileSync("public" + url);
     const fetchWeights = vi.fn()
       .mockResolvedValueOnce(new Response(new Uint8Array(10)))
-      .mockResolvedValueOnce(new Response(Uint8Array.from(file)));
+      .mockResolvedValueOnce(new Response(Uint8Array.from(bytes)));
     vi.stubGlobal("fetch", fetchWeights);
     const request = {
-      requestId: 1, priorMode: "temporal" as const, profile: DEFAULT_HAND_SPAN_PROFILE,
+      requestId: 1, priorMode, profile: DEFAULT_HAND_SPAN_PROFILE,
       onsetSlices: excerpt("LH"), customModelBaseUrl: "https://unused.example/models",
     };
     try {
       const failed = await handleWorkerRequestAsync(request);
       expect(failed).toMatchObject({ ok: true, result: { priorUsed: false, priorFallbackReason: expect.any(String) } });
+      const progress = vi.fn();
       const [a, b] = await Promise.all([
-        handleWorkerRequestAsync(request), handleWorkerRequestAsync({ ...request, requestId: 2 }),
+        handleWorkerRequestAsync(request, progress), handleWorkerRequestAsync({ ...request, requestId: 2 }),
       ]);
+      expect(progress).toHaveBeenLastCalledWith({
+        requestId: 1, type: "prior-progress", loadedBytes: bytes.length, totalBytes: bytes.length,
+      });
       for (const response of [a, b]) expect(response).toMatchObject({ ok: true, result: { priorUsed: true } });
       if (!("result" in a)) throw new Error("No result");
       const edited = await handleWorkerRequestAsync({
@@ -50,12 +59,14 @@ describe("local temporal fingering model", () => {
         targetNoteUid: "n4", override: { finger: 3, mode: "phrase" }, anchors: { n4: { finger: 3, mode: "phrase" } },
       });
       expect(edited).toMatchObject({ ok: true, result: { priorUsed: true, fingerByNoteUid: { n4: 3 } } });
-      expect(fetchWeights.mock.calls).toEqual([["/models/temporal-v1.bin"], ["/models/temporal-v1.bin"]]);
+      expect(fetchWeights.mock.calls).toEqual([[url], [url]]);
     } finally {
       vi.unstubAllGlobals();
     }
   });
+});
 
+describe("local temporal fingering model", () => {
   it("matches the PyTorch log-probabilities, including a left-hand chord and zero-padded edges", () => {
     const model = createTemporalPrior(file);
     const reference = {
@@ -140,5 +151,113 @@ describe("local temporal fingering model", () => {
         expect(path.slice(1, 7), hand + tonic).toEqual(path.slice(8, 14));
       }
     }
+  });
+});
+
+describe("bidirectional sequence model", () => {
+  const weights = readFileSync("public/models/sequence-v1.bin");
+
+  it("uses the Python five-slot held range for a long bass or melody over moving notes", () => {
+    const [first] = slicesToPriorNotes(excerpt("RH"), "RH");
+    const notes = [60, 62, 64, 65, 67, 69].map((midi, i) => ({
+      ...first, midi, timeMs: 125 * i, durationMs: 900, noteUid: "sustain" + i,
+    }));
+    const { x } = scoreFeatures("RH", notes, "keyboard");
+    const field = (i: number, column: number) => x[SEQUENCE_INPUTS * i + column];
+    // All five slots overlap in the first and last examples. The second
+    // attack has only four future neighbours, plus a zero-padded slot.
+    expect(field(0, 85)).toBeCloseTo(2 / 14, 6);
+    expect(field(0, 86)).toBeCloseTo(10 / 14, 6);
+    expect(field(1, 85)).toBe(0);
+    expect(field(1, 86)).toBeCloseTo(8 / 14, 6);
+    expect(field(5, 71)).toBeCloseTo(-10 / 14, 6);
+    expect(field(5, 72)).toBeCloseTo(-2 / 14, 6);
+  });
+
+  it("has identical accelerated and TypeScript predictions when SIMD compilation is blocked", () => {
+    const instance = vi.spyOn(WebAssembly, "Instance");
+    try {
+      const fast = createSequencePrior(weights);
+      expect(instance).toHaveBeenCalledTimes(2);
+      instance.mockRestore();
+      vi.stubGlobal("WebAssembly", {
+        Module: class { constructor() { throw new Error("Blocked by content security policy"); } },
+      });
+      const plain = createSequencePrior(weights);
+      for (const hand of ["RH", "LH"] as const) {
+        const group = slicesToPriorNotes(excerpt(hand), hand);
+        const notes = Array.from({ length: 96 }, (_, i) => ({
+          ...group[i % 8], timeMs: Math.floor(i / 8) * 1600 + group[i % 8].timeMs,
+          noteUid: "test" + i, midi: group[i % 8].midi + Math.floor(i / 8),
+        }));
+        notes[12].anchorFinger = 3;
+        expect(fast.logProbs(hand, notes)).toEqual(plain.logProbs(hand, notes));
+      }
+    } finally {
+      instance.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("matches independent quantized PyTorch outputs before and after adding a lock", () => {
+    const model = createSequencePrior(weights);
+    const reference = {
+      LH0: [[-6.211705, -7.229753, -4.970813, -4.194312, -0.025061], [-0.76598, -0.687537, -3.582883, -5.643751, -6.933907], [-0.184329, -2.041618, -3.775179, -4.687267, -5.055377]],
+      LH2: [[-6.357815, -6.664209, -5.138646, -4.531608, -0.019833], [-0.051773, -3.332258, -4.346768, -6.572738, -7.832969], [-0.161972, -2.200814, -3.877733, -4.56602, -4.8633]],
+      RH0: [[-0.241757, -2.240844, -2.906213, -3.113887, -4.680522], [-6.832336, -6.042322, -3.405243, -1.654238, -0.258629], [-4.530393, -3.751298, -1.857629, -1.261187, -0.641738]],
+      RH2: [[-0.179689, -1.961593, -4.24145, -4.900505, -6.211431], [-7.355417, -6.833887, -0.440674, -1.484546, -2.055128], [-4.746375, -3.565768, -1.629231, -1.103778, -0.831615]],
+    };
+    for (const hand of ["LH", "RH"] as const) {
+      const notes = slicesToPriorNotes(excerpt(hand), hand);
+      for (const lock of [0, 2, 0] as const) {
+        notes[3].anchorFinger = lock || undefined;
+        const logp = model.logProbs(hand, notes);
+        const values = reference[`${hand}${lock}`];
+        for (const [i, index] of [0, 4, 7].entries()) {
+          for (let j = 0; j < 5; j++) expect(logp[index * 5 + j]).toBeCloseTo(values[i][j], 4);
+        }
+        logp.fill(NaN);
+      }
+    }
+  });
+
+  it("returns finite normalized marginals for a long chain and invalidates stale inputs", () => {
+    const model = createSequencePrior(weights);
+    expect(model.logProbs("LH", [])).toHaveLength(0);
+    const group = slicesToPriorNotes(excerpt("LH"), "LH");
+    const notes = Array.from({ length: 384 }, (_, i) => ({
+      ...group[i % 8], timeMs: 120 * i, noteUid: "n" + i,
+    }));
+    const before = model.logProbs("LH", notes);
+    for (let i = 0; i < before.length; i += 5) {
+      const row = before.subarray(i, i + 5);
+      expect(row.every(Number.isFinite)).toBe(true);
+      expect(Array.from(row).reduce((s, p) => s + Math.exp(p), 0)).toBeCloseTo(1, 5);
+    }
+    notes[0].midi += 3;
+    const updated = model.logProbs("LH", notes);
+    expect(updated).not.toEqual(before);
+    expect(updated).toEqual(createSequencePrior(weights).logProbs("LH", notes));
+  });
+
+  it("rejects a wrong size, architecture or damaged payload before inference", () => {
+    expect(weights.length).toBe(SEQUENCE_MODEL_BYTES);
+    expect(() => createSequencePrior(weights.subarray(1))).toThrow();
+    for (const i of [0, 8, 12, 16, 20, weights.length - 1]) {
+      const copy = Uint8Array.from(weights);
+      copy[i] ^= 1;
+      expect(() => createSequencePrior(copy)).toThrow();
+    }
+  });
+
+  it("uses bounded expected mismatch, sharing the vote for an exact repeated position", () => {
+    const slice = excerpt("RH")[1];
+    const model = createSequencePrior(weights);
+    const table = buildPriorTableForSlices([slice], model, { lambda: 8 });
+    table.noteLogProbsByUid[slice.notes[0].noteUid] = Float32Array.from([0.75, 0.25, 0, 0, 0], Math.log);
+    expect(computeCandidatePriorCost(slice, [1], table)).toBeCloseTo(2);
+    expect(computeCandidatePriorCost(slice, [5], table)).toBeCloseTo(8);
+    expect(computeCandidatePriorCost(slice, [1], table, 2)).toBeCloseTo(5);
+    expect(computeCandidatePriorCost(slice, [2], table, 2)).toBeCloseTo(3);
   });
 });

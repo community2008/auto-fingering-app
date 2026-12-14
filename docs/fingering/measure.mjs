@@ -4,6 +4,11 @@ import { JSDOM } from "jsdom";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import assert from "node:assert/strict";
+import { parseArgs } from "node:util";
+
+const { values: { mode: onlyMode, continuous } } = parseArgs({
+  options: { mode: { type: "string" }, continuous: { type: "boolean" } },
+});
 
 const root = resolve("package.json");
 const load = createJiti(root, { fsCache: false, jsx: true });
@@ -22,6 +27,8 @@ const weights = side => parseLumikeyWeightBinary(readFileSync(`public/models/lum
 const priorModel = createLumikeyPrior({ left: weights("left"), right: weights("right") });
 const { createTemporalPrior } = load("./src/prior/temporal.ts");
 const temporal = createTemporalPrior(readFileSync("public/models/temporal-v1.bin"));
+const { createSequencePrior } = load("./src/prior/sequence.ts");
+const sequence = createSequencePrior(readFileSync("public/models/sequence-v1.bin"));
 
 const doc = parseMusicXml(readFileSync("test-corpus/05-realworld-wuchang.musicxml", "utf8"),
   { DOMParser: new JSDOM("").window.DOMParser });
@@ -98,7 +105,6 @@ function geometry(result, settings) {
   const lastUp = new Map();
   const observed = new Map();
   const tracks = Object.values(play.tracks);
-  const continuous = process.argv.includes("--continuous");
   for (const onset of times) {
     const t = onset + .04;
     if (continuous) while (steps.frames * STEP <= t) {
@@ -167,11 +173,15 @@ function geometry(result, settings) {
   return { ...stats, steps, notes };
 }
 
-for (const [mode, options] of [
+const modes = [
+  ["sequence", { priorModel: sequence }],
   ["temporal", { priorModel: temporal }],
   ["classic", {}],
   ["assist", { priorModel, priorLambda: .85 }],
-]) {
+];
+if (onlyMode && !modes.some(([mode]) => mode === onlyMode)) throw new Error("Unknown mode " + onlyMode);
+for (const [mode, options] of modes) {
+  if (onlyMode && mode !== onlyMode) continue;
   const cases = examples(solveFingering, options);
   console.log(JSON.stringify({mode,...cases}));
   assert.equal(cases.sameFinger, 0);

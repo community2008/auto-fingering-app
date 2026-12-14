@@ -49,6 +49,57 @@ function fromXml(notes: string) {
   return buildHandPostureIndex(doc, solveFingering(doc.onsetSlices, profile));
 }
 describe("ergonomic fingering and score contacts", () => {
+  it("keeps the optimal continuation after pinning an already suggested finger", () => {
+    const slices = fragment([68, 67, 62, 69, 64, 63, 66, 65].map(m => [m]), "RH", 0.25);
+    const initial = solveFingering(slices).fingerByNoteUid;
+    const uid = slices[2].notes[0].noteUid;
+    const override = { finger: initial[uid], mode: "phrase" } as const;
+    const local = localResolveFingering({
+      onsetSlices: slices, priorFingerByNoteUid: initial, targetNoteUid: uid,
+      override, anchors: { [uid]: override },
+    });
+    expect(local.fingerByNoteUid).toEqual(initial);
+  });
+
+  it("prices the transition into the unchanged measure beyond the local window", () => {
+    const melody = [61, 68, 65, 66, 61, 64, 67, 64, 67, 62, 67, 68, 65, 68, 67, 62, 69, 64, 63, 66, 65];
+    const slices = fragment(melody.map(m => [m]), "RH", 0.25);
+    slices.forEach((s, i) => { s.measureIndex = s.notes[0].measureIndex = i; });
+    const prior = solveFingering(slices).fingerByNoteUid;
+    const target = slices[1].notes[0].noteUid;
+    const override = { finger: prior[target], mode: "phrase" } as const;
+    const edited = localResolveFingering({
+      onsetSlices: slices, priorFingerByNoteUid: prior,
+      targetNoteUid: target, override, anchors: { [target]: override },
+    });
+    expect(edited.fingerByNoteUid).toEqual(prior);
+  });
+
+  it("sends updated locks and removals to a whole-hand model during local editing", () => {
+    const slices = fragment([[60], [62], [64], [65], [67]]);
+    slices[0].notes[0].anchorFinger = 1;
+    slices[3].notes[0].anchorFinger = 4;
+    slices[3].notes[0].anchorRawPreserved = true;
+    slices[4].phraseId = 1;
+    const override = { finger: 3, mode: "phrase" } as const;
+    let seen: Array<number | undefined> = [];
+    const local = localResolveFingering({
+      onsetSlices: slices, priorFingerByNoteUid: solveFingering(slices).fingerByNoteUid,
+      targetNoteUid: "1-0", override, anchors: { "1-0": override, "4-0": override },
+      removedRawAnchorUids: ["0-0"], ignoreExistingFingerings: true,
+      priorModel: {
+        scoreOnly: true,
+        logProbs: (_, notes) => {
+          seen = notes.map(n => n.anchorFinger);
+          return new Float32Array(5 * notes.length).fill(-Math.log(5));
+        },
+      },
+    });
+    expect(seen).toEqual([undefined, 3, undefined, undefined, 3]);
+    expect(local.fingerByNoteUid["1-0"]).toBe(3);
+    expect(slices[0].notes[0].anchorFinger).toBe(1);
+  });
+
   it.each(["LH", "RH"] as const)("uses opposite ends of a small hand for rapid %s octaves", (hand) => {
     for (const low of [46, 48]) {
       const slices = fragment([[low], [low + 12], [low], [low + 12]], hand, 0.1);

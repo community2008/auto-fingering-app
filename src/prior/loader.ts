@@ -4,6 +4,7 @@ import {
   parseLumikeyWeightBinary,
 } from "./lumikeyTransformer";
 import { createTemporalPrior, TEMPORAL_MODEL_BYTES } from "./temporal";
+import { createSequencePrior, SEQUENCE_MODEL_BYTES } from "./sequence";
 import { isBundledPriorDisabled, type FingeringPrior, type ModelMode } from "./types";
 export { isBundledPriorDisabled } from "./types";
 
@@ -32,6 +33,10 @@ interface Entry {
 
 // The optional custom URL belongs only to the legacy two-file model.
 const entries = new Map<ModelMode, Entry>();
+const localModels = {
+  sequence: { file: "sequence-v1.bin", bytes: SEQUENCE_MODEL_BYTES, create: createSequencePrior },
+  temporal: { file: "temporal-v1.bin", bytes: TEMPORAL_MODEL_BYTES, create: createTemporalPrior },
+};
 function baseFor(mode: ModelMode, url?: string) {
   return (mode === "model-assist" && url?.trim() || "/models").replace(/\/+$/, "");
 }
@@ -87,11 +92,12 @@ export async function loadPrior(
   mode: ModelMode,
   options?: LoadLumikeyPriorOptions,
 ): Promise<FingeringPrior> {
-  if (isBundledPriorDisabled() && (mode === "temporal" || !options?.baseUrl?.trim())) {
+  if (isBundledPriorDisabled() && (mode !== "model-assist" || !options?.baseUrl?.trim())) {
     throw new Error("当前构建已关闭内置指法模型");
   }
   const baseUrl = baseFor(mode, options?.baseUrl);
-  const totalBytes = mode === "temporal" ? TEMPORAL_MODEL_BYTES : EXPECTED_WEIGHT_BIN_BYTES * 2;
+  const local = mode === "model-assist" ? undefined : localModels[mode];
+  const totalBytes = local?.bytes ?? EXPECTED_WEIGHT_BIN_BYTES * 2;
   const current = entries.get(mode);
   if (current?.baseUrl === baseUrl) {
     const model = await current.loading;
@@ -102,14 +108,14 @@ export async function loadPrior(
   const fetchFn = options?.fetchFn ?? globalThis.fetch?.bind(globalThis);
   if (!fetchFn) throw new Error("当前浏览器无法加载指法模型");
   let loadedBytes = 0;
-  const fileBytes = mode === "temporal" ? TEMPORAL_MODEL_BYTES : EXPECTED_WEIGHT_BIN_BYTES;
+  const fileBytes = local?.bytes ?? EXPECTED_WEIGHT_BIN_BYTES;
   const read = (file: string) => fetchBinaryWithProgress(`${baseUrl}/${file}`, fetchFn, fileBytes, delta => {
     loadedBytes = Math.min(totalBytes, loadedBytes + delta);
     options?.onProgress?.({ loadedBytes, totalBytes });
   });
 
-  const loading = mode === "temporal"
-    ? read("temporal-v1.bin").then(createTemporalPrior)
+  const loading = local
+    ? read(local.file).then(local.create)
     : Promise.all([read("lumikey-prior-left.bin"), read("lumikey-prior-right.bin")])
         .then(([left, right]) => createLumikeyPrior({
           left: parseLumikeyWeightBinary(left),

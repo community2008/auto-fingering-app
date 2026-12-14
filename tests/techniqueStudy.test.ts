@@ -3,14 +3,16 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { DEFAULT_HAND_SPAN_PROFILE } from "../src/domain/types";
 import { createTemporalPrior } from "../src/prior/temporal";
+import { createSequencePrior } from "../src/prior/sequence";
 import { buildTechniqueStudy, STUDY_KEYS } from "../src/musicxml/techniqueStudy";
 import { parseMusicXml } from "../src/musicxml/parser";
 import { buildPracticeSteps } from "../src/practice/waitingMode";
 import { solveFingering } from "../src/solver/solveFingering";
 
 describe("built-in technique studies", () => {
-  it("carries the same interior fingering from one octave to two for every hand size", () => {
-    const priorModel = createTemporalPrior(readFileSync("public/models/temporal-v1.bin"));
+  it.each(["temporal", "sequence"])("%s carries the same interior fingering from one octave to two for every hand size", mode => {
+    const priorModel = mode === "sequence" ? createSequencePrior(readFileSync("public/models/sequence-v1.bin"))
+      : createTemporalPrior(readFileSync("public/models/temporal-v1.bin"));
     for (const key of STUDY_KEYS) {
       for (const kind of ["scale", "arpeggio"] as const) {
         const scores = ([1, 2] as const).map(n => parseMusicXml(buildTechniqueStudy(key, kind, n).xml));

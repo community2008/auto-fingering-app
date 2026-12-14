@@ -311,8 +311,10 @@ describe("walking skeleton end-to-end headless pipeline", () => {
       });
 
       // Rapidly click S then L without awaiting S in between -> S gets cancelled, L completes cleanly
-      const btnS = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "S")!;
-      const btnL = Array.from(container.querySelectorAll("button")).find((b) => b.textContent?.trim() === "L")!;
+      const btnS = container.querySelector<HTMLButtonElement>('[data-testid="hand-span-S"]')!;
+      const btnL = container.querySelector<HTMLButtonElement>('[data-testid="hand-span-L"]')!;
+      expect(btnS.textContent).toBe("S 小");
+      expect(btnL.textContent).toBe("L 大");
 
       await act(async () => {
         btnS.click();
@@ -331,6 +333,7 @@ describe("walking skeleton end-to-end headless pipeline", () => {
       expect(seenProfiles).toHaveLength(3);
       expect(seenProfiles[1].preset).toBe("S");
       expect(seenProfiles[2].preset).toBe("L");
+      expect(btnL.getAttribute("aria-pressed")).toBe("true");
       // No error banner shown for cancelled S request, and L shows 1 wide-stretch warning
       expect(container.querySelector('[role="alert"]')).toBeNull();
       expect(container.textContent).toContain("警告 1");

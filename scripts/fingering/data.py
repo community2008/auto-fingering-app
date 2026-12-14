@@ -4,26 +4,18 @@ import argparse
 import csv
 import json
 import re
-from hashlib import sha256
 from pathlib import Path
 from zipfile import ZipFile
 
 import ly.document
 import ly.music
 import ly.music.items as I
+from archives import BERINGER, MUTOPIA, verify
 from ly.music.event import Events
 from ly.pitch.rel2abs import rel2abs
 
-MUTOPIA = "af5f362f7544c78691b66f72d1529ffa68c7e6cb"
-BERINGER = "0ad656db9b778508453a7275dc698b9129ca765e"
 HANDS = ("RH", "LH")
 NATURAL = (0, 2, 4, 5, 7, 9, 11)
-
-
-def archive(file, digest):
-    if sha256(file.read_bytes()).hexdigest() != digest:
-        raise ValueError(f"Unexpected checksum for {file}")
-    return ZipFile(file)
 
 
 class Collector(Events):
@@ -119,7 +111,7 @@ def join_score_tokens(text):
     return re.sub(r'\\tempo\s*(?:"[^"]*"\s*)?\d+\.*\s*=\s*\d+\b', "", text)
 
 
-def mutopia(path):
+def mutopia(path, complete=False):
     train, etudes, chopin = [], [], []
     targets = {
         "train": train,
@@ -130,12 +122,8 @@ def mutopia(path):
     }
     root = f"MutopiaProject-{MUTOPIA}/ftp/"
     manifest = Path(__file__).with_name("sources.tsv")
-    with (
-        archive(
-            path, "c92f289f4a98618890a1ab1cce1abefc194ee0a961ba194aec852c0b3b814ebf"
-        ) as z,
-        manifest.open(encoding="utf-8") as f,
-    ):
+    verify(path, "mutopia.zip")
+    with ZipFile(path) as z, manifest.open(encoding="utf-8") as f:
         for row in csv.DictReader(f, delimiter="\t"):
             name, split = row["file"], row["split"]
             text = z.read(root + name).decode("utf-8")
@@ -144,11 +132,15 @@ def mutopia(path):
                 # The etude is included in the corresponding .ly file.
                 parent = Path(name).parent
                 header = z.read(
-                    root + str(parent / ("czerny-" + parent.parent.name + ".ly"))
+                    root
+                    + (parent / ("czerny-" + parent.parent.name + ".ly")).as_posix()
                 ).decode()
             if not re.search(r'\blicense\s*=\s*"CC0-1.0"', header, re.IGNORECASE):
                 raise ValueError(f"Unexpected license for {name}")
-            groups = voices(join_score_tokens(text) if split == "chopin" else text)
+            # The first TCN used the unjoined training transcriptions. Retain
+            # that option to reproduce its binary exactly.
+            joined = split == "chopin" or (complete and split == "train")
+            groups = voices(join_score_tokens(text) if joined else text)
             for hand, column in zip(HANDS, ("right", "left")):
                 notes = []
                 for source in row[column].split():
@@ -169,9 +161,8 @@ def beringer(path):
     """The monophonic ABC subset used in these transcriptions, split by exercise."""
     prefix = f"pydactyl-{BERINGER}/data/corpora/beringer2/"
     cases = []
-    with archive(
-        path, "aa2e0452f2a5ee3738e417422e45de5800e6aa64b7218eec45160616cfb0d94c"
-    ) as z:
+    verify(path, "beringer.zip")
+    with ZipFile(path) as z:
         for name in sorted(z.namelist()):
             if not name.startswith(prefix) or not name.endswith(".abcd"):
                 continue
@@ -289,6 +280,21 @@ def save(directory, name, items, counts):
     print(name, *actual)
 
 
+def build(directory, complete=False, *, output=None):
+    destination = output or directory
+    training, etudes, chopin = mutopia(directory / "mutopia.zip", complete)
+    if complete:
+        save(destination, "complete", training, (97, 81184, 7642))
+    else:
+        save(destination, "train", training, (97, 81184, 7045))
+    save(destination, "mut", etudes, (56, 10310, 2047))
+    save(destination, "chopin", chopin, (8, 6018, 2254))
+    if (directory / "beringer.zip").exists():
+        save(
+            destination, "abc", beringer(directory / "beringer.zip"), (456, 8760, 8757)
+        )
+
+
 if __name__ == "__main__":
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument(
@@ -296,11 +302,10 @@ if __name__ == "__main__":
         type=Path,
         help="Input ZIP files and generated JSON, outside public/",
     )
+    cli.add_argument(
+        "--complete",
+        action="store_true",
+        help="Include split-line fingerings in the training scores for the sequence model",
+    )
     args = cli.parse_args()
-    data = args.directory
-    training, etudes, chopin = mutopia(data / "mutopia.zip")
-    save(data, "train", training, (97, 81184, 7045))
-    save(data, "mut", etudes, (56, 10310, 2047))
-    save(data, "chopin", chopin, (8, 6018, 2254))
-    if (data / "beringer.zip").exists():
-        save(data, "abc", beringer(data / "beringer.zip"), (456, 8760, 8757))
+    build(args.directory, args.complete)

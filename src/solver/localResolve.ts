@@ -11,6 +11,7 @@ import {
   type SolveResult,
 } from "../domain/types";
 import { buildPriorTableForSlices } from "../prior/lumikeyAdapter";
+import { computeHorizontalCost } from "./costModel";
 import { analyzeHandHeldNotes, applyEffectiveHeldNotes } from "./heldNotes";
 import { getMaxSpan, getSpanScale, toHandFramePos } from "./keyboard";
 import { analyzeScoreRepairSuggestions } from "./scoreRepair";
@@ -22,6 +23,7 @@ import {
   prepareSegmentBeamContext,
   recordSliceEarlyReleases,
   recordStaticHeldReleases,
+  traceUnheldPath,
   type BeamNode,
 } from "./solveFingering";
 
@@ -167,20 +169,27 @@ function solveWindowWithConvergence(
   shared: ReadonlyMap<string, Finger>,
   prior?: PriorTable | null
 ): {
-  endIdx: number;
   chosen: Finger[][];
   releasesBySlice: Array<string[] | undefined>;
   convergedBackward: boolean;
 } {
   const windowSlices = segment.slice(startIdx, maxIdx + 1);
   const localTargetIdx = targetSegIdx - startIdx;
+  // Outside the editable window the fingers are fixed. Price the move to
+  // the first unchanged chord, without treating the cutoff as a phrase end.
+  const next = segment[maxIdx + 1];
+  const fixed = next && slicePriorFingers(next, priorFingerByNoteUid);
+  const exitCost = fixed
+    ? (last: Finger[]) => computeHorizontalCost(segment[maxIdx], last, next, fixed, profile).cost
+    : undefined;
   const { candidatesBySlice, lookahead } = prepareSegmentBeamContext(
     windowSlices,
     profile,
     anchorConflictSliceIds,
     false,
     prior,
-    shared
+    shared,
+    exitCost
   );
 
   const layers: BeamNode[][] = [];
@@ -188,6 +197,21 @@ function solveWindowWithConvergence(
   const prevPrefixFingers = prevPrefixSlice
     ? slicePriorFingers(prevPrefixSlice, priorFingerByNoteUid)
     : null;
+
+  const unchangedStart = (first: Finger[]) => {
+    if (startIdx === 0) return true;
+    const before = slicePriorFingers(windowSlices[0], priorFingerByNoteUid);
+    return !!before && fingersEqual(first, before);
+  };
+  if (lookahead && windowSlices.every(s => s.heldNotes.length === 0)) {
+    const entry = prevPrefixSlice && prevPrefixFingers
+      ? (first: Finger[]) => computeHorizontalCost(
+          prevPrefixSlice, prevPrefixFingers, windowSlices[0], first, profile
+        ).cost
+      : undefined;
+    const path = traceUnheldPath(candidatesBySlice, lookahead, entry);
+    return { ...path, convergedBackward: unchangedStart(path.chosen[0]) };
+  }
 
   let convergedEndLocal = windowSlices.length - 1;
 
@@ -232,17 +256,11 @@ function solveWindowWithConvergence(
     }
   }
 
-  const lastLayer = layers[convergedEndLocal];
-  let bestIdx = 0;
-  for (let i = 1; i < lastLayer.length; i++) {
-    if (lastLayer[i].losses === lastLayer[bestIdx].losses && lastLayer[i].totalCost < lastLayer[bestIdx].totalCost) {
-      bestIdx = i;
-    }
-  }
-
   const chosen: Finger[][] = new Array(convergedEndLocal + 1);
   const releasesBySlice: Array<string[] | undefined> = new Array(convergedEndLocal + 1);
-  let cursor = bestIdx;
+  // At early convergence only the top-ranked state was checked against
+  // the unchanged suffix. Ranking includes that suffix's future cost.
+  let cursor = 0;
   for (let localT = convergedEndLocal; localT >= 0; localT--) {
     const node = layers[localT][cursor];
     chosen[localT] = node.fingers;
@@ -250,19 +268,10 @@ function solveWindowWithConvergence(
     cursor = node.prevIdx;
   }
 
-  let convergedBackward = true;
-  if (startIdx > 0 && chosen.length > 0) {
-    const priorFirst = slicePriorFingers(windowSlices[0], priorFingerByNoteUid);
-    if (!priorFirst || !fingersEqual(chosen[0], priorFirst)) {
-      convergedBackward = false;
-    }
-  }
-
   return {
-    endIdx: startIdx + convergedEndLocal,
     chosen,
     releasesBySlice,
-    convergedBackward,
+    convergedBackward: unchangedStart(chosen[0]),
   };
 }
 
@@ -319,6 +328,9 @@ export function localResolveFingering(input: LocalResolveInput): SolveResult {
     }
   }
 
+  const effectiveSlices = applyAnchorOverridesToSlices(
+    input.onsetSlices, input.anchors, input.removedRawAnchorUids ?? [], ignoreExistingFingerings
+  );
   if (input.override !== null && input.override.mode === "pinOnly") {
     const handSlices = input.onsetSlices.filter((s) => s.hand === targetSlice.hand);
     const heldAnalysis = analyzeHandHeldNotes(handSlices, profile);
@@ -337,14 +349,8 @@ export function localResolveFingering(input: LocalResolveInput): SolveResult {
     );
     anchorConflictSliceIds = pinRes.anchorConflictSliceIds;
   } else {
-    const rawSegment = input.onsetSlices.filter(
+    const segment = effectiveSlices.filter(
       (s) => s.hand === targetSlice.hand && s.phraseId === targetSlice.phraseId
-    );
-    const segment = applyAnchorOverridesToSlices(
-      rawSegment,
-      input.anchors,
-      input.removedRawAnchorUids ?? [],
-      ignoreExistingFingerings
     );
     const heldAnalysis = analyzeHandHeldNotes(segment, profile);
     recordStaticHeldReleases(segment, heldAnalysis.releasedHeldBySlice, earlyReleasesByNoteUid);
@@ -376,7 +382,7 @@ export function localResolveFingering(input: LocalResolveInput): SolveResult {
         // Keep the same visible context as the full pass for a bidirectional
         // model, including notes outside the editable phrase.
         const windowForPrior = input.priorModel.scoreOnly
-          ? input.onsetSlices.filter(s => s.hand === targetSlice.hand)
+          ? effectiveSlices.filter(s => s.hand === targetSlice.hand)
           : effectiveSegment.slice(minIdx, maxIdx + 1);
         activePrior = buildPriorTableForSlices(windowForPrior, input.priorModel, {
           ignoreExistingFingerings: false,
@@ -448,12 +454,6 @@ export function localResolveFingering(input: LocalResolveInput): SolveResult {
     }
   }
 
-  const effectiveSlices = applyAnchorOverridesToSlices(
-    input.onsetSlices,
-    input.anchors,
-    input.removedRawAnchorUids ?? [],
-    ignoreExistingFingerings
-  );
   completeReleases(effectiveSlices, fingerByNoteUid, profile, earlyReleasesByNoteUid);
   const { handPositions, transitionCues } = derivePositionsAndCues(
     effectiveSlices,

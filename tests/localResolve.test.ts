@@ -4,6 +4,7 @@ import { resolve } from "node:path";
 import { JSDOM } from "jsdom";
 import { parseMusicXml } from "../src/musicxml/parser";
 import { createTemporalPrior } from "../src/prior/temporal";
+import { createSequencePrior } from "../src/prior/sequence";
 import { solveFingering } from "../src/solver/solveFingering";
 import { localResolveFingering } from "../src/solver/localResolve";
 import { DEFAULT_HAND_SPAN_PROFILE, type Finger } from "../src/domain/types";
@@ -92,14 +93,15 @@ describe("Seam 1: localResolveFingering", () => {
     }
   });
 
-  it.each(["classic", "temporal"])("completes %s phrase-mode local anchor re-solve on test-corpus/05-realworld-wuchang.musicxml in <= 20 ms", (mode) => {
+  it.each(["classic", "temporal", "sequence"])("completes %s phrase-mode local anchor re-solve on test-corpus/05-realworld-wuchang.musicxml in <= 20 ms", (mode) => {
     const { DOMParser } = new JSDOM("").window;
     const xml05 = readFileSync(
       resolve(__dirname, "../test-corpus/05-realworld-wuchang.musicxml"),
       "utf-8"
     );
     const doc = parseMusicXml(xml05, { DOMParser });
-    const priorModel = mode === "temporal" ? createTemporalPrior(readFileSync("public/models/temporal-v1.bin")) : null;
+    const priorModel = mode === "sequence" ? createSequencePrior(readFileSync("public/models/sequence-v1.bin"))
+      : mode === "temporal" ? createTemporalPrior(readFileSync("public/models/temporal-v1.bin")) : null;
     const initial = solveFingering(doc.onsetSlices, DEFAULT_HAND_SPAN_PROFILE, { priorModel });
 
     const rhTarget = doc.noteEvents.find(

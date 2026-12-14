@@ -44,6 +44,7 @@ const EMPTY_HELD_MAP = new Map<Finger, number>();
 
 export interface BeamNode {
   fingers: Finger[];
+  candidateIndex?: number;
   totalCost: number;
   losses: number;
   rankScore: number;
@@ -236,24 +237,62 @@ export interface AnchorLookahead {
   reservationsByNoteUid: Map<string, HeldReservation[]>;
 }
 
+// Edits and strength changes often keep every physical move except the
+// two sides of a lock. Key by the actual arguments of computeHorizontalCost,
+// including substitutions, rather than object identity across worker messages.
+const motionCache = new Map<string, number[][]>();
+const MAX_MOTION_TABLES = 2048;
+
+function motionTable(
+  prev: OnsetSlice, from: (Finger[] | null)[], next: OnsetSlice, to: (Finger[] | null)[],
+  profile: HandSpanProfile, ignoreAnchors: boolean,
+) {
+  const exits = from.map(shape => shape && resolveDepartureFingers(prev, shape, ignoreAnchors));
+  const key = JSON.stringify([
+    next.hand, profile.preset, profile.avoidThumbOnBlack, profile.preferStablePosition,
+    next.onsetSec - prev.onsetSec, prev.notes.map(n => [n.midi, n.durationSec]),
+    next.notes.map(n => n.midi), exits, to,
+  ]);
+  let costs = motionCache.get(key);
+  if (!costs) {
+    costs = exits.map(f => to.map(g =>
+      f && g ? computeHorizontalCost(prev, f, next, g, profile, true).cost : Infinity
+    ));
+    if (motionCache.size >= MAX_MOTION_TABLES) motionCache.delete(motionCache.keys().next().value!);
+    motionCache.set(key, costs);
+  }
+  return costs.map(row => row.slice());
+}
+
 export function computeAnchorLookahead(
   slices: OnsetSlice[],
   candidatesBySlice: Finger[][][],
   profile: HandSpanProfile,
   ignoreExistingFingerings = false,
   prior?: PriorTable | null,
-  shared: ReadonlyMap<string, Finger> = recurringRunFingers(slices, profile)
+  shared: ReadonlyMap<string, Finger> = recurringRunFingers(slices, profile),
+  exitCost?: (last: Finger[]) => number
 ): AnchorLookahead {
   const nSlices = slices.length;
   const emptyHeld = new Map<Finger, number>();
 
-  const vertical = candidatesBySlice.map((cands, t) =>
-    cands.map(cand => computeVerticalCost(slices[t], cand, emptyHeld, profile))
-  );
+  // A repeated chord has the same unloaded hand geometry. Keep this cache
+  // local to the phrase and profile. Held notes and priors are scored later.
+  const shapes = new Map<string, ReturnType<typeof computeVerticalCost>[]>();
+  const vertical = candidatesBySlice.map((cands, t) => {
+    const slice = slices[t];
+    const key = JSON.stringify([slice.hand, slice.notes.map(n => n.midi), cands]);
+    let costs = shapes.get(key);
+    if (!costs) {
+      costs = cands.map(cand => computeVerticalCost(slice, cand, emptyHeld, profile));
+      shapes.set(key, costs);
+    }
+    return costs;
+  });
   // Share the same finite preferences across backward DP, A* and local edits.
   const priorCosts = candidatesBySlice.map((cands, t) => {
     const preferred = shared.get(slices[t].sliceId);
-    return cands.map(cand => computeCandidatePriorCost(slices[t], cand, prior) +
+    return cands.map(cand => computeCandidatePriorCost(slices[t], cand, prior, preferred) +
       (preferred && cand[0] !== preferred ? DEFAULT_COST_WEIGHTS.vertical.repeatDeviation : 0));
   });
   // The prior and neighbouring notes may only rank reachable shapes. Preserve
@@ -263,6 +302,11 @@ export function computeAnchorLookahead(
     return scores.map((score, i) => anyFeasible && score.hasUnreachableSpan
       ? Infinity : score.cost + priorCosts[t][i]);
   });
+  // Leave indices intact for traceback but skip both incident edges of
+  // a discarded shape. An all-infeasible slice retains its diagnostic costs.
+  const reachable = candidatesBySlice.map((shapes, t) =>
+    shapes.map((shape, i) => baseVertCosts[t][i] === Infinity ? null : shape)
+  );
   const horizontal: number[][][] = Array.from({length:nSlices}, () => []);
 
   const backward: number[][] = Array.from({ length: nSlices }, () => []);
@@ -271,29 +315,23 @@ export function computeAnchorLookahead(
 
   const last = nSlices - 1;
   for (let c = 0; c < candidatesBySlice[last].length; c++) {
-    backward[last][c] = baseVertCosts[last][c];
-    hFuture[last][c] = 0;
+    hFuture[last][c] = exitCost?.(candidatesBySlice[last][c]) ?? 0;
+    backward[last][c] = baseVertCosts[last][c] + hFuture[last][c];
     bestNextChoice[last][c] = -1;
   }
 
   for (let t = nSlices - 2; t >= 0; t--) {
     const currCands = candidatesBySlice[t];
     const nextCands = candidatesBySlice[t + 1];
+    horizontal[t] = motionTable(
+      slices[t], reachable[t], slices[t + 1], reachable[t + 1], profile, ignoreExistingFingerings
+    );
     for (let c = 0; c < currCands.length; c++) {
-      const transitions = horizontal[t][c] = new Array<number>(nextCands.length);
+      const transitions = horizontal[t][c];
       let bestNext = Infinity;
       let bestNc = 0;
       for (let nc = 0; nc < nextCands.length; nc++) {
-        const horizCost = computeHorizontalCost(
-          slices[t],
-          currCands[c],
-          slices[t + 1],
-          nextCands[nc],
-          profile,
-          ignoreExistingFingerings
-        ).cost;
-        transitions[nc] = horizCost;
-        const total = horizCost + backward[t + 1][nc];
+        const total = transitions[nc] + backward[t + 1][nc];
         if (total < bestNext) {
           bestNext = total;
           bestNc = nc;
@@ -460,7 +498,8 @@ export function prepareSegmentBeamContext(
   anchorConflictSliceIds: Set<string>,
   ignoreExistingFingerings = false,
   prior?: PriorTable | null,
-  shared?: ReadonlyMap<string, Finger>
+  shared?: ReadonlyMap<string, Finger>,
+  exitCost?: (last: Finger[]) => number
 ): SegmentBeamContext {
   const candidatesBySlice: Finger[][][] = [];
   let hasAnyAnchors = false;
@@ -493,7 +532,8 @@ export function prepareSegmentBeamContext(
           profile,
           ignoreExistingFingerings,
           prior,
-          shared
+          shared,
+          exitCost
         )
       : null;
 
@@ -584,6 +624,7 @@ export function advanceBeamLayer(opts: AdvanceBeamLayerOptions): BeamNode[] {
         );
         nextBeam.push({
           fingers: cand,
+          candidateIndex: cIdx,
           totalCost,
           losses: relOpt.releasedUids?.length ?? 0,
           rankScore: totalCost + penalty,
@@ -605,6 +646,8 @@ export function advanceBeamLayer(opts: AdvanceBeamLayerOptions): BeamNode[] {
 
     for (let pIdx = 0; pIdx < prevBeam.length; pIdx++) {
       const prevNode = prevBeam[pIdx];
+      const transitions = prevNode.candidateIndex !== undefined
+        ? lookahead?.horizontal[t - 1][prevNode.candidateIndex] : undefined;
       const releaseOptions =
         slice.heldNotes.length > 0
           ? buildHeldReleaseOptions(
@@ -630,16 +673,16 @@ export function advanceBeamLayer(opts: AdvanceBeamLayerOptions): BeamNode[] {
               : jointCost(slice, cand, relOpt.heldFingers, profile);
           const priorCost = cachedPriorCosts !== null ? cachedPriorCosts[cIdx] : 0;
           if (!Number.isFinite(vertCost) || lookahead?.vertical[t][cIdx] === Infinity) continue;
-          const horiz = computeHorizontalCost(
+          const horiz = transitions?.[cIdx] ?? computeHorizontalCost(
             prevSlice,
             prevNode.fingers,
             slice,
             cand,
             profile,
             ignoreExistingFingerings
-          );
+          ).cost;
           const totalCost =
-            prevNode.totalCost + vertCost + priorCost + horiz.cost + relOpt.releaseCost;
+            prevNode.totalCost + vertCost + priorCost + horiz + relOpt.releaseCost;
           const { stateKey, penalty } = buildStateKeyAndLookaheadPenalty(
             slice,
             cand,
@@ -654,6 +697,7 @@ export function advanceBeamLayer(opts: AdvanceBeamLayerOptions): BeamNode[] {
           );
           nextBeam.push({
             fingers: cand,
+            candidateIndex: cIdx,
             totalCost,
             losses: prevNode.losses + (relOpt.releasedUids?.length ?? 0),
             rankScore: totalCost + penalty,
@@ -789,6 +833,29 @@ interface SegmentSolveOutput {
   chosen: Finger[][];
   releasesBySlice: Array<string[] | undefined>;
   totalCost: number;
+}
+
+/** With no held notes, the backward pass already priced every continuation. */
+export function traceUnheldPath(
+  candidates: Finger[][][],
+  lookahead: AnchorLookahead,
+  entryCost?: (first: Finger[]) => number
+): SegmentSolveOutput {
+  let index = 0;
+  let totalCost = Infinity;
+  for (let i = 0; i < candidates[0].length; i++) {
+    const cost = lookahead.backward[0][i] + (entryCost?.(candidates[0][i]) ?? 0);
+    if (cost < totalCost) {
+      totalCost = cost;
+      index = i;
+    }
+  }
+  const chosen = candidates.map((shapes, t) => {
+    const shape = shapes[index];
+    index = lookahead.bestNextChoice[t][index];
+    return shape;
+  });
+  return { chosen, releasesBySlice: new Array(chosen.length), totalCost };
 }
 
 function solvePhraseSegmentBeamFallback(
@@ -1160,19 +1227,7 @@ function solvePhraseSegment(
   let output: SegmentSolveOutput | null = null;
 
   if (!hasHeldNotes && lookahead) {
-    // Strictly 1st-order Markov segment: backward DP already gives the exact global optimum
-    const chosen = new Array<Finger[]>(effectiveSlices.length);
-    const firstBack = lookahead.backward[0];
-    let c = 0;
-    for (let i = 1; i < firstBack.length; i++) {
-      if (firstBack[i] < firstBack[c]) c = i;
-    }
-    const totalCost = firstBack[c] ?? 0;
-    for (let t = 0; t < effectiveSlices.length; t++) {
-      chosen[t] = candidatesBySlice[t][c];
-      c = lookahead.bestNextChoice[t][c];
-    }
-    output = { chosen, releasesBySlice: new Array(effectiveSlices.length), totalCost };
+    output = traceUnheldPath(candidatesBySlice, lookahead);
   } else if (lookahead) {
     // Polyphonic / held-note segment: admissible A* with anytime Beam fallback
     output = solvePhraseSegmentAStar(

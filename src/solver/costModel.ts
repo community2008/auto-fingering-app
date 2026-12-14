@@ -369,7 +369,7 @@ export function computeVerticalCost(
   const support = (k - 1) * outerSemitones / vw.depthSpan;
   const depthEffort = 1 / (1 + support * support);
   const contacts: KinematicContact[] = [];
-  const activeNoteMidisByFinger = new Map<Finger, number>();
+  const activeNoteMidisByFinger = heldFingers.size > 0 ? new Map<Finger, number>() : undefined;
   for (let i = 0; i < notes.length; i++) {
     const n = notes[i];
     const f = fingers[i];
@@ -381,7 +381,7 @@ export function computeVerticalCost(
       isBlack: isBlackKey(n.midi),
       isHeld: false,
     });
-    activeNoteMidisByFinger.set(f, n.midi);
+    activeNoteMidisByFinger?.set(f, n.midi);
 
     // Held finger reuse ("steal") penalty & combined held+struck ergonomics
     const heldMidiSame = heldFingers.get(f);
@@ -483,7 +483,7 @@ export function computeVerticalCost(
     }
   }
 
-  if (heldFingers.size > 0) {
+  if (activeNoteMidisByFinger) {
     for (const [fH, midiH] of heldFingers.entries()) {
       if (activeNoteMidisByFinger.get(fH) === midiH) continue;
       contacts.push({

@@ -838,10 +838,8 @@ describe("Slice 5: App root chunking integration (worker + persistence + cross-m
       container.querySelector<HTMLButtonElement>('[data-testid="practice-settings-btn"]')!.click();
     });
     const settingsModal = container.querySelector('[data-testid="practice-settings-modal"]')!;
-    const smallHandBtn = Array.from(settingsModal.querySelectorAll("button")).find(
-      (b) => b.textContent?.trim() === "S",
-    );
-    expect(smallHandBtn).toBeDefined();
+    const smallHandBtn = settingsModal.querySelector<HTMLButtonElement>('[data-testid="hand-span-S"]');
+    expect(smallHandBtn).not.toBeNull();
     await act(async () => {
       smallHandBtn!.click();
       await new Promise((r) => setTimeout(r, 50));

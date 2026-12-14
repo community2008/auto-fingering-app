@@ -8,3 +8,4 @@ coverage/
 .edgeone/
 uploaded-scores/
 .certs/
+__pycache__/

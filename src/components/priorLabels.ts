@@ -1,0 +1,13 @@
+import { defaultStrength, type PriorMode } from "../prior/types";
+
+export const PRIOR_LABELS: Record<PriorMode, string> = {
+  sequence: "乐句模型",
+  temporal: "轻量网络",
+  "model-assist": "Lumikey",
+  classic: "经典",
+};
+
+export function strengthLabel(mode: PriorMode, value: number) {
+  const normal = defaultStrength(mode);
+  return value === normal ? "默认" : value < normal ? "较弱" : "较强";
+}

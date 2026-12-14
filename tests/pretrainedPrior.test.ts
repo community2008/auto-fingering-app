@@ -11,6 +11,7 @@ import {
   type OnsetSlice,
 } from "../src/domain/types";
 import { parseMusicXml } from "../src/musicxml/parser";
+import { useStudioStore } from "../src/store/useStudioStore";
 import { buildTechniqueStudy, STUDY_KEYS } from "../src/musicxml/techniqueStudy";
 import {
   clearCachedLumikeyPrior,
@@ -34,6 +35,7 @@ import {
   computeCandidatePriorCost,
   DEFAULT_PRIOR_LAMBDA,
   DEFAULT_PRIOR_PER_NOTE_CAP,
+  SEQUENCE_LAMBDA,
 } from "../src/prior/types";
 import { generateSliceCandidates } from "../src/solver/costModel";
 import { getMaxSpan, getSpanScale, toHandFramePos } from "../src/solver/keyboard";
@@ -713,7 +715,7 @@ describe("Phase 4: Lazy Loader & Worker Protocol Integration", () => {
     client.dispose();
   });
 
-  it("defaults to the temporal model and permits switching to classic and Lumikey with independent progress", async () => {
+  it("defaults to the sequence model and resets strength when switching models", async () => {
     const { prior } = loadBundledModels();
     const capturedRequests: WorkerRequest[] = [];
 
@@ -795,14 +797,46 @@ describe("Phase 4: Lazy Loader & Worker Protocol Integration", () => {
     expect(classicBtn).not.toBeNull();
     expect(assistBtn).not.toBeNull();
     const quickBtn = container.querySelector('[data-testid="prior-mode-temporal-btn"]') as HTMLButtonElement;
-    expect(quickBtn?.getAttribute("aria-pressed")).toBe("true");
+    const sequenceBtn = container.querySelector('[data-testid="prior-mode-sequence-btn"]') as HTMLButtonElement;
+    expect(sequenceBtn?.getAttribute("aria-pressed")).toBe("true");
+    expect(quickBtn?.getAttribute("aria-pressed")).toBe("false");
     expect(classicBtn.getAttribute("aria-pressed")).toBe("false");
     expect(assistBtn.getAttribute("aria-pressed")).toBe("false");
     expect(
       container.querySelector('[data-testid="prior-lambda-slider"]')
     ).not.toBeNull();
 
-    // Switch to Classic, then back to Model Assist (Beta) to trigger preload
+    const strength = () => (container.querySelector('[data-testid="prior-lambda-slider"]') as HTMLInputElement).valueAsNumber;
+    expect(strength()).toBe(SEQUENCE_LAMBDA);
+    const range = container.querySelector<HTMLInputElement>('[data-testid="prior-lambda-slider"]')!;
+    const adjust = (value: number) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(range, String(value));
+      range.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    const pointer = (type: string) => act(async () => {
+      range.dispatchEvent(new Event(type, { bubbles: true }));
+    });
+    // Preview intermediate positions without triggering a solve for each pixel.
+    await pointer("pointerdown");
+    await adjust(3);
+    await adjust(4);
+    expect(strength()).toBe(4);
+    expect(useStudioStore.getState().priorLambda).toBe(SEQUENCE_LAMBDA);
+    await pointer("pointerup");
+    expect(useStudioStore.getState().priorLambda).toBe(4);
+    await pointer("pointerdown");
+    await adjust(5);
+    await pointer("pointercancel");
+    expect(strength()).toBe(4);
+    await adjust(3.5); // keyboard input
+    expect(useStudioStore.getState().priorLambda).toBe(3.5);
+    const reset = container.querySelector<HTMLButtonElement>('[data-testid="prior-strength-reset"]')!;
+    await act(async () => reset.click());
+    expect(strength()).toBe(SEQUENCE_LAMBDA);
+    expect(reset.disabled).toBe(true);
+    await act(async () => quickBtn.click());
+    expect(quickBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(strength()).toBe(1.25);
     await act(async () => {
       classicBtn.click();
     });

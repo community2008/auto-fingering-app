@@ -17,7 +17,7 @@
 
 ## Features
 
-- **Fingering and score repair**. A local temporal convolutional network (about 120 KiB) scores finger choices in context. The solver accounts for reach, held keys, movement time and anchors. You can switch to Classic or Lumikey and pin notes for local changes.
+- **Fingering and score repair**. The default sequence model runs locally in the browser with about 164 KiB of weights. It uses notes on both sides of a passage and known fingers. The solver accounts for reach, held keys and movement time. Pinning a note can inform the suggestions around it.
 - **Technique studies and step practice**. Choose a scale or major triad arpeggio, one or two octaves, in any major key. Practice hands separately, audition one step, loop the current measure and retry a difficult measure after the pass.
 - **Dual-hand 88-key & risk visualization** — inline fingering bubbles on the score, `Hand Position` bands, `Transition Cue`s (thumb-under, cross-over, position shift, wide stretch), a per-measure risk gutter on the left margin, horizontal-scroll / paginated layouts, zoom and `<` `>` warning navigation. A shared 88-key keyboard distinguishes the hands by colour and renders continuous SVG `Hand Posture` skeletons.
 - **Symbolic chunking & retrieval cues** — a dedicated `chunking.worker` runs symbolic phrase chunking, `Passage Cluster` repetition detection and motor-overlay analysis; supports manual barline Split/Merge overrides and `Performance Cue` editing.
@@ -65,7 +65,7 @@ npm run preview
 ## Workflow
 
 1. **Choose a score**. Open Technique Studies from the welcome screen or score library. Try a two-octave C major scale with just the right hand. You can also upload `.musicxml`, `.xml` or `.mxl`.
-2. **Choose a hand profile and solver**. Settings offers S, M and L. The lightweight network defaults to `λ = 1.25`. Classic and Lumikey (`λ = 0.85`) are also available.
+2. **Choose a hand profile and solver**. Settings offers S, M and L. Start with the sequence model. Drag the strength slider and release it to recompute, or switch to the lightweight TCN, Lumikey or Classic.
 3. **Inspect, chunk & refine** in paginated or horizontal-scroll layout; jump between warnings with `<` `>`; open the Chunk/Cue editor to adjust barline splits or performance cues; click a note while stopped to pin a finger and re-solve locally.
 4. **Practice**. Step through with `←` and `→`, audition the current step or loop the current measure. Select Waiting Mode and press Play to advance as you play. Key monitoring in Waiting Mode is optional. Enter Focus view to expand the score. Hide the finger numbers to test your recall. Press `Esc` to exit.
    - On desktop, toggle the computer-key labels. The white keys use `Z–M` and `Q–I`. Use `[` and `]` to transpose by octaves. Click the zoom percentage to restore automatic sizing.
@@ -77,7 +77,7 @@ npm run preview
 ```mermaid
 flowchart LR
   A[".musicxml / .mxl"] --> B["Main thread<br/>Score Document"]
-  B --> C["fingering.worker<br/>Local temporal CNN + constrained search"]
+  B --> C["fingering.worker<br/>Local BiLSTM + CRF + constrained search"]
   B --> I["chunking.worker<br/>Symbolic chunks + clusters"]
   C --> D["Hand Position / Transition Cue<br/>risks & change hints"]
   D --> E["OSMD rendering<br/>+ 88-key visualization"]
@@ -111,7 +111,7 @@ src/
 ├── domain/              # Domain model and pure data contracts (NoteEvent / OnsetSlice / PracticeStep ...)
 ├── musicxml/            # Parsing, lossless write-back, repair write-back, .mxl container I/O
 ├── solver/              # Dynamic programming, A*, beam search, repeated patterns, movement costs, local edits and repair
-├── prior/               # Local TCN, optional Lumikey Transformer, weight loading and validation
+├── prior/               # Local sequence model, TCN, Lumikey, weight loading and validation
 ├── chunking/            # Symbolic chunk static analyzer, motor overlay, manual split/merge overrides
 ├── guided/              # Guided Session engine (Motor-FSRS, scheduler, acoustic profile, EHS, fading scaffolding, command keys)
 ├── coach/               # Closed-world External-Focus Coach (local templates, structured payload, verifier & BYOK adapters)
@@ -138,6 +138,8 @@ test-corpus/             # Regression samples 01–05 (including “Wuchang”) 
 | `npm run build` | Production build into `dist/` |
 | `npm run preview` | Preview the production build (default <https://localhost:4173>) |
 | `npm run typecheck` | `tsc --noEmit` type check |
+| `npm run dataset:fingering` | [Rebuild the dataset](docs/fingering/training-data.md#重建训练集) with Python 3.11+ and [python-ly](scripts/fingering/requirements-data.txt). Append `-- --offline` for cached sources or `-- --verify` to check the exports |
+| `npm run benchmark:fingering` | Time local prediction, repeated solves and edits on the included Wuchang score |
 | `npm test` | Run all Vitest suites |
 | `npm run musescore:import` | Run the MuseScore 4 to MusicXML CLI (`bin/musescore-import.mjs`) |
 | `npx vitest run --coverage` | Generate the coverage report (`coverage/`) |
@@ -147,7 +149,7 @@ test-corpus/             # Regression samples 01–05 (including “Wuchang”) 
 The regression corpus lives in [`test-corpus/`](test-corpus/) and enforces the acceptance rules from [SPEC.md](SPEC.md) §7:
 
 - hard constraints: existing anchors honored (when physically possible), no fingering on tie continuations, no illegal same-hand duplicate fingers;
-- The 73-measure “Wuchang” score has 1,290 note attacks. The classic solver has a 200 ms full-score budget. Both the classic solver and the loaded temporal model have a 20 ms local edit budget.
+- The 73-measure “Wuchang” score has 1,290 note events, including 1,224 attacks that need fingering. The classic solver has a 200 ms full-score budget. Classic, the loaded sequence model and the loaded TCN have a 20 ms local edit budget.
 - export compatibility: written-back `.musicxml` / `.mxl` files load in OSMD and piano.cishoon.top, preserving `<lyric>`, `<direction>`, `<slur>` and original fingering nodes;
 - practice & guided behavior: metronome/count-in, proportional tempo scaling, Web MIDI parsing, waiting-mode state machine, A-B looping, symbolic chunking, Motor-FSRS, acoustic profiling, EHS overlay and fading scaffolding all have dedicated suites.
 - Run `npm test` locally to measure the original timing budgets. V8 coverage collection affects timings. Run `PERF_BUDGET_SCALE=3 npm test -- --coverage` separately to reproduce the default CI multiplier.
@@ -193,4 +195,4 @@ Serve `dist/` from a static host. Built-in weights load on demand. Use `VITE_BUN
 
 Licensed under the [Apache License 2.0](LICENSE). Copyright 2026 sunstrikes — see [NOTICE](NOTICE).
 
-The [default temporal network](docs/practice-and-fingering.md) uses selected CC0 Mutopia scores and weak labels from the classic solver. The optional [Lumikey model](https://github.com/lumikey/piano-fingering-model) uses separate training data. See [NOTICE](NOTICE) for its provenance, the PIG dataset and the build flag.
+The [default sequence model](docs/practice-and-fingering.md) uses 34,911 printed finger labels from selected Mutopia, RANOTE and PDMX scores after overlap removal. See [training data and comparisons](docs/fingering/training-data.md). The optional [Lumikey model](https://github.com/lumikey/piano-fingering-model) uses separate training data. See [NOTICE](NOTICE) for credits, the PIG dataset and the build flag.

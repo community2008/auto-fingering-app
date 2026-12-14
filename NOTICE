@@ -6,6 +6,49 @@ Auto-Fingering project (https://github.com/sunstrikes/auto-fingering).
 
 ---
 
+Local sequence model (public/models/sequence-v1.bin)
+
+The project extracted note events, staff assignments, durations and printed
+finger numbers from the following editions. Changes include tie and unison
+merging, removal of repeated visits and overlapping training labels, numerical
+feature encoding, model fitting and quantization. Only weights and source
+manifests are distributed. No score files, page images, audio or site text
+are included in the model.
+
+1. The Mutopia Project, selected CC0-1.0 editions.
+   https://github.com/MutopiaProject/MutopiaProject/tree/af5f362f7544c78691b66f72d1529ffa68c7e6cb/ftp
+   See scripts/fingering/sources.tsv for editions and splits.
+
+2. RANOTE (ZZXXCCVV), score data under CC BY 4.0.
+   https://ranote.zzxxccvv.com/en/about/sources
+   https://ranote.zzxxccvv.com/en/terms
+   See scripts/fingering/ranote.tsv for edition keys, versions and splits.
+   Each score's credits are at https://ranote.zzxxccvv.com/en/s/<key>.
+   - Ferdinand Beyer, Op. 101, Peters 1895, revised by Adolf Ruthardt.
+   - Carl Czerny, Op. 299, Peters [1888], revised by Adolf Ruthardt,
+     including CC0 MuseScore editions from PDMX checked against Peters.
+   - Carl Czerny, Op. 599, Yufan, IMSLP #856415 (2023, CC0).
+   - Carl Czerny, Op. 849, Neru Hayashi, IMSLP #612302 (2020, public domain)
+     and Peters No. 2611, revised by Adolf Ruthardt. Evaluation only.
+   - Charles-Louis Hanon, Le Pianiste virtuose, selected numbers from
+     G. Schirmer, New York, 1900, plate 15538.
+
+3. PDMX v9, Phillip Long, Zachary Novack, Julian McAuley and Taylor
+   Berg-Kirkpatrick. Collection under CC BY 4.0.
+   https://zenodo.org/records/15571083
+   Selected publicdomain and cc-zero scores from the no_license_conflict
+   subset. See scripts/fingering/pdmx.tsv for MuseScore IDs and splits.
+   Entries marked "overlap" are checked for duplication and excluded.
+   - Phillip Long, Zachary Novack, Taylor Berg-Kirkpatrick and Julian McAuley,
+     "PDMX: A Large-Scale Public Domain MusicXML Dataset for Symbolic Music
+     Processing", ICASSP 2025. https://arxiv.org/abs/2409.10831
+   - Weihan Xu, Julian McAuley, Taylor Berg-Kirkpatrick, Shlomo Dubnov and
+     Hao-Wen Dong, "Generating Symbolic Music from Natural Language Prompts
+     using an LLM-Enhanced Dataset". https://arxiv.org/abs/2410.02084
+
+CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+
 Local temporal model (public/models/temporal-v1.bin)
 
 The project trains these weights from selected CC0-1.0 scores in the Mutopia Project,
@@ -32,4 +75,4 @@ Third-Party Notices (optional Lumikey model)
    redistributed in this repository. Because upstream has not formally clarified whether the
    derived model weights are subject to PIG dataset terms, the pretrained prior can be disabled
    or unbundled at build time via `VITE_BUNDLE_PRIOR=0` (or pointed to a user-supplied model URL).
-   This flag excludes both model families from the build. See docs/practice-and-fingering.md.
+   This flag excludes all bundled weights from the build. See docs/practice-and-fingering.md.

@@ -38,8 +38,18 @@ export const SPAN_PRESET_SCALE: Record<SpanPreset, number> = {
   L: 1.18,
 };
 
+// Both orders of a finger pair have the same span. Expand each table once
+// so every candidate transition can use the finger numbers as indices.
+function spanTable(pairs: Record<string, number>, fallback: number) {
+  return Array.from({ length: 6 }, (_, i) =>
+    Array.from({ length: 6 }, (_, j) =>
+      i === j ? 0 : pairs[`${Math.min(i, j)},${Math.max(i, j)}`] ?? fallback
+    )
+  );
+}
+
 // Base maximum white-key span for profile "M" (from SPEC 4.2)
-const BASE_MAX_SPAN: Record<string, number> = {
+const BASE_MAX_SPAN = spanTable({
   "1,2": 5.5,
   "1,3": 6.5,
   "1,4": 7.2,
@@ -50,10 +60,10 @@ const BASE_MAX_SPAN: Record<string, number> = {
   "3,4": 2.4,
   "3,5": 4.3,
   "4,5": 2.6,
-};
+}, 8.3);
 
 // Anatomical hard ceilings across all presets (hard-capped at pure octave = 7.0)
-const MAX_SPAN_CEILING: Record<string, number> = {
+const MAX_SPAN_CEILING = spanTable({
   "1,2": 6.5,
   "1,3": 6.8,
   "1,4": 7.0,
@@ -64,16 +74,20 @@ const MAX_SPAN_CEILING: Record<string, number> = {
   "3,4": 3.0,
   "3,5": 5.2,
   "4,5": 3.2,
-};
+}, MAX_OCTAVE_SPAN);
+
+const blackKey = (midi: number) => BLACK_SEMITONES.has(((midi % 12) + 12) % 12);
+const keyCentre = (midi: number) =>
+  (Math.floor(midi / 12) - 1) * 7 + SEMITONE_TO_KEY_POS[((midi % 12) + 12) % 12];
+const IS_BLACK = Array.from({ length: 128 }, (_, midi) => blackKey(midi));
+const POSITIONS = Array.from({ length: 128 }, (_, midi) => keyCentre(midi));
 
 export function isBlackKey(midi: number): boolean {
-  return BLACK_SEMITONES.has(((midi % 12) + 12) % 12);
+  return IS_BLACK[midi] ?? blackKey(midi);
 }
 
 export function keyPos(midi: number): number {
-  const octave = Math.floor(midi / 12) - 1;
-  const semitone = ((midi % 12) + 12) % 12;
-  return octave * 7 + SEMITONE_TO_KEY_POS[semitone];
+  return POSITIONS[midi] ?? keyCentre(midi);
 }
 
 export function whiteKeyIndex(midi: number): number {
@@ -98,16 +112,9 @@ export function getSpanScale(profile: HandSpanProfile): number {
 }
 
 export function getMaxSpan(fLow: Finger, fHigh: Finger, scale: number): number {
-  const a = Math.min(fLow, fHigh);
-  const b = Math.max(fLow, fHigh);
-  if (a === b) return 0;
-  const key = `${a},${b}`;
-  return Math.min((BASE_MAX_SPAN[key] ?? 8.3) * scale, MAX_SPAN_CEILING[key] ?? MAX_OCTAVE_SPAN);
+  return Math.min(BASE_MAX_SPAN[fLow][fHigh] * scale, MAX_SPAN_CEILING[fLow][fHigh]);
 }
 
 export function getComfortSpan(fLow: Finger, fHigh: Finger, scale: number): number {
-  const a = Math.min(fLow, fHigh);
-  const b = Math.max(fLow, fHigh);
-  if (a === b) return 0;
-  return (BASE_MAX_SPAN[`${a},${b}`] ?? 8.3) * scale;
+  return BASE_MAX_SPAN[fLow][fHigh] * scale;
 }

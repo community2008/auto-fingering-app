@@ -9,6 +9,7 @@ import {
 // Millimetres, seconds, kilograms, newtons. +Y points toward the pianist,
 // +Z up from the white keys. The SVG camera is applied only after integration.
 export const STEP = 1 / 480;
+export const MAX_OVERLAP_MM = 5;
 export const keyX = (midi: number) => (keyPos(midi) - whiteKeyIndex(21)) * REAL_WHITE_KEY_WIDTH_MM;
 export const clamp = (x: number, lo: number, hi: number) => Math.max(lo, Math.min(x, hi));
 export interface Point {
@@ -213,6 +214,14 @@ export class Digit {
     return this.points[3];
   }
 
+  place(target: Point) {
+    this.aim(target);
+    this.joints.forEach((axis, i) => {
+      axis.q = clamp(this.goal[i], axis.range[0], axis.range[1]);
+    });
+    this.forward();
+  }
+
   aim(target: Point) {
     const a = this.points[0],
       x = target.x - a.x,
@@ -407,13 +416,7 @@ export class Rig {
     this.yaw.q = target.yaw;
     this.pitch.q = target.pitch;
     this.forward();
-    for (const f of this.fingers) {
-      f.aim(target.tips[f.finger]);
-      f.joints.forEach((a, i) => {
-        a.q = clamp(f.goal[i], a.range[0], a.range[1]);
-      });
-    }
-    this.forward();
+    for (const f of this.fingers) f.place(target.tips[f.finger]);
   }
   advance(goal: Target) {
     // In flight the fingers form the next shape relative to the arm.
@@ -505,6 +508,49 @@ function sample(p: Collider, init = false) {
   if (init) Object.assign(p.last, point(p.x, p.y, p.z));
 }
 
+function digitColliders(digit: Digit): Collider[] {
+  const samples: Collider[] = [];
+  for (let link = 0; link < 3; link++) {
+    const n = Math.ceil(digit.bones[link] / (digit.pad * 1.6));
+    for (let j = 1; j <= n; j++) {
+      samples.push({
+        ...point(), rig: digit.hand, digit, link, fraction: j / n,
+        radius: digit.pad * (1 + 0.09 * (2 - link)), last: point(),
+      });
+    }
+  }
+  return samples;
+}
+
+// The planner uses a separate, load-free rig. Probe the same joint limits
+// and tapered links as the simulation without touching its live state.
+export function fingerClearanceProbe(hand: Hand, preset: SpanPreset) {
+  const rig = new Rig(hand, preset);
+  const samples = rig.fingers.map(digitColliders);
+  function pose(target: Target) {
+    rig.start(target);
+    for (const group of samples) for (const p of group) sample(p, true);
+  }
+  function place(f: Finger, tip: Point) {
+    rig.fingers[f - 1].place(tip);
+    for (const p of samples[f - 1]) sample(p, true);
+  }
+  function overlap(f: Finger) {
+    const group = samples[f - 1];
+    let peak = 0;
+    for (const other of samples) {
+      if (group === other) continue;
+      for (const p of group) for (const q of other) {
+        const width = p.radius + q.radius;
+        const d2 = (p.x - q.x) ** 2 + (p.y - q.y) ** 2 + (p.z - q.z) ** 2;
+        if (d2 < width * width) peak = Math.max(peak, width - Math.sqrt(d2));
+      }
+    }
+    return peak;
+  }
+  return { pose, place, overlap, fingers: rig.fingers, dir: rig.dir };
+}
+
 // Overlapping sphere samples along each tapered link and metacarpal. Adjacent
 // links of one digit share a joint and must not repel each other there.
 export class PianoWorld {
@@ -540,19 +586,7 @@ export class PianoWorld {
         });
       }
       for (const digit of rig.fingers) {
-        for (let link = 0; link < 3; link++) {
-          const n = Math.ceil(digit.bones[link] / (digit.pad * 1.6));
-          for (let j = 1; j <= n; j++)
-            this.bodies.push({
-              ...point(),
-              rig,
-              digit,
-              link,
-              fraction: j / n,
-              radius: digit.pad * (1 + 0.09 * (2 - link)),
-              last: point(),
-            });
-        }
+        this.bodies.push(...digitColliders(digit));
         for (const fraction of [0.25, 0.55, 0.8, 1])
           this.bodies.push({
             ...point(),

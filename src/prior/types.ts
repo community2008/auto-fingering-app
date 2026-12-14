@@ -1,23 +1,25 @@
 import type { Finger, Hand, OnsetSlice } from "../domain/types";
 
-export type PriorMode = "classic" | "temporal" | "model-assist";
+export type PriorMode = "classic" | "temporal" | "sequence" | "model-assist";
 export type ModelMode = Exclude<PriorMode, "classic">;
 export function isBundledPriorDisabled(): boolean {
   const value = import.meta.env?.VITE_BUNDLE_PRIOR;
   return value === "0" || value === "false";
 }
 
-export const DEFAULT_PRIOR_MODE: PriorMode = isBundledPriorDisabled() ? "classic" : "temporal";
+export const DEFAULT_PRIOR_MODE: PriorMode = isBundledPriorDisabled() ? "classic" : "sequence";
 export const TEMPORAL_LAMBDA = 1.25;
+export const SEQUENCE_LAMBDA = 10;
 
 /**
- * Default hyperparameters for the soft prior cost term:
- * `priorCost(slice, cand) = lambda * sum_note min(cap, -logProb[note][finger])`
+ * The temporal and Lumikey priors use a capped log loss. The sequence
+ * model instead estimates the expected number of mismatched fingers.
  */
 export const DEFAULT_PRIOR_LAMBDA = 0.85;
 export const DEFAULT_PRIOR_PER_NOTE_CAP = 6.0;
 
 export function defaultStrength(mode: PriorMode) {
+  if (mode === "sequence") return SEQUENCE_LAMBDA;
   return mode === "temporal" ? TEMPORAL_LAMBDA : DEFAULT_PRIOR_LAMBDA;
 }
 
@@ -45,12 +47,11 @@ export interface PriorNoteInput {
  * retain absolute veto power.
  */
 export interface PriorTable {
-  /**
-   * Maps `sliceId` -> per-note 5-element log-probability array (`index 0..4` => `Finger 1..5`),
-   * or `noteUid` -> `Float32Array(5)` (`[-logP(f=1), ..., -logP(f=5)]` already capped and scaled, or raw logProbs).
-   */
+  /** Marginal error is bounded per note. Older priors use the capped log loss. */
+  loss?: "mismatch";
+  /** Raw log probabilities per note UID, ordered by fingers 1 through 5. */
   noteLogProbsByUid: Record<string, Float32Array>;
-  /** Multiplier `lambda >= 0` applied to capped negative log-probabilities. */
+  /** Multiplier `lambda >= 0` applied to the chosen loss. */
   lambda: number;
   /** Per-note cap on `-logProb` before multiplying by `lambda` (default `6.0`). */
   perNoteCap: number;
@@ -61,6 +62,7 @@ export interface PriorTable {
  * or future HMM / motif-consistency models).
  */
 export interface FingeringPrior {
+  readonly loss?: "mismatch";
   /** True for a non-autoregressive model that needs no predicted finger history. */
   readonly scoreOnly?: boolean;
   readonly defaultLambda?: number;
@@ -69,9 +71,9 @@ export interface FingeringPrior {
    *
    * @param hand `"RH"` or `"LH"`
    * @param notes Single-hand notes sorted by `(timeMs, midi)`
-   * @param history Optional fixed finger assignment per note (`fingerByNoteUid`) from round 1
-   *                for teacher-forced round-2 evaluation. When omitted, the model performs
-   *                a greedy autoregressive rollout (honoring any `note.anchorFinger`).
+   * @param history In autoregressive models, use the first pass's fingers for a
+   *                teacher-forced second pass. Without history these models predict
+   *                greedily, respecting anchors. Score-only models ignore history.
    * @returns Flat `Float32Array` of length `notes.length * 5`, where `out[i * 5 + (f - 1)]`
    *          is `log P(finger = f | context)` for `notes[i]`.
    */
@@ -90,7 +92,8 @@ export interface FingeringPrior {
 export function computeCandidatePriorCost(
   slice: OnsetSlice,
   cand: readonly Finger[],
-  prior?: PriorTable | null
+  prior?: PriorTable | null,
+  shared?: Finger,
 ): number {
   if (!prior || prior.lambda <= 0) return 0;
   const { noteLogProbsByUid, lambda, perNoteCap } = prior;
@@ -102,6 +105,13 @@ export function computeCandidatePriorCost(
     if (!logProbs || logProbs.length < 5) continue;
     const fIdx = cand[i] - 1;
     const lp = logProbs[fIdx];
+    if (prior.loss === "mismatch") {
+      // Expected number of incorrect digits for a complete path. At a
+      // recurring position the shared path supplies a second estimate.
+      const error = Number.isFinite(lp) ? 1 - Math.exp(Math.min(0, lp)) : 1;
+      sum += shared ? (error + Number(cand[i] !== shared)) / 2 : error;
+      continue;
+    }
     const nll = Number.isFinite(lp) ? Math.max(0, -lp) : cap;
     sum += Math.min(cap, nll);
   }

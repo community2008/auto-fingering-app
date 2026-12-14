@@ -197,8 +197,8 @@ export function argmax5(arr: ArrayLike<number>): Finger {
 
 /**
  * Build a `PriorTable` across both hands using `prior.logProbs(...)`.
- * History conditions autoregressive models only. Score-only models can
- * reuse the same probabilities when a player edits a finger anchor.
+ * History conditions autoregressive models only. The sequence model
+ * reuses its recurrent states' output, then conditions on the edited locks.
  */
 export function buildPriorTableForSlices(
   onsetSlices: readonly OnsetSlice[],
@@ -229,6 +229,7 @@ export function buildPriorTableForSlices(
 
   return {
     noteLogProbsByUid,
+    loss: prior.loss,
     lambda,
     perNoteCap,
   };
