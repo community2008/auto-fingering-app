@@ -27,6 +27,7 @@ import {
   getComfortSpan,
   getMaxSpan,
   getSpanScale,
+  keyPos,
   toHandFramePos,
   whiteKeyIndex,
 } from "./keyboard";
@@ -264,6 +265,100 @@ function motionTable(
   return costs.map(row => row.slice());
 }
 
+export interface OtherHandZone {
+  minPos: number;
+  maxPos: number;
+  centerPos: number;
+}
+
+const FINGER_CENTER_OFFSET = [0, -2.3, -1.1, -0.1, 0.85, 1.9];
+const CROSS_HAND_MARGIN_SEC = 0.12;
+
+/**
+ * Summarize the active keyboard register of the opposite hand around each slice
+ * so single-hand DP can prefer fingers that leave palm clearance when hands converge.
+ */
+export function buildOtherHandZones(onsetSlices: readonly OnsetSlice[]): Map<string, OtherHandZone> {
+  const zones = new Map<string, OtherHandZone>();
+  if (onsetSlices.length === 0) return zones;
+
+  interface NoteInterval {
+    start: number;
+    end: number;
+    pos: number;
+  }
+  const byHand: Record<Hand, NoteInterval[]> = { RH: [], LH: [] };
+  const slicesByHand: Record<Hand, OnsetSlice[]> = { RH: [], LH: [] };
+  for (const s of onsetSlices) {
+    slicesByHand[s.hand].push(s);
+    for (const n of s.notes) {
+      byHand[s.hand].push({
+        start: s.onsetSec - CROSS_HAND_MARGIN_SEC,
+        end: s.onsetSec + Math.max(0, n.durationSec) + CROSS_HAND_MARGIN_SEC,
+        pos: keyPos(n.midi),
+      });
+    }
+  }
+  if (byHand.RH.length === 0 || byHand.LH.length === 0) return zones;
+
+  for (const hand of ["RH", "LH"] as const) {
+    const other = byHand[hand === "RH" ? "LH" : "RH"].slice().sort((a, b) => a.start - b.start);
+    const slices = slicesByHand[hand].slice().sort((a, b) => a.onsetSec - b.onsetSec);
+    const active: NoteInterval[] = [];
+    let cursor = 0;
+    for (const s of slices) {
+      let sEnd = s.onsetSec;
+      for (const n of s.notes) sEnd = Math.max(sEnd, s.onsetSec + Math.max(0, n.durationSec));
+      while (cursor < other.length && other[cursor].start <= sEnd) {
+        if (other[cursor].end >= s.onsetSec) active.push(other[cursor]);
+        cursor++;
+      }
+      for (let i = active.length - 1; i >= 0; i--) {
+        if (active[i].end < s.onsetSec) active.splice(i, 1);
+      }
+      if (active.length === 0) continue;
+      let minPos = Infinity;
+      let maxPos = -Infinity;
+      for (const iv of active) {
+        if (iv.pos < minPos) minPos = iv.pos;
+        if (iv.pos > maxPos) maxPos = iv.pos;
+      }
+      zones.set(s.sliceId, { minPos, maxPos, centerPos: (minPos + maxPos) * 0.5 });
+    }
+  }
+  return zones;
+}
+
+export function computeCrossHandCrowdingCost(
+  slice: OnsetSlice,
+  fingers: readonly Finger[],
+  zone: OtherHandZone | undefined,
+  profile: HandSpanProfile
+): number {
+  if (!zone || slice.notes.length === 0) return 0;
+  const scale = getSpanScale(profile);
+  const dir = slice.hand === "RH" ? 1 : -1;
+  let sum = 0;
+  let count = 0;
+  for (let i = 0; i < slice.notes.length; i++) {
+    const f = fingers[i];
+    if (!f) continue;
+    sum += keyPos(slice.notes[i].midi) - dir * FINGER_CENTER_OFFSET[f] * scale;
+    count++;
+  }
+  if (count === 0) return 0;
+  const palmCenter = sum / count;
+  const halfSpan = 2.2 * scale;
+  const overlap = Math.max(
+    0,
+    Math.min(palmCenter + halfSpan, zone.maxPos) - Math.max(palmCenter - halfSpan, zone.minPos)
+  );
+  const excess = Math.max(0, overlap - 0.8);
+  if (excess <= 0) return 0;
+  const weight = slice.notes.length === 1 && slice.heldNotes.length === 0 ? 1.4 : 0.7;
+  return weight * excess * excess;
+}
+
 export function computeAnchorLookahead(
   slices: OnsetSlice[],
   candidatesBySlice: Finger[][][],
@@ -271,7 +366,8 @@ export function computeAnchorLookahead(
   ignoreExistingFingerings = false,
   prior?: PriorTable | null,
   shared: ReadonlyMap<string, Finger> = recurringRunFingers(slices, profile),
-  exitCost?: (last: Finger[]) => number
+  exitCost?: (last: Finger[]) => number,
+  otherHandZones?: ReadonlyMap<string, OtherHandZone>
 ): AnchorLookahead {
   const nSlices = slices.length;
   const emptyHeld = new Map<Finger, number>();
@@ -291,9 +387,15 @@ export function computeAnchorLookahead(
   });
   // Share the same finite preferences across backward DP, A* and local edits.
   const priorCosts = candidatesBySlice.map((cands, t) => {
-    const preferred = shared.get(slices[t].sliceId);
-    return cands.map(cand => computeCandidatePriorCost(slices[t], cand, prior, preferred) +
-      (preferred && cand[0] !== preferred ? DEFAULT_COST_WEIGHTS.vertical.repeatDeviation : 0));
+    const slice = slices[t];
+    const preferred = shared.get(slice.sliceId);
+    const zone = otherHandZones?.get(slice.sliceId);
+    return cands.map(
+      (cand) =>
+        computeCandidatePriorCost(slice, cand, prior, preferred) +
+        (preferred && cand[0] !== preferred ? DEFAULT_COST_WEIGHTS.vertical.repeatDeviation : 0) +
+        computeCrossHandCrowdingCost(slice, cand, zone, profile)
+    );
   });
   // The prior and neighbouring notes may only rank reachable shapes. Preserve
   // the original diagnostic path when the score itself has no feasible shape.
@@ -499,7 +601,8 @@ export function prepareSegmentBeamContext(
   ignoreExistingFingerings = false,
   prior?: PriorTable | null,
   shared?: ReadonlyMap<string, Finger>,
-  exitCost?: (last: Finger[]) => number
+  exitCost?: (last: Finger[]) => number,
+  otherHandZones?: ReadonlyMap<string, OtherHandZone>
 ): SegmentBeamContext {
   const candidatesBySlice: Finger[][][] = [];
   let hasAnyAnchors = false;
@@ -533,7 +636,8 @@ export function prepareSegmentBeamContext(
           ignoreExistingFingerings,
           prior,
           shared,
-          exitCost
+          exitCost,
+          otherHandZones
         )
       : null;
 
@@ -1208,7 +1312,8 @@ function solvePhraseSegment(
   anchorConflictSliceIds: Set<string>,
   earlyReleasesByNoteUid: Record<string, HeldNoteRelease>,
   ignoreExistingFingerings = false,
-  prior?: PriorTable | null
+  prior?: PriorTable | null,
+  otherHandZones?: ReadonlyMap<string, OtherHandZone>
 ): number {
   if (slices.length === 0) return 0;
 
@@ -1220,7 +1325,9 @@ function solvePhraseSegment(
     anchorConflictSliceIds,
     ignoreExistingFingerings,
     prior,
-    shared
+    shared,
+    undefined,
+    otherHandZones
   );
 
   const hasHeldNotes = effectiveSlices.some((s) => s.heldNotes.length > 0);
@@ -1632,7 +1739,8 @@ function runSinglePassSegments(
   phrases: Phrase[],
   profile: HandSpanProfile,
   ignoreExistingFingerings: boolean,
-  prior?: PriorTable | null
+  prior?: PriorTable | null,
+  otherHandZones?: ReadonlyMap<string, OtherHandZone>
 ): SinglePassSolveState {
   const fingerByNoteUid: Record<string, Finger> = {};
   const repairedAnchorUids: string[] = [];
@@ -1649,7 +1757,8 @@ function runSinglePassSegments(
       anchorConflictSliceIds,
       earlyReleasesByNoteUid,
       ignoreExistingFingerings,
-      prior
+      prior,
+      otherHandZones
     );
   }
 
@@ -1690,8 +1799,9 @@ export function solveFingering(
   }
 
   const phrases = Array.from(segmentMap.values(), slices => preparePhrase(slices, profile));
+  const otherHandZones = buildOtherHandZones(onsetSlices);
   const solvePass = (prior: PriorTable | null) =>
-    runSinglePassSegments(phrases, profile, ignoreExistingFingerings, prior);
+    runSinglePassSegments(phrases, profile, ignoreExistingFingerings, prior, otherHandZones);
 
   let chosenPass: SinglePassSolveState | null = null;
   let priorUsed = false;

@@ -24,6 +24,8 @@ export const distance = (a: Point, b: Point) => Math.hypot(a.x - b.x, a.y - b.y,
 export interface Target extends Point {
   yaw: number;
   pitch: number;
+  forearmPitch?: number;
+  forearmYaw?: number;
   tips: Point[];
   transport?: { end: Point; velocity: Point; acceleration: Point };
 }
@@ -412,7 +414,12 @@ export class Rig {
   }
   start(target: Target) {
     Object.assign(this.wrist, { x: target.x, y: target.y, z: target.z });
-    this.forearmYaw.q = this.dir * 0.12 + target.yaw * 0.35;
+    this.forearmYaw.q = clamp(
+      target.forearmYaw ?? this.dir * 0.12 + target.yaw * 0.35,
+      -0.84,
+      0.84
+    );
+    this.forearmPitch.q = clamp(target.forearmPitch ?? 0, -0.4, 0.6);
     this.yaw.q = target.yaw;
     this.pitch.q = target.pitch;
     this.forward();
@@ -437,8 +444,8 @@ export class Rig {
     }
     this.forearmPitch.torque -=
       1.1 * this.scale ** 3 * GRAVITY * toMetres * 117.5 * this.scale * Math.cos(this.forearmPitch.q);
-    this.forearmPitch.advance(0.02 + goal.pitch * 0.35);
-    this.forearmYaw.advance(this.dir * 0.12 + goal.yaw * 0.35);
+    this.forearmPitch.advance(goal.forearmPitch ?? 0.02 + goal.pitch * 0.35);
+    this.forearmYaw.advance(goal.forearmYaw ?? this.dir * 0.12 + goal.yaw * 0.35);
     this.yaw.advance(goal.yaw);
     this.pitch.advance(goal.pitch);
     const mass = wristMass(this.scale);

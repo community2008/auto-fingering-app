@@ -650,4 +650,79 @@ describe("articulated piano simulation", () => {
     const collision = motion([note(60, 2)], [note(60, 2)]);
     expect(collision.at(0.12).maxOverlap).toBeGreaterThan(0);
   });
+
+  it.each(["S", "M", "L"] as const)(
+    "separates close-register active hands without moving pressed contacts (%s)",
+    (preset) => {
+      const rh = [note(74, 4, 0, 0.25), note(70, 2, 0.25, 0.5)];
+      const lh = [note(67, 5, 0, 0.5)];
+      const play = motion(rh, lh, preset);
+      for (const t of [0.06, 0.14, 0.34, 0.42]) {
+        const w = play.at(t);
+        const check = play.check(t, w);
+        expect(w.maxOverlap).toBeLessThanOrEqual(5);
+        expect(check.hiddenHands.size).toBe(0);
+        expect(check.invalidHands.size).toBe(0);
+      }
+    }
+  );
+
+  it.each([
+    {
+      label: "LH over RH",
+      rh: [note(74, 3, 0, 0.2), note(70, 2, 0.2, 0.4), note(67, 1, 0.4, 0.6), note(79, 5, 0.6, 1.2)],
+      lh: [note(67, 3, 0, 0.35), note(82, 2, 0.6, 1.2)],
+      sampleTimes: [0.1, 0.7, 0.9, 1.1],
+      expectedOver: "LH" as const,
+    },
+    {
+      label: "RH over LH",
+      lh: [note(60, 3, 0, 0.2), note(64, 2, 0.2, 0.4), note(67, 1, 0.4, 0.6), note(55, 5, 0.6, 1.2)],
+      rh: [note(67, 3, 0, 0.35), note(52, 2, 0.6, 1.2)],
+      sampleTimes: [0.1, 0.7, 0.9, 1.1],
+      expectedOver: "RH" as const,
+    },
+  ])("elevates the crossing hand and forearm cleanly above the under-hand ($label)", ({
+    rh, lh, sampleTimes, expectedOver,
+  }) => {
+    for (const preset of ["S", "M", "L"] as const) {
+      const play = motion(rh, lh, preset);
+      let maxError = 0;
+      let maxViolation = 0;
+      for (const t of sampleTimes) {
+        const w = play.at(t);
+        const check = play.check(t, w);
+        expect(w.maxOverlap, `${preset} t=${t}`).toBeLessThanOrEqual(5);
+        expect(check.hiddenHands.size, `${preset} t=${t}`).toBe(0);
+        expect(check.invalidHands.size, `${preset} t=${t}`).toBe(0);
+        expect(check.extra).toEqual([]);
+        for (const h of Object.values(w.hands)) {
+          maxError = Math.max(maxError, Math.abs(distance(h.wrist, h.forearm) - 235 * h.scale));
+          for (const d of h.fingers) {
+            d.bones.forEach((length, j) => {
+              maxError = Math.max(maxError, Math.abs(length - distance(d.points[j], d.points[j + 1])));
+            });
+            for (const axis of [h.forearmYaw, h.forearmPitch, h.yaw, h.pitch, ...d.joints]) {
+              maxViolation = Math.max(
+                maxViolation,
+                axis.range[0] - axis.q,
+                axis.q - axis.range[1],
+                Math.abs(axis.motor) - axis.maxTorque
+              );
+            }
+          }
+        }
+      }
+      const crossedWorld = play.at(0.9);
+      const under = expectedOver === "LH" ? "RH" : "LH";
+      expect(crossedWorld.hands[expectedOver].wrist.z).toBeGreaterThan(
+        crossedWorld.hands[under].wrist.z + 15
+      );
+      expect(crossedWorld.hands[expectedOver].forearm.z).toBeGreaterThan(
+        crossedWorld.hands[under].forearm.z + 40
+      );
+      expect(maxError).toBeLessThan(1e-8);
+      expect(maxViolation).toBe(0);
+    }
+  });
 });

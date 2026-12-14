@@ -1435,4 +1435,70 @@ describe("handPostureModel continuous 88-key kinematics", () => {
     expect(playingDom.querySelector('[data-testid="upcoming-shift-cue-RH"]')).toBeNull();
     expect(playingDom.querySelector('[data-testid="upcoming-target-key-RH-65"]')).toBeNull();
   });
+
+  it("renders the elevated crossing hand after the under-hand in SVG paint order", () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="3.1">
+  <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes>
+        <divisions>4</divisions>
+        <staves>2</staves>
+        <clef number="1"><sign>G</sign><line>2</line></clef>
+        <clef number="2"><sign>F</sign><line>4</line></clef>
+      </attributes>
+      <note>
+        <pitch><step>D</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><staff>1</staff>
+        <notations><technical><fingering>3</fingering></technical></notations>
+      </note>
+      <note>
+        <pitch><step>B</step><alter>-1</alter><octave>4</octave></pitch><duration>2</duration><voice>1</voice><staff>1</staff>
+        <notations><technical><fingering>2</fingering></technical></notations>
+      </note>
+      <note>
+        <pitch><step>G</step><octave>4</octave></pitch><duration>2</duration><voice>1</voice><staff>1</staff>
+        <notations><technical><fingering>1</fingering></technical></notations>
+      </note>
+      <note>
+        <pitch><step>G</step><octave>5</octave></pitch><duration>2</duration><voice>1</voice><staff>1</staff>
+        <notations><technical><fingering>5</fingering></technical></notations>
+      </note>
+      <backup><duration>8</duration></backup>
+      <note>
+        <pitch><step>G</step><octave>4</octave></pitch><duration>4</duration><voice>2</voice><staff>2</staff>
+        <notations><technical><fingering>3</fingering></technical></notations>
+      </note>
+      <note>
+        <pitch><step>B</step><alter>-1</alter><octave>5</octave></pitch><duration>4</duration><voice>2</voice><staff>2</staff>
+        <notations><technical><fingering>2</fingering></technical></notations>
+      </note>
+    </measure>
+  </part>
+</score-partwise>`;
+
+    const scoreDoc = parseMusicXml(xml, { DOMParser });
+    const solveResult = solveFingering(scoreDoc.onsetSlices, DEFAULT_HAND_SPAN_PROFILE);
+    const html = renderToStaticMarkup(
+      createElement(UnifiedPiano88, {
+        scoreDoc,
+        solveResult,
+        selectedSliceId: null,
+        playbackFrame: {
+          state: "playing",
+          scoreSec: 0.75,
+          totalDurationSec: 2,
+        },
+      })
+    );
+    const dom = new JSDOM(html).window.document;
+    const overlays = [...dom.querySelectorAll('[data-layer="hand-posture-simulation"] > [data-testid^="hand-overlay-"]')];
+    expect(overlays.map((el) => el.getAttribute("data-testid"))).toEqual([
+      "hand-overlay-RH",
+      "hand-overlay-LH",
+    ]);
+    for (const el of overlays) {
+      expect(el.getAttribute("opacity")).toBe("1");
+    }
+  });
 });

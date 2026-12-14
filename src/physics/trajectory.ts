@@ -13,6 +13,7 @@ import {
   bases,
   clamp,
   digits,
+  distance,
   fingerClearanceProbe,
   keyTop,
   keyX,
@@ -47,7 +48,7 @@ interface Pose extends Target {
   runFingers?: ReadonlySet<Finger>;
   ambiguous: boolean;
   conflict?: boolean;
-  flight?: { duration: number; rise: number; settle: number };
+  flight?: { duration: number; rise: number; settle: number; arcZ?: number };
   resetKeys?: Set<number>;
   blackEdges: boolean;
 }
@@ -399,12 +400,13 @@ function wristTransit(distance: number, scale: number) {
 
 export class HandTrack {
   readonly poses: Pose[] = [];
+  private readonly dir: number;
   constructor(
     strokes: Stroke[],
-    side: Hand,
+    readonly side: Hand,
     private readonly scale: number
   ) {
-    const dir = side === "RH" ? 1 : -1;
+    const dir = (this.dir = side === "RH" ? 1 : -1);
     const changes = new Map<number, Stroke[]>();
     for (const n of strokes) {
       if (n.end <= n.start) continue;
@@ -563,21 +565,49 @@ export class HandTrack {
     const duration = Math.max(0.005, prep - rise - settle);
     const phase = (prep - rise - dt) / duration;
     const shift = ease(phase);
+    const arcZ = flight?.arcZ ?? 0;
+    const bell = (u: number) => 4 * u * (1 - u);
+    const arc = arcZ * bell(shift);
     const goal: Target = {
       ...midpoint(current, next, shift),
       yaw: mix(current.yaw, next.yaw, shift),
       pitch: mix(current.pitch, next.pitch, shift),
       tips: [point()],
     };
+    goal.z += arc;
+    if (current.forearmPitch !== undefined || next.forearmPitch !== undefined || arcZ > 0) {
+      const fp0 = current.forearmPitch ?? 0.02 + current.pitch * 0.35;
+      const fp1 = next.forearmPitch ?? 0.02 + next.pitch * 0.35;
+      goal.forearmPitch = clamp(
+        mix(fp0, fp1, shift) + (arcZ > 0 ? 0.22 * bell(shift) : 0),
+        -0.4,
+        0.6
+      );
+    }
+    if (current.forearmYaw !== undefined || next.forearmYaw !== undefined) {
+      const fy0 = current.forearmYaw ?? this.dir * 0.12 + current.yaw * 0.35;
+      const fy1 = next.forearmYaw ?? this.dir * 0.12 + next.yaw * 0.35;
+      goal.forearmYaw = clamp(mix(fy0, fy1, shift), -0.84, 0.84);
+    }
     if (flight) {
       const before = ease(phase - STEP / duration);
       const earlier = ease(phase - (2 * STEP) / duration);
-      const delta = (rate: number) =>
-        point((next.x - current.x) * rate, (next.y - current.y) * rate, (next.z - current.z) * rate);
+      const arcBefore = arcZ * bell(before);
+      const arcEarlier = arcZ * bell(earlier);
+      const velRate = (shift - before) / STEP;
+      const accRate = (shift - 2 * before + earlier) / STEP ** 2;
       goal.transport = {
         end: next,
-        velocity: delta((shift - before) / STEP),
-        acceleration: delta((shift - 2 * before + earlier) / STEP ** 2),
+        velocity: point(
+          (next.x - current.x) * velRate,
+          (next.y - current.y) * velRate,
+          (next.z - current.z) * velRate + (arc - arcBefore) / STEP
+        ),
+        acceleration: point(
+          (next.x - current.x) * accRate,
+          (next.y - current.y) * accRate,
+          (next.z - current.z) * accRate + (arc - 2 * arcBefore + arcEarlier) / STEP ** 2
+        ),
       };
     }
     for (const f of digits) {
@@ -592,7 +622,9 @@ export class HandTrack {
         const reset = b && current.resetKeys?.has(b.midi);
         const resetDelay = this.scale < 1 ? 0.011 : 0.006;
         const lead = (f === 1 ? 0.046 : 0.035) - (reset ? resetDelay : 0);
-        p.z = b ? mix(raised, dest.z, ease((lead + correction - dt) / 0.032)) : mix(raised, dest.z, shift);
+        const land = ease((lead + correction - dt) / 0.032);
+        p.z = b ? mix(raised, dest.z, land) : mix(raised, dest.z, shift);
+        if (arc > 0) p.z += arc * (b ? 1 - land : 1);
         goal.tips.push(p);
         continue;
       }
@@ -705,6 +737,320 @@ function planRestClearance(track: HandTrack, other: HandTrack, dir: number, scal
     poses[i + 1] = end;
   }
   return poses;
+}
+
+type Probe = ReturnType<typeof fingerClearanceProbe>;
+
+function measurePoseFit(probe: Probe, pose: Pose) {
+  probe.pose(pose);
+  let maxErr = 0;
+  for (const [f] of pose.down) {
+    maxErr = Math.max(maxErr, distance(probe.fingers[f - 1].tip, pose.tips[f]));
+  }
+  let maxOv = 0;
+  for (const f of digits) maxOv = Math.max(maxOv, probe.overlap(f));
+  return { maxErr, maxOv };
+}
+
+function poseFits(
+  probe: Probe,
+  pose: Pose,
+  baseErr: number,
+  baseOv: number,
+  dir: number,
+  scale: number
+) {
+  for (const [f] of pose.down) {
+    if (!canStayDown(pose.tips[f], f, pose, dir, scale)) return false;
+  }
+  const fit = measurePoseFit(probe, pose);
+  return fit.maxErr <= Math.max(1.2, baseErr + 0.35) && fit.maxOv <= Math.max(MAX_OVERLAP_MM, baseOv + 0.2);
+}
+
+function nearestNonCrossingX(
+  rhPoses: readonly Pose[],
+  lhPoses: readonly Pose[],
+  rIdx: number,
+  lIdx: number,
+  scale: number
+) {
+  let rhRef = rhPoses[rIdx].x;
+  let lhRef = lhPoses[lIdx].x;
+  for (let d = 1; d < Math.max(rhPoses.length, lhPoses.length); d++) {
+    for (const sign of [-1, 1]) {
+      const ri = clamp(rIdx + sign * d, 0, rhPoses.length - 1);
+      const li = clamp(lIdx + sign * d, 0, lhPoses.length - 1);
+      const r = rhPoses[ri],
+        l = lhPoses[li];
+      if (r.down.size && l.down.size && r.x - l.x >= 40 * scale) {
+        return { rhRef: r.x, lhRef: l.x };
+      }
+    }
+  }
+  return { rhRef, lhRef };
+}
+
+function posesOverlapInRegister(r: Pose, l: Pose, scale: number) {
+  if (r.x - l.x < 0) return true;
+  if (r.x - l.x >= 24 * scale) return false;
+  let maxL = -Infinity;
+  for (const n of l.down.values()) maxL = Math.max(maxL, n.midi);
+  let minR = Infinity;
+  for (const n of r.down.values()) minR = Math.min(minR, n.midi);
+  return maxL > minR;
+}
+
+function chooseOverHand(
+  rhPoses: readonly Pose[],
+  lhPoses: readonly Pose[],
+  rIdx: number,
+  lIdx: number,
+  scale: number
+): Hand {
+  const r = rhPoses[rIdx],
+    l = lhPoses[lIdx];
+  const { rhRef, lhRef } = nearestNonCrossingX(rhPoses, lhPoses, rIdx, lIdx, scale);
+  const rhTravel = Math.abs(r.x - rhRef);
+  const lhTravel = Math.abs(l.x - lhRef);
+  if (Math.abs(lhTravel - rhTravel) > 12 * scale) {
+    return lhTravel > rhTravel ? "LH" : "RH";
+  }
+  const rBlack = [...r.down.values()].some((n) => isBlackKey(n.midi));
+  const lBlack = [...l.down.values()].some((n) => isBlackKey(n.midi));
+  if (lBlack !== rBlack) return lBlack ? "LH" : "RH";
+  if (r.down.size !== l.down.size) return l.down.size < r.down.size ? "LH" : "RH";
+  return "LH";
+}
+
+function forEachOverlappingPair(
+  rhPoses: readonly Pose[],
+  lhPoses: readonly Pose[],
+  visit: (ri: number, li: number, r: Pose, l: Pose) => void
+) {
+  let lStart = 0;
+  for (let ri = 0; ri < rhPoses.length; ri++) {
+    const r = rhPoses[ri];
+    if (!r.down.size || r.ambiguous || r.conflict) continue;
+    const rEnd = rhPoses[ri + 1]?.time ?? Infinity;
+    while (lStart + 1 < lhPoses.length && (lhPoses[lStart + 1]?.time ?? Infinity) <= r.time) lStart++;
+    for (let li = lStart; li < lhPoses.length; li++) {
+      const l = lhPoses[li];
+      if (l.time >= rEnd) break;
+      const lEnd = lhPoses[li + 1]?.time ?? Infinity;
+      if (lEnd <= r.time || !l.down.size || l.ambiguous || l.conflict) continue;
+      visit(ri, li, r, l);
+    }
+  }
+}
+
+/**
+ * Separate active hands that share the same register or cross paths, keeping
+ * every assigned fingertip contact intact and staying within joint reach.
+ */
+function planActiveClearance(
+  rhInput: Pose[],
+  lhInput: Pose[],
+  preset: SpanPreset
+): Record<Hand, Pose[]> {
+  const rh = rhInput.map((p) => ({ ...p, tips: p.tips.slice(), flight: p.flight ? { ...p.flight } : undefined }));
+  const lh = lhInput.map((p) => ({ ...p, tips: p.tips.slice(), flight: p.flight ? { ...p.flight } : undefined }));
+  const scale = SPAN_PRESET_SCALE[preset];
+  const posesByHand: Record<Hand, Pose[]> = { RH: rh, LH: lh };
+  const role: Record<Hand, ("over" | "under" | undefined)[]> = {
+    RH: new Array(rh.length),
+    LH: new Array(lh.length),
+  };
+  const closeNeed: Record<Hand, number[]> = {
+    RH: new Array(rh.length).fill(0),
+    LH: new Array(lh.length).fill(0),
+  };
+
+  forEachOverlappingPair(rh, lh, (ri, li, r, l) => {
+    const gap = r.x - l.x;
+    if (posesOverlapInRegister(r, l, scale)) {
+      const over = chooseOverHand(rh, lh, ri, li, scale);
+      const under: Hand = over === "LH" ? "RH" : "LH";
+      role[over][over === "RH" ? ri : li] = "over";
+      const uIdx = under === "RH" ? ri : li;
+      if (role[under][uIdx] !== "over") role[under][uIdx] = "under";
+    } else if (gap < 105 * scale) {
+      const need = 105 * scale - gap;
+      closeNeed.RH[ri] = Math.max(closeNeed.RH[ri], need);
+      closeNeed.LH[li] = Math.max(closeNeed.LH[li], need);
+    }
+  });
+
+  // Plan vertical crossing arcs when one hand flies across the other's wrist.
+  for (const hand of ["RH", "LH"] as const) {
+    const dir = hand === "RH" ? 1 : -1;
+    const list = posesByHand[hand];
+    const other = posesByHand[hand === "RH" ? "LH" : "RH"];
+    const otherRole = role[hand === "RH" ? "LH" : "RH"];
+    for (let i = 1; i + 1 < list.length; i++) {
+      const a = list[i],
+        b = list[i + 1];
+      if (!b.down.size || a.ambiguous || b.ambiguous || a.conflict || b.conflict) continue;
+      let held = false,
+        swap = false;
+      for (const n of a.down.values()) {
+        if (b.down.get(n.finger) === n) held = true;
+        if (n.offsetX !== undefined) swap = true;
+      }
+      if (held || swap) continue;
+      const winStart = Math.max(a.time, b.time - 0.24);
+      const crosses =
+        Math.abs(b.x - a.x) > 25 * scale &&
+        other.some((q, qi) => {
+          if (!q.down.size || q.ambiguous || q.conflict) return false;
+          const qEnd = other[qi + 1]?.time ?? Infinity;
+          return (
+            q.time < b.time &&
+            qEnd > winStart &&
+            ((a.x - q.x) * (b.x - q.x) <= 0 || dir * (a.x - q.x) < 0 || dir * (b.x - q.x) < 0)
+          );
+        });
+      if (!crosses && role[hand][i] !== "over" && role[hand][i + 1] !== "over") continue;
+      if (role[hand][i] === "under" && role[hand][i + 1] === "under") continue;
+
+      const shift = Math.hypot(b.x - a.x, b.y - a.y);
+      const transit = Math.max(0.025, wristTransit(shift, scale));
+      const baseDur = a.flight?.duration ?? Math.min(0.22, transit + 0.03, (b.time - a.time) * 0.67);
+      const duration = Math.min(0.24, Math.max(baseDur, 0.115), (b.time - a.time) * 0.72);
+      const rise = Math.min(a.flight?.rise ?? 0.008, duration * 0.16);
+      const settle = Math.min(Math.max(a.flight?.settle ?? 0.022, 0.022), duration * 0.45);
+      a.flight = { duration, rise, settle, arcZ: 28 * scale };
+
+      for (let qi = 0; qi < other.length; qi++) {
+        const q = other[qi];
+        if (!q.down.size || q.ambiguous || q.conflict) continue;
+        const qEnd = other[qi + 1]?.time ?? Infinity;
+        if (q.time < b.time && qEnd > b.time - duration && otherRole[qi] !== "over") {
+          otherRole[qi] = "under";
+        }
+      }
+    }
+  }
+
+  for (const hand of ["RH", "LH"] as const) {
+    const dir = hand === "RH" ? 1 : -1;
+    const probe = fingerClearanceProbe(hand, preset);
+    const list = posesByHand[hand];
+    for (let i = 0; i < list.length; i++) {
+      const p = list[i];
+      if (!p.down.size || p.ambiguous || p.conflict) continue;
+      const r = role[hand][i];
+      const base = measurePoseFit(probe, p);
+
+      if (r === "over") {
+        let fitted: Pose | null = null;
+        outer: for (let candZ = Math.max(p.z, 72 * scale); candZ >= p.z - 0.5; candZ -= 3 * scale) {
+          for (const candPitch of [0.12, 0.08, 0.18, p.pitch]) {
+            const tips = p.tips.map((t, f) =>
+              p.down.has(f as Finger) || f === 0
+                ? t
+                : { ...t, z: Math.max(t.z, candZ - 16 * scale) }
+            );
+            const cand: Pose = {
+              ...p,
+              z: candZ,
+              pitch: clamp(candPitch, -0.5, 0.55),
+              forearmPitch: clamp(0.36, -0.4, 0.6),
+              tips,
+            };
+            if (poseFits(probe, cand, base.maxErr, base.maxOv, dir, scale)) {
+              fitted = cand;
+              break outer;
+            }
+          }
+        }
+        list[i] = fitted ?? { ...p, forearmPitch: clamp(0.36, -0.4, 0.6) };
+        const next = list[i + 1];
+        if (next && !next.down.size && next.z < list[i].z) {
+          next.z = list[i].z;
+          next.forearmPitch = list[i].forearmPitch;
+          next.tips = next.tips.map((t) => ({ ...t, z: Math.max(t.z, list[i].z - 16 * scale) }));
+        }
+      } else if (r === "under") {
+        let fitted: Pose | null = null;
+        for (const candZ of [clamp(Math.min(p.z, 35 * scale), 31 * scale, p.z), p.z]) {
+          for (const candPitch of [Math.min(p.pitch, -0.02), p.pitch]) {
+            const tips = p.tips.map((t, f) =>
+              p.down.has(f as Finger) || f === 0 ? t : { ...t, z: Math.min(t.z, 26) }
+            );
+            const cand: Pose = {
+              ...p,
+              z: candZ,
+              pitch: clamp(candPitch, -0.5, 0.55),
+              forearmPitch: clamp(-0.16, -0.4, 0.6),
+              tips,
+            };
+            if (poseFits(probe, cand, base.maxErr, base.maxOv, dir, scale)) {
+              fitted = cand;
+              break;
+            }
+          }
+          if (fitted) break;
+        }
+        list[i] = fitted ?? { ...p, forearmPitch: clamp(-0.16, -0.4, 0.6) };
+      } else if (closeNeed[hand][i] > 0 && !(p.flight && list[i + 1] && !list[i + 1].down.size)) {
+        const maxShift = Math.min(54 * scale, closeNeed[hand][i] * 0.65);
+        let fitted: Pose | null = null;
+        for (let shift = maxShift; shift >= 0; shift -= 4 * scale) {
+          for (const yawBoost of [0.06 * dir, 0]) {
+            const candYaw = clamp(p.yaw + yawBoost, -0.48, 0.48);
+            const candX = p.x + dir * shift;
+            const tips = p.tips.map((t, f) =>
+              p.down.has(f as Finger) || f === 0 ? t : { ...t, x: t.x + dir * shift }
+            );
+            const cand: Pose = {
+              ...p,
+              x: candX,
+              yaw: candYaw,
+              forearmYaw: clamp(dir * 0.16 + candYaw * 0.35, -0.84, 0.84),
+              tips,
+            };
+            if (poseFits(probe, cand, base.maxErr, base.maxOv, dir, scale)) {
+              fitted = cand;
+              break;
+            }
+          }
+          if (fitted) break;
+        }
+        if (fitted) {
+          list[i] = fitted;
+          const next = list[i + 1];
+          if (next && !next.down.size && dir * (next.x - fitted.x) < 0) {
+            list[i + 1] = shiftWrist(next, fitted.x - next.x);
+          }
+          const prev = list[i - 1];
+          if (prev && prev.down.size && !prev.flight && !prev.ambiguous && !prev.conflict) {
+            let held = false,
+              swap = false,
+              needsLift = false;
+            for (const n of prev.down.values()) {
+              if (fitted.down.get(n.finger) === n) held = true;
+              if (n.offsetX !== undefined) swap = true;
+              if (!fitted.down.has(n.finger) && !prev.resetKeys?.has(n.midi)) {
+                needsLift ||= !canStayDown(prev.tips[n.finger], n.finger, fitted, dir, scale);
+              }
+            }
+            if (!held && !swap && needsLift) {
+              const shiftDist = Math.hypot(fitted.x - prev.x, fitted.y - prev.y);
+              const transit = Math.max(0.023, wristTransit(shiftDist, scale));
+              const duration = Math.min(0.21, transit + 0.025, (fitted.time - prev.time) * 0.67);
+              prev.flight = {
+                duration,
+                rise: Math.min(0.006, duration * 0.16),
+                settle: Math.min(0.018, duration * 0.45),
+              };
+            }
+          }
+        }
+      }
+    }
+  }
+
+  return { RH: rh, LH: lh };
 }
 
 // A free fingertip may have room while the proximal phalanx crowds a
@@ -883,10 +1229,11 @@ export class PianoMotion {
   ) {
     const scale = SPAN_PRESET_SCALE[preset];
     this.hover = { RH: planHover("RH", preset), LH: planHover("LH", preset) };
-    this.poses = {
-      RH: planRestClearance(tracks.RH, tracks.LH, 1, scale),
-      LH: planRestClearance(tracks.LH, tracks.RH, -1, scale),
-    };
+    this.poses = planActiveClearance(
+      planRestClearance(tracks.RH, tracks.LH, 1, scale),
+      planRestClearance(tracks.LH, tracks.RH, -1, scale),
+      preset
+    );
   }
 
   goals(t: number): Goals {
@@ -955,11 +1302,12 @@ export class PianoMotion {
       LH: this.tracks.LH.goal(t, corrections, this.poses.LH, this.hover.LH),
     };
     const s = SPAN_PRESET_SCALE[this.preset];
-    const gap = Math.abs(goals.RH.x - goals.LH.x);
-    // Withdraw idle thumbs when both hands converge in the same register.
-    // Never move an assigned contact to resolve interference.
-    if (gap < openGap * s) {
-      const close = ease((openGap - gap / s) / (openGap - tuckedGap));
+    const signedGap = goals.RH.x - goals.LH.x;
+    const sameLevel = Math.abs(goals.RH.z - goals.LH.z) < 16 * s;
+    // Withdraw idle thumbs when both hands converge in the same register without crossing.
+    // Never move an assigned contact or pull an elevated crossing hand down into the other hand.
+    if (signedGap > 24 * s && signedGap < openGap * s && sameLevel) {
+      const close = ease((openGap - signedGap / s) / (openGap - tuckedGap));
       const free = {
         RH: ease((goals.RH.tips[1].z - 15) / 10),
         LH: ease((goals.LH.tips[1].z - 15) / 10),
@@ -969,13 +1317,15 @@ export class PianoMotion {
         const pose = goals[hand],
           thumb = pose.tips[1];
         // With both thumbs free, leave space beside the index knuckles.
-        // Tuck more tightly when the opposite thumb needs to play.
+        // Tuck more tightly when the opposite thumb needs to play, without folding into palm1.
         const other = free[hand === "RH" ? "LH" : "RH"];
+        const inward = mix(30, 35, other) * s;
+        if (signedGap < 2 * inward + 8 * s && other > 0.2) continue;
         const tips = pose.tips.slice();
         tips[1] = midpoint(
           thumb,
           point(
-            pose.x + (hand === "RH" ? -1 : 1) * mix(30, 35, other) * s,
+            pose.x + (hand === "RH" ? -1 : 1) * inward,
             pose.y - mix(79, 68, other) * s,
             mix(20, 24, other)
           ),

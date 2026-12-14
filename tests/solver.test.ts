@@ -17,7 +17,7 @@ import { analyzeHandHeldNotes } from "../src/solver/heldNotes";
 import { getSpanScale, toHandFramePos } from "../src/solver/keyboard";
 import { evaluateHandKinematics2D } from "../src/solver/handKinematics";
 import { DEFAULT_COST_WEIGHTS } from "../src/solver/weights";
-import { DEFAULT_HAND_SPAN_PROFILE, type Finger } from "../src/domain/types";
+import { DEFAULT_HAND_SPAN_PROFILE, type Finger, type OnsetSlice } from "../src/domain/types";
 import { perfBudget } from "./perfBudget";
 
 describe("solver seam: solveFingering", () => {
@@ -1978,5 +1978,104 @@ describe("solver seam: solveFingering", () => {
     expect(ebArp2Oct[1]).toBe(1);
     expect(ebArp2Oct[4]).toBe(1);
     expect(ebArp2Oct.slice(0, 5)).toEqual([2, 1, 2, 4, 1]);
+  });
+
+  it("steers LH away from pinky on G4 when RH actively crowds G4-G5, while preserving anchors and single-hand paths", () => {
+    const lhSlices: OnsetSlice[] = [
+      {
+        sliceId: "lh-0",
+        hand: "LH",
+        phraseId: 0,
+        onsetTick: 0,
+        onsetSec: 0,
+        isGrace: false,
+        measureIndex: 0,
+        heldNotes: [],
+        notes: [
+          {
+            noteUid: "lh-n0",
+            hand: "LH",
+            midi: 67,
+            onsetTick: 0,
+            onsetSec: 0,
+            durationTick: 480,
+            durationSec: 0.5,
+            voice: "2",
+            staff: 2,
+            measureIndex: 0,
+            isGrace: false,
+            isTieStart: false,
+            isTieStop: false,
+          },
+        ],
+      },
+      {
+        sliceId: "lh-1",
+        hand: "LH",
+        phraseId: 0,
+        onsetTick: 480,
+        onsetSec: 0.5,
+        isGrace: false,
+        measureIndex: 0,
+        heldNotes: [],
+        notes: [
+          {
+            noteUid: "lh-n1",
+            hand: "LH",
+            midi: 82,
+            onsetTick: 480,
+            onsetSec: 0.5,
+            durationTick: 480,
+            durationSec: 0.5,
+            voice: "2",
+            staff: 2,
+            measureIndex: 0,
+            isGrace: false,
+            isTieStart: false,
+            isTieStop: false,
+          },
+        ],
+      },
+    ];
+    const rhNotes = [74, 70, 67, 79];
+    const rhSlices: OnsetSlice[] = rhNotes.map((midi, i) => ({
+      sliceId: `rh-${i}`,
+      hand: "RH",
+      phraseId: 1,
+      onsetTick: i * 120,
+      onsetSec: i * 0.125,
+      isGrace: false,
+      measureIndex: 0,
+      heldNotes: [],
+      notes: [
+        {
+          noteUid: `rh-n${i}`,
+          hand: "RH",
+          midi,
+          onsetTick: i * 120,
+          onsetSec: i * 0.125,
+          durationTick: 120,
+          durationSec: 0.125,
+          voice: "1",
+          staff: 1,
+          measureIndex: 0,
+          isGrace: false,
+          isTieStart: false,
+          isTieStop: false,
+        },
+      ],
+    }));
+
+    const soloLh = solveFingering(lhSlices, DEFAULT_HAND_SPAN_PROFILE);
+    expect(soloLh.fingerByNoteUid["lh-n0"]).toBe(5);
+
+    const dual = solveFingering([...lhSlices, ...rhSlices], DEFAULT_HAND_SPAN_PROFILE);
+    expect(dual.fingerByNoteUid["lh-n0"]).not.toBe(5);
+
+    const anchored = lhSlices.map((s, i) =>
+      i === 0 ? { ...s, notes: [{ ...s.notes[0], anchorFinger: 5 as const }] } : s
+    );
+    const dualAnchored = solveFingering([...anchored, ...rhSlices], DEFAULT_HAND_SPAN_PROFILE);
+    expect(dualAnchored.fingerByNoteUid["lh-n0"]).toBe(5);
   });
 });

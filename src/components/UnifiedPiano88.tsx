@@ -38,6 +38,7 @@ import {
   PIANO_WHITE_KEY_W,
 } from "../solver/handKinematics";
 import { StudioIcon } from "./StudioIcon";
+import { MAX_OVERLAP_MM } from "../physics/piano";
 import { PianoMotion, scoreTracks } from "../physics/trajectory";
 import { HandOverlay, FingerLabels, UpcomingMarkers, contactBadges } from "./PianoHands";
 
@@ -502,6 +503,13 @@ export function UnifiedPiano88({
                     <span
                       data-testid="simulation-unavailable"
                       data-hidden-hands={[...check.hiddenHands].join(" ")}
+                      title={
+                        check.overlap > MAX_OVERLAP_MM
+                          ? "双手物理位置重叠，当前仅显示目标键位与指号"
+                          : check.unorderedHands.size > 0
+                            ? "琶音演奏顺序未定，当前仅显示目标键位与指号"
+                            : "当前处于移位或触键过渡瞬间，触键时序为近似显示"
+                      }
                       className="shrink-0 text-[11px] text-amber-800"
                     >
                       手型模拟 · {[...check.invalidHands]
@@ -1003,6 +1011,12 @@ export function UnifiedPiano88({
               <g data-layer="hand-posture-simulation" opacity={0.46} pointerEvents="none">
                 {physical &&
                   [displayFrame.lh, displayFrame.rh]
+                    .sort((a, b) => {
+                      const dz =
+                        physical.world.hands[a.hand].wrist.z -
+                        physical.world.hands[b.hand].wrist.z;
+                      return Math.abs(dz) < 1 ? 0 : dz;
+                    })
                     .map((p) => (
                       <HandOverlay
                         key={p.hand}

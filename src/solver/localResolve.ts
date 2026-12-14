@@ -18,6 +18,7 @@ import { analyzeScoreRepairSuggestions } from "./scoreRepair";
 import { recurringRunFingers } from "./recurringRuns";
 import {
   advanceBeamLayer,
+  buildOtherHandZones,
   completeReleases,
   derivePositionsAndCues,
   prepareSegmentBeamContext,
@@ -25,6 +26,7 @@ import {
   recordStaticHeldReleases,
   traceUnheldPath,
   type BeamNode,
+  type OtherHandZone,
 } from "./solveFingering";
 
 const LOCAL_MEASURE_RADIUS = 16;
@@ -167,7 +169,8 @@ function solveWindowWithConvergence(
   anchorConflictSliceIds: Set<string>,
   rollReleasableUids: Set<string>,
   shared: ReadonlyMap<string, Finger>,
-  prior?: PriorTable | null
+  prior?: PriorTable | null,
+  otherHandZones?: ReadonlyMap<string, OtherHandZone>
 ): {
   chosen: Finger[][];
   releasesBySlice: Array<string[] | undefined>;
@@ -189,7 +192,8 @@ function solveWindowWithConvergence(
     false,
     prior,
     shared,
-    exitCost
+    exitCost,
+    otherHandZones
   );
 
   const layers: BeamNode[][] = [];
@@ -357,6 +361,7 @@ export function localResolveFingering(input: LocalResolveInput): SolveResult {
     const effectiveSegment = applyEffectiveHeldNotes(segment, heldAnalysis);
     // A local window can start in the middle of a repeated figure.
     const shared = recurringRunFingers(segment, profile);
+    const otherHandZones = buildOtherHandZones(effectiveSlices);
     const targetSegIdx = effectiveSegment.findIndex((s) => s.sliceId === targetSlice.sliceId);
     const targetMeasure = targetSlice.measureIndex;
 
@@ -419,7 +424,8 @@ export function localResolveFingering(input: LocalResolveInput): SolveResult {
         attemptConflicts,
         heldAnalysis.rollReleasableUids,
         shared,
-        activePrior
+        activePrior,
+        otherHandZones
       );
 
       finalStart = startIdx;
