@@ -29,6 +29,12 @@ export interface VerticalWeights {
   thumbBlackLearned: number;
   thumbBlackAvoid: number;
   pinkyBlack: number;
+  chordVoicingScale: number;
+  chordOuterFramePenalty: number;
+  chordInnerVoicingPenalty: number;
+  chordHeldAttenuation: number;
+  octave14SmallPenalty: number;
+  octave14MediumPenalty: number;
 }
 
 export interface HorizontalWeights {
@@ -74,6 +80,9 @@ export interface HorizontalWeights {
   velocityThreshold: number;
   velocitySlope: number;
   ergonomicVelocityWeight: number;
+  doubleNoteScale: number;
+  doubleThirdReusePenalty: number;
+  doubleOctaveSameShapePenalty: number;
 }
 
 export interface CostWeights {

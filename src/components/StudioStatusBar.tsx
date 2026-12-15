@@ -148,7 +148,7 @@ export function StudioStatusBar({
             <strong>换指提示:</strong> {solveResult.transitionCues.length}
           </span>
         )}
-        {solveResult?.priorUsed && priorMode !== "classic" && (
+        {solveResult?.priorUsed && (
           <span
             data-testid="prior-used-badge"
             title={`模型权重 ${priorLambda.toFixed(2)}`}
@@ -162,7 +162,7 @@ export function StudioStatusBar({
             data-testid="status-prior-fallback-badge"
             className="shrink-0 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-800"
           >
-            模型不可用，使用经典算法
+            模型不可用，已回退基础算法
           </span>
         )}
       </div>

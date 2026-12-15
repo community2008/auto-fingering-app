@@ -37,7 +37,7 @@ export interface LocalResolveWorkerRequest {
 
 export interface LoadPriorWorkerRequest {
   type: "load-prior";
-  priorMode?: Exclude<PriorMode, "classic">;
+  priorMode?: PriorMode;
   requestId: number;
   onsetSlices: OnsetSlice[];
   profile: HandSpanProfile;

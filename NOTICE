@@ -76,3 +76,31 @@ Third-Party Notices (optional Lumikey model)
    derived model weights are subject to PIG dataset terms, the pretrained prior can be disabled
    or unbundled at build time via `VITE_BUNDLE_PRIOR=0` (or pointed to a user-supplied model URL).
    This flag excludes all bundled weights from the build. See docs/practice-and-fingering.md.
+
+---
+
+Local high-accuracy ensemble service (models/local-service, HuggingFace strike333/auto-fingering-v2)
+
+The optional V2.9 local inference service downloads model weights separately on demand
+via `scripts/fingering/download_weights.py` (they are excluded from the repository
+and static web builds). In addition to the Mutopia (CC0-1.0), RANOTE (CC BY 4.0),
+PDMX v9 (CC BY 4.0), and Lumikey/PIG sources listed above, the V2.9 clean training
+corpus incorporates public note-level and fingered editions from:
+
+1. Narodowy Instytut Fryderyka Chopina (NIFC) Humdrum corpora:
+   - Chopin First Editions: https://github.com/pl-wnifc/humdrum-chopin-first-editions
+   - Polish Scores: https://github.com/pl-wnifc/humdrum-polish-scores
+
+2. PianoVAM v1.2 (public ground-truth and automated performance annotations),
+   filtered against evaluation holdouts and repeat-bias cleaned during pretraining.
+
+3. Open symbolic scores:
+   - PageMarks public set: https://github.com/justinliuforever/pagemarks
+   - Open Scores LilyPond editions (madrisan/open-scores).
+
+4. Derived PIG Academic Provenance Notice:
+   The V2.9 training mixture includes preprocessed training sequences from the PIG
+   dataset (Nakamura et al., 2020; https://beam.kisarazu.ac.jp/saito/research/PianoFingeringDataset/),
+   restricted to nonprofit/academic research use. Only trained PyTorch ensemble weights
+   and `manifest.json` are hosted in `strike333/auto-fingering-v2`; no raw score
+   files, PIG data files, audio, or video are bundled or redistributed.

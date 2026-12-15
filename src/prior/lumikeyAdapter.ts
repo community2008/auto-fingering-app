@@ -212,6 +212,9 @@ export function buildPriorTableForSlices(
 ): PriorTable {
   const ignoreExistingFingerings = Boolean(options?.ignoreExistingFingerings);
   const lambda = options?.lambda ?? prior.defaultLambda ?? DEFAULT_PRIOR_LAMBDA;
+  if (prior.buildStructuredTable) {
+    return prior.buildStructuredTable(onsetSlices, { ignoreExistingFingerings, lambda });
+  }
   const perNoteCap = options?.perNoteCap ?? DEFAULT_PRIOR_PER_NOTE_CAP;
   const noteLogProbsByUid: Record<string, Float32Array> = {};
 

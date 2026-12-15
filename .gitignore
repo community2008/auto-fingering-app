@@ -9,3 +9,4 @@ coverage/
 uploaded-scores/
 .certs/
 __pycache__/
+models/local-service/

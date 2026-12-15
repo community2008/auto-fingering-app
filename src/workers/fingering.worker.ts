@@ -1,6 +1,7 @@
 import type { FingeringPrior } from "../domain/types";
 import { getCachedPrior, loadPrior } from "../prior/loader";
-import { localResolveFingering } from "../solver/localResolve";
+import { checkRemoteServiceHealth, fetchStructuredRemotePrior } from "../prior/remoteService";
+import { applyAnchorOverridesToSlices, localResolveFingering } from "../solver/localResolve";
 import { solveFingering } from "../solver/solveFingering";
 import type { WorkerRequest, WorkerResponse } from "./protocol";
 
@@ -11,7 +12,7 @@ interface WorkerScopeLike {
 
 function requestedPrior(req: WorkerRequest) {
   if (req.type === "load-prior") return req.priorMode ?? "model-assist";
-  return req.priorMode !== "classic" && (req.lambda ?? 1) > 0 ? req.priorMode : undefined;
+  return (req.lambda ?? 1) > 0 ? req.priorMode : undefined;
 }
 
 /**
@@ -32,7 +33,12 @@ export function handleWorkerRequest(
     }
 
     const mode = requestedPrior(req);
-    const activePrior = mode ? priorOverride ?? getCachedPrior(mode, req.customModelBaseUrl) : null;
+    const activePrior =
+      priorOverride !== undefined
+        ? priorOverride
+        : mode && mode !== "local-service"
+          ? getCachedPrior(mode, req.customModelBaseUrl)
+          : null;
 
     const result =
       req.type === "local-resolve"
@@ -74,6 +80,32 @@ export async function handleWorkerRequestAsync(
   if (!mode) return handleWorkerRequest(req);
 
   try {
+    if (mode === "local-service") {
+      if (req.type === "load-prior") {
+        const health = await checkRemoteServiceHealth();
+        if (!health.ok) {
+          return {
+            requestId: req.requestId,
+            ok: false,
+            error: health.error || "高精度本地指法服务未启动",
+          };
+        }
+        return handleWorkerRequest(req);
+      }
+      const effectiveSlices =
+        req.type === "local-resolve"
+          ? applyAnchorOverridesToSlices(
+              req.onsetSlices,
+              req.anchors,
+              req.removedRawAnchorUids ?? [],
+              Boolean(req.ignoreExistingFingerings)
+            )
+          : req.onsetSlices;
+      const prior = await fetchStructuredRemotePrior(effectiveSlices, {
+        ignoreExistingFingerings: req.ignoreExistingFingerings,
+      });
+      return handleWorkerRequest(req, prior);
+    }
     const prior = await loadPrior(mode, {
       baseUrl: req.customModelBaseUrl,
       onProgress: progress => postProgress?.({
@@ -84,7 +116,7 @@ export async function handleWorkerRequestAsync(
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     if (req.type === "load-prior") return { requestId: req.requestId, ok: false, error: reason };
-    const resp = handleWorkerRequest({ ...req, priorMode: "classic" });
+    const resp = handleWorkerRequest(req, null);
     if ("result" in resp && resp.ok) {
       resp.result = { ...resp.result, priorUsed: false, priorFallbackReason: reason };
     }

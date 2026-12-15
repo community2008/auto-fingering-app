@@ -45,7 +45,13 @@
     "finger5": 0.45,
     "thumbBlackLearned": 0.24,
     "thumbBlackAvoid": 5.5,
-    "pinkyBlack": 1.152
+    "pinkyBlack": 1.152,
+    "chordVoicingScale": 1.0,
+    "chordOuterFramePenalty": 2.6,
+    "chordInnerVoicingPenalty": 1.8,
+    "chordHeldAttenuation": 0.25,
+    "octave14SmallPenalty": 3.5,
+    "octave14MediumPenalty": 1.2
   },
   "horizontal": {
     "crossBase": 3.2,
@@ -89,6 +95,9 @@
     "shiftCostStableMultiplier": 1.8,
     "velocityThreshold": 6.0,
     "velocitySlope": 0.25,
-    "ergonomicVelocityWeight": 0.1
+    "ergonomicVelocityWeight": 0.1,
+    "doubleNoteScale": 1.0,
+    "doubleThirdReusePenalty": 0.9,
+    "doubleOctaveSameShapePenalty": 1.1
   }
 }

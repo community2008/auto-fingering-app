@@ -2078,4 +2078,151 @@ describe("solver seam: solveFingering", () => {
     const dualAnchored = solveFingering([...anchored, ...rhSlices], DEFAULT_HAND_SPAN_PROFILE);
     expect(dualAnchored.fingerByNoteUid["lh-n0"]).toBe(5);
   });
+
+  it("solves 7th-chord inversions, open 3-note voicings, 5-note chords, and double-3rds/octaves idiomatically without breaking held-note yielding", () => {
+    const solveChord = (midis: number[], hand: "RH" | "LH"): Finger[] =>
+      solveSyntheticNotes(midis, hand, true, 4);
+
+    // 7th chord inversions (RH & LH)
+    expect(solveChord([67, 71, 74, 77], "RH")).toEqual([1, 2, 3, 5]); // G7 root
+    expect(solveChord([71, 74, 77, 79], "RH")).toEqual([1, 2, 4, 5]); // G7 1st inv
+    expect(solveChord([62, 65, 67, 71], "RH")).toEqual([1, 2, 3, 5]); // G7 2nd inv
+    expect(solveChord([64, 67, 71, 72], "RH")).toEqual([1, 2, 4, 5]); // Cmaj7 1st inv
+    expect(solveChord([55, 59, 62, 65], "LH")).toEqual([5, 3, 2, 1]); // G7 root LH
+    expect(solveChord([50, 53, 55, 59], "LH")).toEqual([5, 3, 2, 1]); // G7 2nd inv LH
+    expect(solveChord([53, 55, 59, 62], "LH")).toEqual([5, 4, 2, 1]); // G7 3rd inv LH
+    expect(solveChord([47, 50, 53, 56], "LH")).toEqual([5, 3, 2, 1]); // Bdim7 LH
+
+    // Open 3-note voicings & shell 7ths
+    expect(solveChord([60, 65, 70], "RH")).toEqual([1, 3, 5]); // quartal C-F-Bb
+    expect(solveChord([60, 64, 70], "RH")).toEqual([1, 2, 5]); // C7 shell C-E-Bb
+    expect(solveChord([60, 62, 72], "RH")).toEqual([1, 2, 5]); // sus2 octave
+    expect(solveChord([48, 50, 60], "LH")).toEqual([5, 4, 1]); // sus2 octave LH
+
+    // 5-note chord
+    expect(solveChord([60, 64, 67, 71, 74], "RH")).toEqual([1, 2, 3, 4, 5]);
+    expect(solveChord([48, 52, 55, 59, 62], "LH")).toEqual([5, 4, 3, 2, 1]);
+
+    // Double thirds must not collapse onto 1-5 pinch, and chromatic octaves alternate 1-5 <-> 1-4 / 5-1 <-> 4-1
+    const chrom3rds: number[][] = [[60, 64], [61, 65], [62, 66], [63, 67], [64, 68]];
+    const { DOMParser } = new JSDOM("").window;
+    const stepNames = STEP_NAMES;
+    const makeMultiXml = (chords: number[][], hand: "RH" | "LH") => {
+      const clef = hand === "RH" ? `<clef><sign>G</sign><line>2</line></clef>` : `<clef><sign>F</sign><line>4</line></clef>`;
+      const voice = hand === "RH" ? 1 : 5;
+      const body = chords.map(m => m.map((midi, i) => {
+        const oct = Math.floor(midi / 12) - 1;
+        const { step, alter } = stepNames[((midi % 12) + 12) % 12];
+        return `<note>${i > 0 ? "<chord/>" : ""}<pitch><step>${step}</step>${alter !== undefined ? `<alter>${alter}</alter>` : ""}<octave>${oct}</octave></pitch><duration>1</duration><voice>${voice}</voice></note>`;
+      }).join("")).join("");
+      return `<?xml version="1.0" encoding="UTF-8"?><score-partwise version="4.0"><part-list><score-part id="P1"><part-name>P</part-name></score-part></part-list><part id="P1"><measure number="1"><attributes><divisions>2</divisions>${clef}</attributes><direction><sound tempo="120"/></direction>${body}</measure></part></score-partwise>`;
+    };
+    const c3Doc = parseMusicXml(makeMultiXml(chrom3rds, "RH"), { DOMParser });
+    const c3Res = solveFingering(c3Doc.onsetSlices, DEFAULT_HAND_SPAN_PROFILE);
+    for (const slice of c3Doc.onsetSlices) {
+      const f = slice.notes.map(n => c3Res.fingerByNoteUid[n.noteUid]);
+      expect(f).not.toEqual([1, 5]);
+    }
+
+    // Quick chord -> upper note keeps 1-2-4 -> 5 (no 5 -> 5 pinky reuse)
+    const quickDoc = parseMusicXml(makeMultiXml([[60, 64, 67], [69]], "RH"), { DOMParser });
+    const quickRes = solveFingering(quickDoc.onsetSlices, DEFAULT_HAND_SPAN_PROFILE);
+    expect(quickDoc.onsetSlices.map(s => s.notes.map(n => quickRes.fingerByNoteUid[n.noteUid]))).toEqual([
+      [1, 2, 4],
+      [5],
+    ]);
+  });
+
+  it("recovers exact structured CRF Viterbi path when ergonomic weight is zero", () => {
+    const { DOMParser } = new JSDOM("").window;
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>2</divisions><clef><sign>G</sign><line>2</line></clef></attributes>
+      <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note>
+      <note><pitch><step>D</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note>
+      <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><voice>1</voice></note>
+    </measure>
+  </part>
+</score-partwise>`;
+    const doc = parseMusicXml(xml, { DOMParser });
+    const [n0, n1, n2] = doc.noteEvents;
+    const unaryLogitsByUid: Record<string, Float32Array> = {
+      [n0.noteUid]: new Float32Array([0, 0, 5, 0, 0]), // favors 3 locally, unless transition beats it
+      [n1.noteUid]: new Float32Array([0, 0, 0, 1, 0]), // favors 4
+      [n2.noteUid]: new Float32Array([0, 0, 0, 0, 5]), // favors 5
+    };
+    const t01 = new Float32Array(25).fill(-10);
+    t01[(2 - 1) * 5 + (4 - 1)] = 10; // strong 2 -> 4 transition overriding unary 3 on n0
+    const t12 = new Float32Array(25).fill(-10);
+    t12[(4 - 1) * 5 + (5 - 1)] = 10; // strong 4 -> 5 transition
+    const transitionLogitsByPair = new Map<string, Float32Array>([
+      [`${n0.noteUid}->${n1.noteUid}`, t01],
+      [`${n1.noteUid}->${n2.noteUid}`, t12],
+    ]);
+    const res = solveFingering(doc.onsetSlices, DEFAULT_HAND_SPAN_PROFILE, {
+      prior: {
+        noteLogProbsByUid: {},
+        lambda: 1.0,
+        perNoteCap: 6.0,
+        unaryLogitsByUid,
+        transitionLogitsByPair,
+        structuredWeights: {
+          unary: 1.0,
+          transition: 1.0,
+          intraChord: 1.0,
+          chordTuple: 1.0,
+          ergonomic: 0.0,
+        },
+      },
+    });
+    expect(res.priorUsed).toBe(true);
+    expect([
+      res.fingerByNoteUid[n0.noteUid],
+      res.fingerByNoteUid[n1.noteUid],
+      res.fingerByNoteUid[n2.noteUid],
+    ]).toEqual([2, 4, 5]);
+  });
+
+  it("scores reversed LH intra-chord pair keys regardless of note ordering", () => {
+    const { DOMParser } = new JSDOM("").window;
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<score-partwise version="4.0">
+  <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
+  <part id="P1">
+    <measure number="1">
+      <attributes><divisions>2</divisions><clef><sign>F</sign><line>4</line></clef></attributes>
+      <note><pitch><step>C</step><octave>3</octave></pitch><duration>2</duration><voice>5</voice></note>
+      <note><chord/><pitch><step>G</step><octave>3</octave></pitch><duration>2</duration><voice>5</voice></note>
+    </measure>
+  </part>
+</score-partwise>`;
+    const doc = parseMusicXml(xml, { DOMParser });
+    const [lowC, highG] = doc.onsetSlices[0].notes; // [C3, G3] ascending
+    // Emit pair in LH thumb->pinky order (highG -> lowC), strongly preferring (2 -> 5) instead of (1 -> 5)
+    const matRev = new Float32Array(25).fill(-10);
+    matRev[(2 - 1) * 5 + (5 - 1)] = 15;
+    const res = solveFingering(doc.onsetSlices, DEFAULT_HAND_SPAN_PROFILE, {
+      prior: {
+        noteLogProbsByUid: {},
+        lambda: 1.0,
+        perNoteCap: 6.0,
+        unaryLogitsByUid: {
+          [lowC.noteUid]: new Float32Array(5),
+          [highG.noteUid]: new Float32Array(5),
+        },
+        intraChordLogitsByPair: new Map([[`${highG.noteUid}->${lowC.noteUid}`, matRev]]),
+        structuredWeights: {
+          unary: 1.0,
+          transition: 1.0,
+          intraChord: 1.0,
+          chordTuple: 0.0,
+          ergonomic: 0.0,
+        },
+      },
+    });
+    expect([res.fingerByNoteUid[lowC.noteUid], res.fingerByNoteUid[highG.noteUid]]).toEqual([5, 2]);
+  });
 });

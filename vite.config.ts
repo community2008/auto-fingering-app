@@ -60,12 +60,23 @@ function publicAssetsWithoutModels(): Plugin {
 export default defineConfig(({ mode }) => {
   const flag = loadEnv(mode, process.cwd(), "VITE_BUNDLE_PRIOR").VITE_BUNDLE_PRIOR;
   const includeModels = flag !== "0" && flag !== "false";
+  const fingeringApiTarget =
+    process.env.FINGERING_API_TARGET ||
+    process.env.FINGERING_SERVICE_URL ||
+    "http://127.0.0.1:8765";
+  const apiProxy = {
+    "/api/fingering": {
+      target: fingeringApiTarget,
+      changeOrigin: true,
+      rewrite: (p: string) => p.replace(/^\/api\/fingering/, ""),
+    },
+  };
   return {
     plugins: [react(), tailwindcss(), scoreLibraryPlugin(), !includeModels && publicAssetsWithoutModels()],
     build: { copyPublicDir: includeModels },
     // host: true => listen on 0.0.0.0 so other LAN devices can open the page
-    server: { host: true, port: 5173, https: httpsConfig },
-    preview: { host: true, port: 4173, https: httpsConfig },
+    server: { host: true, port: 5173, https: httpsConfig, proxy: apiProxy },
+    preview: { host: true, port: 4173, https: httpsConfig, proxy: apiProxy },
     worker: { format: "es" },
   };
 });

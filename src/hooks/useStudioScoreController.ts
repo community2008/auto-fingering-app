@@ -92,7 +92,7 @@ export function useStudioScoreController({
     );
 
     const request = ++modelRequest.current;
-    const isModelAssist = store.priorMode !== "classic" && store.priorLambda > 0;
+    const isModelAssist = store.priorLambda > 0;
     setPriorLoading(isModelAssist);
     setPriorFallbackReason(null);
     setPriorProgress(null);
@@ -219,7 +219,7 @@ export function useStudioScoreController({
     setPriorLoading(false);
     setPriorFallbackReason(null);
     setPriorProgress(null);
-    if (nextMode !== "classic" && !rawXmlText && solverClientRef.current?.preloadPrior) {
+    if (!rawXmlText && solverClientRef.current?.preloadPrior) {
       setPriorLoading(true);
       void solverClientRef.current
         .preloadPrior({
@@ -252,7 +252,7 @@ export function useStudioScoreController({
 
   const handlePriorLambdaChange = (nextLambda: number) => {
     useStudioStore.getState().setPriorLambda(nextLambda);
-    if (rawXmlText && useStudioStore.getState().priorMode !== "classic") {
+    if (rawXmlText) {
       void reSolveScore(
         rawXmlText,
         isSingleStaff,
@@ -294,7 +294,7 @@ export function useStudioScoreController({
 
     setIsResolving(true);
     try {
-      const isModelAssist = store.priorMode !== "classic";
+      const isModelAssist = true;
       const input = {
         onsetSlices: store.scoreDoc.onsetSlices,
         profile: store.handSpanProfile,

@@ -11,6 +11,11 @@ import {
   type SolveResult,
 } from "../domain/types";
 import { buildPriorTableForSlices } from "../prior/lumikeyAdapter";
+import {
+  computeStructuredTransitionCosts,
+  getStructuredErgonomicWeight,
+  isStructuredPriorTable,
+} from "../prior/types";
 import { computeHorizontalCost } from "./costModel";
 import { analyzeHandHeldNotes, applyEffectiveHeldNotes } from "./heldNotes";
 import { getMaxSpan, getSpanScale, toHandFramePos } from "./keyboard";
@@ -182,8 +187,17 @@ function solveWindowWithConvergence(
   // the first unchanged chord, without treating the cutoff as a phrase end.
   const next = segment[maxIdx + 1];
   const fixed = next && slicePriorFingers(next, priorFingerByNoteUid);
+  const ergoWeight = getStructuredErgonomicWeight(prior);
+  const exitStructured = fixed && prior && isStructuredPriorTable(prior)
+    ? (last: Finger[]) => {
+        const res = computeStructuredTransitionCosts(segment[maxIdx], [last], next, [fixed], prior);
+        return res ? res[0][0] : 0;
+      }
+    : null;
   const exitCost = fixed
-    ? (last: Finger[]) => computeHorizontalCost(segment[maxIdx], last, next, fixed, profile).cost
+    ? (last: Finger[]) =>
+        ergoWeight * computeHorizontalCost(segment[maxIdx], last, next, fixed, profile).cost +
+        (exitStructured ? exitStructured(last) : 0)
     : undefined;
   const { candidatesBySlice, lookahead } = prepareSegmentBeamContext(
     windowSlices,
@@ -208,10 +222,19 @@ function solveWindowWithConvergence(
     return !!before && fingersEqual(first, before);
   };
   if (lookahead && windowSlices.every(s => s.heldNotes.length === 0)) {
+    const entryStructured = prevPrefixSlice && prevPrefixFingers && prior && isStructuredPriorTable(prior)
+      ? (first: Finger[]) => {
+          const res = computeStructuredTransitionCosts(
+            prevPrefixSlice, [prevPrefixFingers], windowSlices[0], [first], prior
+          );
+          return res ? res[0][0] : 0;
+        }
+      : null;
     const entry = prevPrefixSlice && prevPrefixFingers
-      ? (first: Finger[]) => computeHorizontalCost(
-          prevPrefixSlice, prevPrefixFingers, windowSlices[0], first, profile
-        ).cost
+      ? (first: Finger[]) =>
+          ergoWeight * computeHorizontalCost(
+            prevPrefixSlice, prevPrefixFingers, windowSlices[0], first, profile
+          ).cost + (entryStructured ? entryStructured(first) : 0)
       : undefined;
     const path = traceUnheldPath(candidatesBySlice, lookahead, entry);
     return { ...path, convergedBackward: unchangedStart(path.chosen[0]) };
@@ -386,9 +409,11 @@ export function localResolveFingering(input: LocalResolveInput): SolveResult {
       try {
         // Keep the same visible context as the full pass for a bidirectional
         // model, including notes outside the editable phrase.
-        const windowForPrior = input.priorModel.scoreOnly
-          ? effectiveSlices.filter(s => s.hand === targetSlice.hand)
-          : effectiveSegment.slice(minIdx, maxIdx + 1);
+        const windowForPrior = input.priorModel.buildStructuredTable
+          ? effectiveSlices
+          : input.priorModel.scoreOnly
+            ? effectiveSlices.filter(s => s.hand === targetSlice.hand)
+            : effectiveSegment.slice(minIdx, maxIdx + 1);
         activePrior = buildPriorTableForSlices(windowForPrior, input.priorModel, {
           ignoreExistingFingerings: false,
           history: input.priorFingerByNoteUid,

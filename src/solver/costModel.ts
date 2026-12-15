@@ -292,6 +292,12 @@ export function computePairwiseSpanCost(
 
   const lowF = Math.min(fA, fB);
   const highF = Math.max(fA, fB);
+  // Smooth convex guard for S/M hands stretching 1-4 across wide 7th/octave spans
+  if (lowF === 1 && highF === 4 && dist > 5.8 && preset !== "L") {
+    const t = Math.min(1, (dist - 5.8) / 1.2);
+    const penalty14 = preset === "S" ? vw.octave14SmallPenalty : vw.octave14MediumPenalty;
+    cost += penalty14 * (t * t * t) * shapeWeight;
+  }
   // Load rises smoothly as the pair uses up its reach. The warning threshold
   // is a display choice and does not introduce a step in the objective.
   const weight = lowF > 1 ? vw.nonThumbLoad : vw.thumbLoad;
@@ -342,6 +348,160 @@ function evaluateHeldInversionCost(
   return { cost: weights.vertical.heldInversionThumb, hasUnreachableSpan: false };
 }
 
+function matchesTuple(fingers: readonly Finger[], target: readonly Finger[]): boolean {
+  if (fingers.length !== target.length) return false;
+  for (let i = 0; i < target.length; i++) {
+    if (fingers[i] !== target[i]) return false;
+  }
+  return true;
+}
+
+/**
+ * Soft voicing geometry prior in unified thumb-to-pinky hand-frame order.
+ * Covers close triads (all inversions), open 3-note voicings & shell 7ths,
+ * 4-note octave triads, and 4-note 7th chords across all 4 inversions.
+ * Attenuated whenever active held notes require voice-leading flexibility.
+ */
+export function computeChordVoicingPrior(
+  slice: OnsetSlice,
+  fingers: readonly Finger[],
+  heldFingers: ReadonlyMap<Finger, number>,
+  weights: CostWeights = DEFAULT_COST_WEIGHTS
+): number {
+  const vw = weights.vertical;
+  const k = slice.notes.length;
+  if ((k !== 2 && k !== 3 && k !== 4) || vw.chordVoicingScale <= 0) return 0;
+
+  const isRH = slice.hand === "RH";
+  const orderedNotes = isRH ? slice.notes : [...slice.notes].reverse();
+  const orderedFingers = isRH ? fingers : [...fingers].reverse();
+  const outerSemitones = Math.abs(orderedNotes[k - 1].midi - orderedNotes[0].midi);
+
+  const scale = vw.chordVoicingScale * (heldFingers.size > 0 ? vw.chordHeldAttenuation : 1.0);
+  const outerPen = vw.chordOuterFramePenalty;
+  const innerPen = vw.chordInnerVoicingPenalty;
+  const outerOk = orderedFingers[0] === 1 && orderedFingers[k - 1] === 5;
+
+  if (k === 2) {
+    // Avoid extreme 1-5 pinching on narrow 2nds/3rds unless forced by held notes
+    if (outerSemitones <= 4 && outerOk) {
+      return scale * outerPen;
+    }
+    return 0;
+  }
+
+  if (k === 3) {
+    if (outerSemitones < 6 || outerSemitones > 12) return 0;
+    const g0 = Math.abs(orderedNotes[1].midi - orderedNotes[0].midi);
+    const g1 = Math.abs(orderedNotes[2].midi - orderedNotes[1].midi);
+
+    // Close triads (6..9 semitones)
+    if (outerSemitones <= 9) {
+      if (g0 >= 3 && g0 <= 4 && g1 >= 3 && g1 <= 4) {
+        // Root position (3rd + 3rd): thumb->pinky [1, 3, 5]
+        return scale * (!outerOk ? outerPen : orderedFingers[1] !== 3 ? innerPen : 0);
+      }
+      if (g0 >= 3 && g0 <= 4 && g1 >= 5 && g1 <= 6) {
+        // Pinky-side 4th (RH 1st inv / LH 2nd inv): thumb->pinky [1, 2, 5]
+        if (matchesTuple(orderedFingers, [1, 2, 5])) return 0;
+        return scale * (outerOk ? innerPen : innerPen + outerPen * 0.6);
+      }
+      if (g0 >= 5 && g0 <= 6 && g1 >= 3 && g1 <= 4) {
+        // Thumb-side 4th (RH 2nd inv / LH 1st inv): thumb->pinky [1, 3, 5]
+        // LH 1st inv with black bass & white upper two also accepts [5, 2, 1] -> [1, 2, 5]
+        const lhBlackBottom =
+          !isRH &&
+          isBlackKey(orderedNotes[2].midi) &&
+          !isBlackKey(orderedNotes[1].midi) &&
+          !isBlackKey(orderedNotes[0].midi);
+        if (
+          matchesTuple(orderedFingers, [1, 3, 5]) ||
+          (lhBlackBottom && matchesTuple(orderedFingers, [1, 2, 5]))
+        ) {
+          return 0;
+        }
+        return scale * (outerOk ? innerPen : innerPen + outerPen * 0.6);
+      }
+      return 0;
+    }
+
+    // Open 3-note voicings & shell 7ths (10..12 semitones)
+    if (!outerOk) return scale * outerPen;
+    const pThumb = toHandFramePos(orderedNotes[0].midi, slice.hand);
+    const pMid = toHandFramePos(orderedNotes[1].midi, slice.hand);
+    const pPinky = toHandFramePos(orderedNotes[2].midi, slice.hand);
+    const ratio = (pMid - pThumb) / Math.max(1e-6, pPinky - pThumb);
+    const midF = orderedFingers[1];
+    if (ratio < 0.46) {
+      return scale * (midF === 2 ? 0 : midF === 3 ? innerPen * 0.7 : innerPen);
+    }
+    if (ratio <= 0.68) {
+      return scale * (midF === 3 ? 0 : midF === 2 ? innerPen * 0.45 : innerPen);
+    }
+    return scale * (midF === 4 ? 0 : midF === 3 ? innerPen * 0.6 : innerPen);
+  }
+
+  // 4-note chords (8..12 semitones): octave triads & 7th chords
+  if (outerSemitones < 8 || outerSemitones > 12) return 0;
+  let penalty = outerOk ? 0 : outerPen;
+  const g0 = Math.abs(orderedNotes[1].midi - orderedNotes[0].midi);
+  const g1 = Math.abs(orderedNotes[2].midi - orderedNotes[1].midi);
+  const g2 = Math.abs(orderedNotes[3].midi - orderedNotes[2].midi);
+
+  if (outerSemitones === 12 && Math.max(g0, g1, g2) >= 5) {
+    // 4-note octave triad: align skipped finger with the 4th gap
+    if (g2 >= 5 && g2 > g1 && g2 > g0) {
+      if (!matchesTuple(orderedFingers, [1, 2, 3, 5])) penalty += innerPen;
+    } else if (g1 >= 5 && g1 > g0 && g1 > g2) {
+      if (!matchesTuple(orderedFingers, [1, 2, 4, 5])) penalty += innerPen;
+    } else if (g0 >= 5 && g0 > g1 && g0 > g2) {
+      if (isRH) {
+        const ok =
+          matchesTuple(orderedFingers, [1, 2, 4, 5]) ||
+          (isBlackKey(orderedNotes[1].midi) && matchesTuple(orderedFingers, [1, 3, 4, 5]));
+        if (!ok) penalty += innerPen;
+      } else {
+        const hasBlack = orderedNotes.some((n) => isBlackKey(n.midi));
+        const ok =
+          matchesTuple(orderedFingers, [1, 2, 3, 5]) ||
+          (!hasBlack && matchesTuple(orderedFingers, [1, 2, 4, 5]));
+        if (!ok) penalty += innerPen;
+      }
+    }
+    return scale * penalty;
+  }
+
+  // 7th chords across all 4 inversions (8..11 semitones)
+  if (g2 <= 2) {
+    // Pinky-side 2nd (RH 1st inv / LH 3rd inv): 4-5 takes tight 2nd -> [1, 2, 4, 5]
+    if (!matchesTuple(orderedFingers, [1, 2, 4, 5])) {
+      penalty += matchesTuple(orderedFingers, [1, 2, 3, 5]) ? innerPen * 0.75 : innerPen;
+    }
+  } else if (g1 <= 2) {
+    // Middle 2nd (RH & LH 2nd inv): 2-3 takes tight 2nd -> [1, 2, 3, 5]
+    if (!matchesTuple(orderedFingers, [1, 2, 3, 5])) {
+      penalty += matchesTuple(orderedFingers, [1, 2, 4, 5]) ? innerPen * 0.75 : innerPen;
+    }
+  } else if (g0 <= 2) {
+    // Thumb-side 2nd (RH 3rd inv / LH 1st inv): 1-2 takes tight 2nd -> [1, 2, 3, 5]
+    // LH 1st inv with wide middle 3rd (g1 >= 4, e.g., Maj7) also accepts [1, 2, 4, 5] (LH [5, 4, 2, 1])
+    const allowSkip3 = !isRH && g1 >= 4;
+    if (
+      !matchesTuple(orderedFingers, [1, 2, 3, 5]) &&
+      !(allowSkip3 && matchesTuple(orderedFingers, [1, 2, 4, 5]))
+    ) {
+      penalty += matchesTuple(orderedFingers, [1, 2, 4, 5]) ? innerPen * 0.65 : innerPen;
+    }
+  } else if (g0 >= 3 && g0 <= 4 && g1 >= 3 && g1 <= 4 && g2 >= 3 && g2 <= 4) {
+    // Root-position 7ths & dim7: standard [1, 2, 3, 5]; [1, 2, 4, 5] mild fallback, [1, 3, 4, 5] penalized
+    if (!matchesTuple(orderedFingers, [1, 2, 3, 5])) {
+      penalty += matchesTuple(orderedFingers, [1, 2, 4, 5]) ? innerPen * 0.5 : innerPen;
+    }
+  }
+
+  return scale * penalty;
+}
+
 export function computeVerticalCost(
   slice: OnsetSlice,
   fingers: Finger[],
@@ -363,6 +523,9 @@ export function computeVerticalCost(
   const notes = slice.notes;
   const k = notes.length;
   const outerSemitones = k >= 2 ? notes[k - 1].midi - notes[0].midi : 0;
+  const isOuterChordFrame = k >= 3 && outerSemitones >= 5;
+  const thumbSideIdx = slice.hand === "RH" ? 0 : k - 1;
+  const pinkySideIdx = slice.hand === "RH" ? k - 1 : 0;
   // A wider grip can share a depth adjustment across the other contacts.
   // Minimizing (1 - support * tilt)^2 + tilt^2 yields this residual effort.
   // Static reach and crowding are still checked for every contact below.
@@ -417,15 +580,25 @@ export function computeVerticalCost(
     if (f === 5) cost += vw.finger5 * weakMultiplier;
 
     if (isBlackKey(n.midi)) {
-      if (f === 1) cost += vw.thumbBlackLearned + (thumbBlackCost - vw.thumbBlackLearned) * depthEffort;
-      if (f === 5) cost += vw.pinkyBlack * depthEffort;
+      if (f === 1) {
+        cost +=
+          isOuterChordFrame && i === thumbSideIdx
+            ? vw.thumbBlackLearned
+            : vw.thumbBlackLearned + (thumbBlackCost - vw.thumbBlackLearned) * depthEffort;
+      }
+      if (f === 5) {
+        cost +=
+          isOuterChordFrame && i === pinkySideIdx
+            ? vw.pinkyBlack * 0.15
+            : vw.pinkyBlack * depthEffort;
+      }
     }
 
     // Distribute the inner voices by finger spacing. The four long fingers
     // share a resting pitch, while the thumb can open independently. Use
     // semitones for nominal spacing. Physical spans and pose still use the
     // actual key centres and black-key depth.
-    if (k >= 3 && i > 0 && f > 1 && fingers[i - 1] > 1) {
+    if (k >= 3 && k <= 4 && i > 0 && f > 1 && fingers[i - 1] > 1) {
       const gap = n.midi - notes[i - 1].midi;
       const naturalGap = Math.abs(f - fingers[i - 1]) * vw.fingerSpacing;
       const strain = gap - naturalGap;
@@ -504,6 +677,7 @@ export function computeVerticalCost(
     cost += kin2d.crowdingEnergy + poseComfort * 0.15;
   }
 
+  cost += computeChordVoicingPrior(slice, fingers, heldFingers, weights);
   cost += softPriorBias;
 
   return { cost, hasUnreachableSpan, hasWideStretch };
@@ -788,6 +962,46 @@ export function computeHorizontalCost(
         const outerSpan = currSlice.notes[currLen - 1].midi - currSlice.notes[0].midi;
         if (!sameShape && outerSpan < 7 && Math.abs(firstShift) <= 2) {
           cost += hw.parallelChordSameShape;
+        }
+      }
+    }
+
+    // Double-note (k === 2) idiomatic transitions: stepwise double 3rds alternation & legato black octaves
+    if (prevLen === 2 && currLen === 2 && dt < 0.45 && hw.doubleNoteScale > 0) {
+      const prevSpan = prevSlice.notes[1].midi - prevSlice.notes[0].midi;
+      const currSpan = currSlice.notes[1].midi - currSlice.notes[0].midi;
+      const step0 = currSlice.notes[0].midi - prevSlice.notes[0].midi;
+      const step1 = currSlice.notes[1].midi - prevSlice.notes[1].midi;
+      const stepwiseSameDir =
+        step0 !== 0 &&
+        step1 !== 0 &&
+        Math.sign(step0) === Math.sign(step1) &&
+        Math.abs(step0) <= 2 &&
+        Math.abs(step1) <= 2;
+
+      if (stepwiseSameDir && prevSpan >= 3 && prevSpan <= 4 && currSpan >= 3 && currSpan <= 4) {
+        const noFingerReuse =
+          effectivePrevFingers[0] !== currFingers[0] &&
+          effectivePrevFingers[1] !== currFingers[1] &&
+          effectivePrevFingers[0] !== currFingers[1] &&
+          effectivePrevFingers[1] !== currFingers[0];
+        if (!noFingerReuse) {
+          cost += hw.doubleThirdReusePenalty * hw.doubleNoteScale;
+        }
+      } else if (stepwiseSameDir && prevSpan === 12 && currSpan === 12 && profile.preset !== "S") {
+        const prevBlack = isBlackKey(prevSlice.notes[0].midi);
+        const currBlack = isBlackKey(currSlice.notes[0].midi);
+        if (prevBlack !== currBlack) {
+          const outerIdx = hand === "RH" ? 1 : 0;
+          const thumbIdx = hand === "RH" ? 0 : 1;
+          const prevOk =
+            effectivePrevFingers[thumbIdx] === 1 &&
+            effectivePrevFingers[outerIdx] === (prevBlack ? 4 : 5);
+          const currOk =
+            currFingers[thumbIdx] === 1 && currFingers[outerIdx] === (currBlack ? 4 : 5);
+          if (!(prevOk && currOk)) {
+            cost += hw.doubleOctaveSameShapePenalty * hw.doubleNoteScale;
+          }
         }
       }
     }

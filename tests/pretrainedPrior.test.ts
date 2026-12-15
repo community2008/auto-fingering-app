@@ -788,19 +788,22 @@ describe("Phase 4: Lazy Loader & Worker Protocol Integration", () => {
       settingsBtn.click();
     });
 
-    const classicBtn = container.querySelector(
-      '[data-testid="prior-mode-classic-btn"]'
+    expect(
+      container.querySelector('[data-testid="prior-mode-classic-btn"]')
+    ).toBeNull();
+    const localServiceBtn = container.querySelector(
+      '[data-testid="prior-mode-local-service-btn"]'
     ) as HTMLButtonElement;
     const assistBtn = container.querySelector(
       '[data-testid="prior-mode-assist-btn"]'
     ) as HTMLButtonElement;
-    expect(classicBtn).not.toBeNull();
+    expect(localServiceBtn).not.toBeNull();
     expect(assistBtn).not.toBeNull();
     const quickBtn = container.querySelector('[data-testid="prior-mode-temporal-btn"]') as HTMLButtonElement;
     const sequenceBtn = container.querySelector('[data-testid="prior-mode-sequence-btn"]') as HTMLButtonElement;
     expect(sequenceBtn?.getAttribute("aria-pressed")).toBe("true");
     expect(quickBtn?.getAttribute("aria-pressed")).toBe("false");
-    expect(classicBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(localServiceBtn.getAttribute("aria-pressed")).toBe("false");
     expect(assistBtn.getAttribute("aria-pressed")).toBe("false");
     expect(
       container.querySelector('[data-testid="prior-lambda-slider"]')
@@ -838,12 +841,10 @@ describe("Phase 4: Lazy Loader & Worker Protocol Integration", () => {
     expect(quickBtn.getAttribute("aria-pressed")).toBe("true");
     expect(strength()).toBe(1.25);
     await act(async () => {
-      classicBtn.click();
+      localServiceBtn.click();
     });
-    expect(classicBtn.getAttribute("aria-pressed")).toBe("true");
-    expect(
-      container.querySelector('[data-testid="prior-lambda-slider"]')
-    ).toBeNull();
+    expect(localServiceBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(strength()).toBe(1.0);
 
     await act(async () => {
       assistBtn.click();

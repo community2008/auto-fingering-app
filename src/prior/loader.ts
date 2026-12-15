@@ -5,7 +5,7 @@ import {
 } from "./lumikeyTransformer";
 import { createTemporalPrior, TEMPORAL_MODEL_BYTES } from "./temporal";
 import { createSequencePrior, SEQUENCE_MODEL_BYTES } from "./sequence";
-import { isBundledPriorDisabled, type FingeringPrior, type ModelMode } from "./types";
+import { isBundledPriorDisabled, type BundledModelMode, type FingeringPrior } from "./types";
 export { isBundledPriorDisabled } from "./types";
 
 export interface PriorLoadProgress {
@@ -32,16 +32,16 @@ interface Entry {
 }
 
 // The optional custom URL belongs only to the legacy two-file model.
-const entries = new Map<ModelMode, Entry>();
+const entries = new Map<BundledModelMode, Entry>();
 const localModels = {
   sequence: { file: "sequence-v1.bin", bytes: SEQUENCE_MODEL_BYTES, create: createSequencePrior },
   temporal: { file: "temporal-v1.bin", bytes: TEMPORAL_MODEL_BYTES, create: createTemporalPrior },
 };
-function baseFor(mode: ModelMode, url?: string) {
+function baseFor(mode: BundledModelMode, url?: string) {
   return (mode === "model-assist" && url?.trim() || "/models").replace(/\/+$/, "");
 }
 
-export function getCachedPrior(mode: ModelMode, url?: string): FingeringPrior | null {
+export function getCachedPrior(mode: BundledModelMode, url?: string): FingeringPrior | null {
   const entry = entries.get(mode);
   return entry?.baseUrl === baseFor(mode, url) ? entry.prior ?? null : null;
 }
@@ -89,7 +89,7 @@ async function fetchBinaryWithProgress(
 }
 
 export async function loadPrior(
-  mode: ModelMode,
+  mode: BundledModelMode,
   options?: LoadLumikeyPriorOptions,
 ): Promise<FingeringPrior> {
   if (isBundledPriorDisabled() && (mode !== "model-assist" || !options?.baseUrl?.trim())) {

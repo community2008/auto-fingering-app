@@ -1005,7 +1005,7 @@ export function PracticeSettingsModal({
                       <div className="font-semibold text-slate-800">指法风格</div>
                       <div className="text-[11px] text-slate-500">
                         {isBundledPriorDisabled()
-                          ? "此版本未内置模型。使用 Lumikey 需提供权重地址。"
+                          ? "此版本未内置模型。可使用本机高精度服务，或提供 Lumikey 权重地址。"
                           : "在本机计算，保留可行的锁指并检查跨度。"}
                       </div>
                     </div>
@@ -1015,8 +1015,8 @@ export function PracticeSettingsModal({
                       role="group"
                       aria-label="指法风格"
                     >
-                      {(["sequence", "temporal", "model-assist", "classic"] as const)
-                        .filter(mode => !isBundledPriorDisabled() || mode === "classic" || mode === "model-assist")
+                      {(["local-service", "sequence", "temporal", "model-assist"] as const)
+                        .filter(mode => !isBundledPriorDisabled() || mode === "local-service" || mode === "model-assist")
                         .map(mode => (
                         <button key={mode} type="button"
                           data-testid={`prior-mode-${mode === "model-assist" ? "assist" : mode}-btn`}
@@ -1030,13 +1030,14 @@ export function PracticeSettingsModal({
                     </div>
                   </div>
 
-                  {priorMode !== "classic" && (
                     <div
                       data-testid="prior-assist-controls"
                       className="space-y-2 rounded-lg border border-slate-200 bg-white p-2.5"
                     >
                       <p className="text-xs text-slate-600">
-                        {priorMode === "sequence"
+                        {priorMode === "local-service"
+                          ? "连接本机高精度集成指法服务（/api/fingering），结合多架构神经网络与和弦/手型人体工学联合求解。"
+                          : priorMode === "sequence"
                           ? "根据前后音符和已有指法安排换指。用「局部重算」锁定一个音后，模型会重新评估附近的指法。"
                           : priorMode === "temporal"
                           ? "轻量网络参考前后音符，适合快速浏览长曲。首次载入约 120 KB。"
@@ -1077,7 +1078,7 @@ export function PracticeSettingsModal({
                           data-testid="prior-fallback-alert"
                           className="rounded border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] text-amber-800"
                         >
-                          已切换为经典算法。{priorFallbackReason}
+                          已回退至基础算法。{priorFallbackReason}
                         </div>
                       )}
 
@@ -1103,7 +1104,6 @@ export function PracticeSettingsModal({
                         </div>
                       )}
                     </div>
-                  )}
                 </div>
               )}
             </div>

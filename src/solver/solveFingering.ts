@@ -13,7 +13,13 @@ import {
   type TransitionCue,
 } from "../domain/types";
 import { buildPriorTableForSlices } from "../prior/lumikeyAdapter";
-import { computeCandidatePriorCost } from "../prior/types";
+import {
+  computeCandidatePriorCost,
+  computeStructuredSliceCosts,
+  computeStructuredTransitionCosts,
+  getStructuredErgonomicWeight,
+  isStructuredPriorTable,
+} from "../prior/types";
 import {
   computeHandRoot,
   computeHorizontalCost,
@@ -92,13 +98,20 @@ export function buildHeldReleaseOptions(
 }
 
 /** A held note has to be explicitly released before its finger can be reused. */
-function jointCost(slice: OnsetSlice, fingers: Finger[], held: Map<Finger, number>, profile: HandSpanProfile) {
+function jointCost(
+  slice: OnsetSlice,
+  fingers: Finger[],
+  held: Map<Finger, number>,
+  profile: HandSpanProfile,
+  ergoWeight = 1.0
+) {
   for (let i = 0; i < fingers.length; i++) {
     const midi = held.get(fingers[i]);
     if (midi !== undefined && midi !== slice.notes[i].midi) return Infinity;
   }
   const evaluation = computeVerticalCost(slice, fingers, held, profile);
-  return held.size && evaluation.hasUnreachableSpan ? Infinity : evaluation.cost;
+  if (held.size && evaluation.hasUnreachableSpan) return Infinity;
+  return evaluation.hasUnreachableSpan ? evaluation.cost : ergoWeight * evaluation.cost;
 }
 
 export interface HeldReservation {
@@ -247,6 +260,7 @@ const MAX_MOTION_TABLES = 2048;
 function motionTable(
   prev: OnsetSlice, from: (Finger[] | null)[], next: OnsetSlice, to: (Finger[] | null)[],
   profile: HandSpanProfile, ignoreAnchors: boolean,
+  prior?: PriorTable | null, ergoWeight = 1.0,
 ) {
   const exits = from.map(shape => shape && resolveDepartureFingers(prev, shape, ignoreAnchors));
   const key = JSON.stringify([
@@ -262,7 +276,14 @@ function motionTable(
     if (motionCache.size >= MAX_MOTION_TABLES) motionCache.delete(motionCache.keys().next().value!);
     motionCache.set(key, costs);
   }
-  return costs.map(row => row.slice());
+  const structuredTrans = prior && isStructuredPriorTable(prior)
+    ? computeStructuredTransitionCosts(prev, exits, next, to, prior)
+    : null;
+  return costs.map((row, r) => row.map((v, c) => {
+    if (!Number.isFinite(v)) return Infinity;
+    const extra = structuredTrans ? structuredTrans[r][c] : 0;
+    return Number.isFinite(extra) ? ergoWeight * v + extra : Infinity;
+  }));
 }
 
 export interface OtherHandZone {
@@ -385,16 +406,23 @@ export function computeAnchorLookahead(
     }
     return costs;
   });
+  const ergoWeight = getStructuredErgonomicWeight(prior);
+  const structuredPrior = isStructuredPriorTable(prior);
   // Share the same finite preferences across backward DP, A* and local edits.
   const priorCosts = candidatesBySlice.map((cands, t) => {
     const slice = slices[t];
     const preferred = shared.get(slice.sliceId);
     const zone = otherHandZones?.get(slice.sliceId);
+    const structuredSlice = structuredPrior && prior
+      ? computeStructuredSliceCosts(slice, cands, prior)
+      : null;
     return cands.map(
-      (cand) =>
-        computeCandidatePriorCost(slice, cand, prior, preferred) +
-        (preferred && cand[0] !== preferred ? DEFAULT_COST_WEIGHTS.vertical.repeatDeviation : 0) +
-        computeCrossHandCrowdingCost(slice, cand, zone, profile)
+      (cand, idx) =>
+        (structuredSlice ? structuredSlice[idx] : computeCandidatePriorCost(slice, cand, prior, preferred)) +
+        ergoWeight * (
+          (preferred && cand[0] !== preferred ? DEFAULT_COST_WEIGHTS.vertical.repeatDeviation : 0) +
+          computeCrossHandCrowdingCost(slice, cand, zone, profile)
+        )
     );
   });
   // The prior and neighbouring notes may only rank reachable shapes. Preserve
@@ -402,7 +430,8 @@ export function computeAnchorLookahead(
   const baseVertCosts = vertical.map((scores, t) => {
     const anyFeasible = scores.some(score => !score.hasUnreachableSpan);
     return scores.map((score, i) => anyFeasible && score.hasUnreachableSpan
-      ? Infinity : score.cost + priorCosts[t][i]);
+      ? Infinity
+      : (score.hasUnreachableSpan ? score.cost : ergoWeight * score.cost) + priorCosts[t][i]);
   });
   // Leave indices intact for traceback but skip both incident edges of
   // a discarded shape. An all-infeasible slice retains its diagnostic costs.
@@ -426,7 +455,7 @@ export function computeAnchorLookahead(
     const currCands = candidatesBySlice[t];
     const nextCands = candidatesBySlice[t + 1];
     horizontal[t] = motionTable(
-      slices[t], reachable[t], slices[t + 1], reachable[t + 1], profile, ignoreExistingFingerings
+      slices[t], reachable[t], slices[t + 1], reachable[t + 1], profile, ignoreExistingFingerings, prior, ergoWeight
     );
     for (let c = 0; c < currCands.length; c++) {
       const transitions = horizontal[t][c];
@@ -682,8 +711,11 @@ export function advanceBeamLayer(opts: AdvanceBeamLayerOptions): BeamNode[] {
 
   const slice = slices[t];
   const nextBeam: BeamNode[] = [];
+  const ergoWeight = getStructuredErgonomicWeight(prior);
   const cachedPriorCosts = lookahead?.priorCosts[t] ?? (prior
-    ? candidates.map((cand) => computeCandidatePriorCost(slice, cand, prior))
+    ? (isStructuredPriorTable(prior)
+        ? computeStructuredSliceCosts(slice, candidates, prior)
+        : candidates.map((cand) => computeCandidatePriorCost(slice, cand, prior)))
     : null);
 
   if (t === 0) {
@@ -699,11 +731,11 @@ export function advanceBeamLayer(opts: AdvanceBeamLayerOptions): BeamNode[] {
     for (const relOpt of releaseOptions) {
       for (let cIdx = 0; cIdx < candidates.length; cIdx++) {
         const cand = candidates[cIdx];
-        const vertCost = jointCost(slice, cand, relOpt.heldFingers, profile);
+        const vertCost = jointCost(slice, cand, relOpt.heldFingers, profile, ergoWeight);
         const priorCost = cachedPriorCosts !== null ? cachedPriorCosts[cIdx] : 0;
         const horizCost =
           prevPrefixSlice && prevPrefixFingers
-            ? computeHorizontalCost(
+            ? ergoWeight * computeHorizontalCost(
                 prevPrefixSlice,
                 prevPrefixFingers,
                 slice,
@@ -743,9 +775,10 @@ export function advanceBeamLayer(opts: AdvanceBeamLayerOptions): BeamNode[] {
     const prevSlice = slices[t - 1];
     const cachedVertCosts =
       slice.heldNotes.length === 0
-        ? candidates.map(
-            (cand) => computeVerticalCost(slice, cand, EMPTY_HELD_MAP, profile).cost
-          )
+        ? candidates.map((cand) => {
+            const ev = computeVerticalCost(slice, cand, EMPTY_HELD_MAP, profile);
+            return ev.hasUnreachableSpan ? ev.cost : ergoWeight * ev.cost;
+          })
         : null;
 
     for (let pIdx = 0; pIdx < prevBeam.length; pIdx++) {
@@ -774,10 +807,10 @@ export function advanceBeamLayer(opts: AdvanceBeamLayerOptions): BeamNode[] {
           const vertCost =
             cachedVertCosts !== null
               ? cachedVertCosts[cIdx]
-              : jointCost(slice, cand, relOpt.heldFingers, profile);
+              : jointCost(slice, cand, relOpt.heldFingers, profile, ergoWeight);
           const priorCost = cachedPriorCosts !== null ? cachedPriorCosts[cIdx] : 0;
           if (!Number.isFinite(vertCost) || lookahead?.vertical[t][cIdx] === Infinity) continue;
-          const horiz = transitions?.[cIdx] ?? computeHorizontalCost(
+          const horiz = transitions?.[cIdx] ?? ergoWeight * computeHorizontalCost(
             prevSlice,
             prevNode.fingers,
             slice,
@@ -1067,7 +1100,8 @@ function solvePhraseSegmentAStar(
   candidatesBySlice: Finger[][][],
   lookahead: AnchorLookahead,
   profile: HandSpanProfile,
-  rollReleasableUids: Set<string> = EMPTY_ROLL_UIDS
+  rollReleasableUids: Set<string> = EMPTY_ROLL_UIDS,
+  ergoWeight = 1.0
 ): SegmentSolveOutput | null {
   const nSlices = slices.length;
   const maxExpansions = Math.max(
@@ -1167,7 +1201,7 @@ function solvePhraseSegmentAStar(
         const cand = currCands[cIdx];
         if (!Number.isFinite(cachedVert[cIdx])) continue;
         const vertical = relOpt.heldFingers.size
-          ? jointCost(currSlice, cand, relOpt.heldFingers, profile) + cachedPrior[cIdx]
+          ? jointCost(currSlice, cand, relOpt.heldFingers, profile, ergoWeight) + cachedPrior[cIdx]
           : cachedVert[cIdx];
         if (!Number.isFinite(vertical)) continue;
         const losses = node.losses + (relOpt.releasedUids?.length ?? 0);
@@ -1342,7 +1376,8 @@ function solvePhraseSegment(
       candidatesBySlice,
       lookahead,
       profile,
-      heldAnalysis.rollReleasableUids
+      heldAnalysis.rollReleasableUids,
+      getStructuredErgonomicWeight(prior)
     );
   }
 
