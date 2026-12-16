@@ -1121,27 +1121,34 @@ export function UnifiedPiano88({
           </svg>
         </div>
         {practiceGuide}
-        {!practiceGuide && !scaffoldingHideTargets && badges.length > 0 && (
-          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 py-0.5 text-[11px] text-slate-600">
-            {(["LH", "RH"] as const).map((hand) => {
-              const entries = badges.filter((b) => b.hand === hand);
-              if (!entries.length) return null;
-              return (
-                <span key={hand} className={hand === "LH" ? "text-indigo-700" : "text-teal-800"}>
-                  {hand === "LH" ? "左手" : "右手"}{entries[0].targetOnly ? "目标" : ""}{"　"}
-                  {entries
-                    .map((b) => `${midiToPitchLabel(b.midi)} · ${b.finger} 指${b.held ? "保持" : ""}`)
-                    .join("　")}
+        {/* Always keep this legend row mounted at a fixed height. Previously it
+            was conditionally rendered on badges.length, so it appeared and
+            disappeared between notes and shifted the whole workspace layout. */}
+        {!practiceGuide && !scaffoldingHideTargets && (
+          <div className="flex h-[21px] flex-nowrap items-center justify-center gap-x-3 overflow-hidden whitespace-nowrap py-0.5 text-[11px] text-slate-600">
+            {badges.length > 0 && (
+              <>
+                {(["LH", "RH"] as const).map((hand) => {
+                  const entries = badges.filter((b) => b.hand === hand);
+                  if (!entries.length) return null;
+                  return (
+                    <span key={hand} className={hand === "LH" ? "text-indigo-700" : "text-teal-800"}>
+                      {hand === "LH" ? "左手" : "右手"}{entries[0].targetOnly ? "目标" : ""}{"　"}
+                      {entries
+                        .map((b) => `${midiToPitchLabel(b.midi)} · ${b.finger} 指${b.held ? "保持" : ""}`)
+                        .join("　")}
+                    </span>
+                  );
+                })}
+                <span className="text-slate-500">
+                  实心新按　双圈保持{showUpcomingPreview ? "　上沿预告下一步" : ""}
+                  {badges.some((b) => b.targetOnly) && <span className="text-amber-800">　虚线为谱面目标</span>}
                 </span>
-              );
-            })}
-            <span className="text-slate-500">
-              实心新按　双圈保持{showUpcomingPreview ? "　上沿预告下一步" : ""}
-              {badges.some((b) => b.targetOnly) && <span className="text-amber-800">　虚线为谱面目标</span>}
-            </span>
+              </>
+            )}
           </div>
         )}
-      </div>
+       </div>
     </section>
   );
 }

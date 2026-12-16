@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import type { Cursor, OpenSheetMusicDisplay } from "opensheetmusicdisplay";
 import type { CursorSyncTarget, PlaybackClockAnchor, PlaybackFrame } from "../audio/playbackEngine";
 import type { MetronomeBeatEvent } from "../audio/metronome";
@@ -37,6 +37,87 @@ import type { PopoverAnchorRect } from "./NoteAnchorPopover";
 
 export type ScoreLayoutMode = "horizontal" | "page";
 export type ReadingMode = "normal" | "focused" | "unmarked";
+
+/** Vertical breathing room around the single visible system row. */
+const SINGLE_SYSTEM_VIEW_PADDING = 12;
+
+export interface SystemRowBand {
+  systemIndex: number;
+  measureIndices: number[];
+  top: number;
+  height: number;
+}
+
+/**
+ * Collapse per-measure geometry into visual system rows (top → bottom).
+ * Measures sharing an OSMD systemIndex (or, without it, the same top band)
+ * belong to the same row.
+ */
+export function buildSystemRowBands(measureGeometry: readonly MeasureGeometry[]): SystemRowBand[] {
+  if (measureGeometry.length === 0) return [];
+  const bands: Array<{ key: string; systemIndex?: number; measureIndices: number[]; top: number; bottom: number }> = [];
+  for (const geometry of measureGeometry) {
+    if (!(geometry.height > 0)) continue;
+    // Include engraved annotations (fingerings sit above/below the staff) so
+    // the clipped single-row viewport never cuts their digits in half.
+    const inkTop = geometry.inkTop !== undefined ? Math.min(geometry.top, geometry.inkTop) : geometry.top;
+    const inkBottom = geometry.inkBottom !== undefined
+      ? Math.max(geometry.top + geometry.height, geometry.inkBottom)
+      : geometry.top + geometry.height;
+    const bySystem = geometry.systemIndex !== undefined
+      ? bands.find((band) => band.systemIndex === geometry.systemIndex)
+      : undefined;
+    const band = bySystem ??
+      (geometry.systemIndex === undefined
+        ? bands.find((candidate) => Math.abs(candidate.top - geometry.top) < 24)
+        : undefined);
+    if (band) {
+      band.measureIndices.push(geometry.measureIndex);
+      band.top = Math.min(band.top, inkTop);
+      band.bottom = Math.max(band.bottom, inkBottom);
+    } else {
+      bands.push({
+        key: geometry.systemIndex !== undefined ? `s:${geometry.systemIndex}` : `t:${geometry.top}`,
+        systemIndex: geometry.systemIndex,
+        measureIndices: [geometry.measureIndex],
+        top: inkTop,
+        bottom: inkBottom,
+      });
+    }
+  }
+  return bands
+    .sort((a, b) => a.top - b.top || a.measureIndices[0] - b.measureIndices[0])
+    .map((band, index) => ({
+      systemIndex: index,
+      measureIndices: [...band.measureIndices].sort((a, b) => a - b),
+      top: band.top,
+      height: Math.max(1, band.bottom - band.top),
+    }));
+}
+
+/** Find the measure playing at `scoreSec` using the score's tempo-aware timelines. */
+export function findMeasureIndexAtScoreSec(
+  timelines: readonly { measureIndex: number; startSec: number; endSec: number }[],
+  scoreSec: number,
+): number | null {
+  if (timelines.length === 0) return null;
+  let low = 0;
+  let high = timelines.length - 1;
+  if (scoreSec <= timelines[0].startSec) return timelines[0].measureIndex;
+  if (scoreSec >= timelines[high].endSec) return timelines[high].measureIndex;
+  while (low <= high) {
+    const mid = (low + high) >> 1;
+    const timeline = timelines[mid];
+    if (scoreSec < timeline.startSec) {
+      high = mid - 1;
+    } else if (scoreSec >= timeline.endSec) {
+      low = mid + 1;
+    } else {
+      return timeline.measureIndex;
+    }
+  }
+  return timelines[Math.min(timelines.length - 1, Math.max(0, low))]?.measureIndex ?? null;
+}
 
 export interface AnchorMarkerInfo {
   noteUid: string;
@@ -653,6 +734,8 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
       let maxBottom = -Infinity;
       let minLeft = Infinity;
       let maxRight = -Infinity;
+      let inkTop = Infinity;
+      let inkBottom = -Infinity;
       for (const el of els) {
         const rect = el.getBoundingClientRect();
         if (rect.height <= 0 && rect.width <= 0) continue;
@@ -666,6 +749,17 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
           minLeft = Math.min(minLeft, relLeft);
           maxRight = Math.max(maxRight, relLeft + rect.width);
         }
+        // The measure group only reports the staff extent; fingerings live in
+        // sibling groups inside the same osmd-staffline system wrapper.
+        const systemGroup = el.closest<SVGGElement>("g.osmd-staffline") ?? el.parentElement;
+        if (systemGroup && typeof systemGroup.getBoundingClientRect === "function") {
+          const systemRect = systemGroup.getBoundingClientRect();
+          if (systemRect.height > 0) {
+            const systemTop = systemRect.top - containerRect.top + container.scrollTop;
+            inkTop = Math.min(inkTop, systemTop);
+            inkBottom = Math.max(inkBottom, systemTop + systemRect.height);
+          }
+        }
       }
       if (Number.isFinite(minTop) && maxBottom > minTop) {
         // Ledger lines and fingerings can put measures in the same system at very different heights.
@@ -678,6 +772,8 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
           height: maxBottom - minTop,
           left: Number.isFinite(minLeft) ? minLeft : undefined,
           width: Number.isFinite(minLeft) && maxRight > minLeft ? maxRight - minLeft : undefined,
+          inkTop: Number.isFinite(inkTop) ? inkTop : undefined,
+          inkBottom: Number.isFinite(inkBottom) ? inkBottom : undefined,
         });
       }
     }
@@ -1086,6 +1182,9 @@ export function createOsmdScoreRenderer(container: HTMLElement): ScoreRendererHa
     },
 
     scrollToMeasure(measureIndex: number, scrollContainer: HTMLElement | null) {
+      // In single-system viewport mode, ScoreViewer itself moves the clipped
+      // viewport to the active system row; skip the generic page scroll.
+      if (scrollContainer?.dataset.singleSystemView === "true") return;
       const els = getMeasureSvgElements(measureIndex);
       const target = els[0];
       if (els.length > 0 && scrollContainer && scrollContainer.clientHeight > 0) {
@@ -1314,6 +1413,12 @@ export interface ScoreViewerProps {
   cursorTarget?: CursorSyncTarget | null;
   playbackFrame?: PlaybackFrame | null;
   layoutMode?: ScoreLayoutMode;
+  /**
+   * Keep the multi-system page engraving, but show only one system row at a
+   * time in the viewport. Playback advances the row when the current system
+   * ends; wheel / touch swipe / the header arrows switch rows manually.
+   */
+  singleSystemView?: boolean;
   readingMode?: ReadingMode;
   onReadingModeChange?: (mode: ReadingMode) => void;
   abLoopRange?: AbLoopHighlightRange | null;
@@ -1370,6 +1475,7 @@ export function ScoreViewer({
   cursorTarget = null,
   playbackFrame = null,
   layoutMode = "page",
+  singleSystemView = false,
   readingMode = "normal",
   onReadingModeChange,
   abLoopRange = null,
@@ -1431,6 +1537,118 @@ export function ScoreViewer({
     return () => widePage.removeEventListener("change", update);
   }, [widePage]);
   const scoreZoom = scoreZoomOverride ?? (wide ? 1.05 : 0.85);
+
+  // ---- Single-system viewport (page engraving, one system row visible) ----
+  const singleSystemViewEnabled = singleSystemView && layoutMode === "page";
+  const singleSystemBands = useMemo(
+    () => (singleSystemViewEnabled && measureGeometry ? buildSystemRowBands(measureGeometry) : []),
+    [singleSystemViewEnabled, measureGeometry],
+  );
+  const measureToSystemIndex = useMemo(() => {
+    const map = new Map<number, number>();
+    singleSystemBands.forEach((band, index) => {
+      for (const measureIndex of band.measureIndices) map.set(measureIndex, index);
+    });
+    return map;
+  }, [singleSystemBands]);
+  const isPlaying = playbackFrame?.state === "playing";
+  const playbackMeasureIndex = useMemo(() => {
+    if (!singleSystemViewEnabled || !isPlaying || !scoreDoc || !playbackFrame) return null;
+    return findMeasureIndexAtScoreSec(scoreDoc.measureTimelines ?? [], playbackFrame.scoreSec);
+  }, [singleSystemViewEnabled, isPlaying, scoreDoc, playbackFrame?.scoreSec]);
+  let focusMeasureIndex =
+    playbackMeasureIndex ?? cursorTarget?.measureIndex ?? selectedMeasureIndex ?? null;
+  if (
+    singleSystemViewEnabled &&
+    !isPlaying &&
+    spotlightChunk &&
+    (focusMeasureIndex === null ||
+      focusMeasureIndex < spotlightChunk.startMeasureIndex ||
+      focusMeasureIndex > spotlightChunk.endMeasureIndex)
+  ) {
+    focusMeasureIndex = spotlightChunk.startMeasureIndex;
+  }
+  const activeSystemIndex =
+    singleSystemBands.length === 0
+      ? 0
+      : focusMeasureIndex !== null
+        ? measureToSystemIndex.get(focusMeasureIndex) ?? 0
+        : 0;
+  const activeSystemIndexRef = useRef(activeSystemIndex);
+  activeSystemIndexRef.current = activeSystemIndex;
+  // The single-row viewport fills the whole score card (a large, calm frame).
+  // We measure its height so the active system can sit vertically centred and
+  // the rest of the engraved page stays clipped out.
+  const [singleSystemViewportHeight, setSingleSystemViewportHeight] = useState<number | null>(null);
+  useEffect(() => {
+    if (!singleSystemViewEnabled) return;
+    const scroller = scrollContainerRef.current;
+    if (!scroller) return;
+    const update = () => {
+      const next = scroller.clientHeight > 0 ? scroller.clientHeight : null;
+      setSingleSystemViewportHeight((prev) => (prev === next ? prev : next));
+    };
+    update();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(update);
+    observer.observe(scroller);
+    return () => observer.disconnect();
+  }, [singleSystemViewEnabled, xmlString]);
+  const singleSystemSpacer = singleSystemViewportHeight ?? 0;
+  // Clip the engraved page to this row (ink bounds plus breathing room,
+  // bounded by the midpoint to neighbouring rows) so no other line peeks in.
+  const singleSystemMask = useMemo(() => {
+    if (!singleSystemViewEnabled) return null;
+    const band = singleSystemBands[activeSystemIndex];
+    if (!band) return null;
+    const prev = singleSystemBands[activeSystemIndex - 1];
+    const next = singleSystemBands[activeSystemIndex + 1];
+    const bandBottom = band.top + band.height;
+    const prevBottom = prev ? prev.top + prev.height : null;
+    const pad = SINGLE_SYSTEM_VIEW_PADDING;
+    const top = Math.max(
+      0,
+      prevBottom !== null ? Math.max(band.top - pad, (prevBottom + band.top) / 2) : band.top - pad,
+    );
+    const bottom = next
+      ? Math.min(bandBottom + pad, (bandBottom + next.top) / 2)
+      : bandBottom + pad;
+    return { top: Math.floor(top), bottom: Math.ceil(bottom) };
+  }, [singleSystemViewEnabled, singleSystemBands, activeSystemIndex]);
+  // Only the active row is visible in the single-system viewport, so its
+  // measure buttons must come from that row — otherwise measures of the next
+  // system reuse the same x offsets and overlap the first row's buttons.
+  const singleSystemGutter = useMemo(() => {
+    if (!singleSystemViewEnabled) return null;
+    const activeIndices = singleSystemBands[activeSystemIndex]?.measureIndices;
+    if (!activeIndices || activeIndices.length === 0) {
+      return { measures: measureRisks, geometry: measureGeometry ?? [] };
+    }
+    const indexSet = new Set(activeIndices);
+    const measures = activeIndices
+      .map((measureIndex) => measureRisks.find((risk) => risk.measureIndex === measureIndex))
+      .filter((risk): risk is MeasureRiskSummary => Boolean(risk));
+    const geometry = (measureGeometry ?? []).filter((entry) => indexSet.has(entry.measureIndex));
+    return { measures, geometry };
+  }, [
+    singleSystemViewEnabled,
+    singleSystemBands,
+    activeSystemIndex,
+    measureRisks,
+    measureGeometry,
+  ]);
+  const isPlayingRef = useRef(isPlaying);
+  isPlayingRef.current = isPlaying;
+  const canNavigateSystems =
+    singleSystemViewEnabled && singleSystemBands.length > 1 && Boolean(onSelectMeasure);
+  const goToSystemRef = useRef<(index: number) => void>(() => {});
+  goToSystemRef.current = (index: number) => {
+    if (!singleSystemViewEnabled || isPlayingRef.current || !onSelectMeasure) return;
+    const band = singleSystemBands[index];
+    const targetMeasure = band?.measureIndices[0];
+    if (targetMeasure === undefined) return;
+    onSelectMeasure(targetMeasure);
+  };
 
   // Build per-measure [startSec, endSec] lookup for smooth intra-measure continuous horizontal scrolling
   const measureTimeBounds = useRef<Map<number, { startSec: number; endSec: number }>>(new Map());
@@ -1540,7 +1758,7 @@ export function ScoreViewer({
   useEffect(() => {
     const scroller = scrollContainerRef.current;
     if (!measureGeometry || !scroller || layoutMode !== "page" || visibleMeasure == null ||
-        typeof ResizeObserver === "undefined") return;
+        singleSystemViewEnabled || typeof ResizeObserver === "undefined") return;
     let height = scroller.clientHeight;
     const observer = new ResizeObserver(() => {
       if (height === scroller.clientHeight) return;
@@ -1549,7 +1767,82 @@ export function ScoreViewer({
     });
     observer.observe(scroller);
     return () => observer.disconnect();
-  }, [measureGeometry, layoutMode, visibleMeasure]);
+  }, [measureGeometry, layoutMode, singleSystemViewEnabled, visibleMeasure]);
+
+  // Single-system viewport: keep only the active system row inside the large
+  // score frame, vertically centred with extra spacer room above/below so the
+  // scroll position can centre any row. A layout effect snaps before paint
+  // when playback crosses a system boundary (instant, no smooth-scroll lag).
+  useLayoutEffect(() => {
+    if (!singleSystemViewEnabled || !measureGeometry) return;
+    const scroller = scrollContainerRef.current;
+    if (!scroller) return;
+    const band = singleSystemBands[activeSystemIndex];
+    if (!band) return;
+    let nextTop: number;
+    if (singleSystemViewportHeight === null) {
+      // Unmeasured (SSR/jsdom or before first layout): fall back to top-align.
+      nextTop = Math.max(0, band.top - SINGLE_SYSTEM_VIEW_PADDING);
+    } else {
+      const bandCenter = band.top + band.height / 2;
+      const raw = singleSystemSpacer + bandCenter - singleSystemViewportHeight / 2;
+      const maxScroll = Math.max(0, scroller.scrollHeight - singleSystemViewportHeight);
+      nextTop = Math.min(Math.max(0, raw), maxScroll);
+    }
+    if (Math.abs(scroller.scrollTop - nextTop) > 0.5) {
+      scroller.scrollTop = nextTop;
+      programmaticScrollUntilRef.current = Date.now() + 80;
+    }
+  }, [
+    singleSystemViewEnabled,
+    measureGeometry,
+    singleSystemBands,
+    activeSystemIndex,
+    singleSystemViewportHeight,
+    singleSystemSpacer,
+  ]);
+
+  // Wheel / vertical swipe switches systems when not playing.
+  useEffect(() => {
+    if (!canNavigateSystems) return;
+    const scroller = scrollContainerRef.current;
+    if (!scroller) return;
+    let lastWheelAt = 0;
+    let touchStart: { x: number; y: number } | null = null;
+    const onWheel = (event: WheelEvent) => {
+      if (isPlayingRef.current) return;
+      if (Math.abs(event.deltaY) <= Math.abs(event.deltaX) || Math.abs(event.deltaY) < 4) return;
+      event.preventDefault();
+      const now = Date.now();
+      if (now - lastWheelAt < 220) return;
+      lastWheelAt = now;
+      goToSystemRef.current(activeSystemIndexRef.current + (event.deltaY > 0 ? 1 : -1));
+    };
+    const onTouchStart = (event: TouchEvent) => {
+      const touch = event.touches[0];
+      touchStart = touch ? { x: touch.clientX, y: touch.clientY } : null;
+    };
+    const onTouchEnd = (event: TouchEvent) => {
+      const touch = event.changedTouches[0];
+      if (!touch || !touchStart || isPlayingRef.current) {
+        touchStart = null;
+        return;
+      }
+      const dx = touch.clientX - touchStart.x;
+      const dy = touch.clientY - touchStart.y;
+      touchStart = null;
+      if (Math.abs(dy) < 42 || Math.abs(dy) <= Math.abs(dx)) return;
+      goToSystemRef.current(activeSystemIndexRef.current + (dy < 0 ? 1 : -1));
+    };
+    scroller.addEventListener("wheel", onWheel, { passive: false });
+    scroller.addEventListener("touchstart", onTouchStart, { passive: true });
+    scroller.addEventListener("touchend", onTouchEnd, { passive: true });
+    return () => {
+      scroller.removeEventListener("wheel", onWheel);
+      scroller.removeEventListener("touchstart", onTouchStart);
+      scroller.removeEventListener("touchend", onTouchEnd);
+    };
+  }, [canNavigateSystems]);
 
   useEffect(() => {
     return () => {
@@ -1590,13 +1883,14 @@ export function ScoreViewer({
     rendererRef.current.highlightMeasure(selectedMeasureIndex);
     if (
       selectedMeasureIndex !== null &&
+      !singleSystemViewEnabled &&
       lastScrolledMeasureRef.current !== selectedMeasureIndex &&
       playbackFrame?.state !== "playing"
     ) {
       lastScrolledMeasureRef.current = selectedMeasureIndex;
       rendererRef.current.scrollToMeasure(selectedMeasureIndex, scrollContainerRef.current);
     }
-  }, [measureGeometry, selectedMeasureIndex, playbackFrame?.state]);
+  }, [measureGeometry, selectedMeasureIndex, playbackFrame?.state, singleSystemViewEnabled]);
 
   useEffect(() => {
     if (!measureGeometry || !rendererRef.current) return;
@@ -1826,7 +2120,7 @@ export function ScoreViewer({
 
   // Page mode: keep cursor visible with a single vertical scroll only when it leaves the viewport
   useEffect(() => {
-    if (!measureGeometry || layoutMode !== "page" || playbackFrame?.state !== "playing") return;
+    if (!measureGeometry || layoutMode !== "page" || playbackFrame?.state !== "playing" || singleSystemViewEnabled) return;
     const scroller = scrollContainerRef.current;
     const cursorEl = scroller?.querySelector<HTMLElement>("img[id^='cursorImg']");
     if (!scroller || !cursorEl) return;
@@ -1858,6 +2152,26 @@ export function ScoreViewer({
     );
   }
 
+  const osmdSurface = (
+    <div
+      ref={osmdContainerRef}
+      data-testid="osmd-canvas-surface"
+      onClick={handleSurfaceClick}
+      style={
+        singleSystemViewEnabled && singleSystemMask
+          ? { clipPath: `inset(${singleSystemMask.top}px 0 calc(100% - ${singleSystemMask.bottom}px) 0)` }
+          : undefined
+      }
+      className={
+        singleSystemViewEnabled
+          ? "w-full cursor-pointer"
+          : layoutMode === "horizontal"
+            ? "min-w-full cursor-pointer"
+            : "min-w-0 flex-1 cursor-pointer"
+      }
+    />
+  );
+
   return (
     <div
       data-testid="score-viewer"
@@ -1873,7 +2187,7 @@ export function ScoreViewer({
       }
       data-scaffolding-level={fadingScaffolding ? `L${fadingScaffolding.level}` : undefined}
       data-scaffolding-peek={fadingScaffolding?.peekActive ? "true" : undefined}
-      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-slate-200 bg-white px-2 py-1 shadow-sm"
+      className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[#e9e6dc] bg-[#f8f1e3] px-2 py-1 shadow-sm"
     >
       <div
         data-testid="score-viewer-header"
@@ -1968,6 +2282,41 @@ export function ScoreViewer({
               +
             </button>
           </div>
+
+          {singleSystemViewEnabled && singleSystemBands.length > 1 && (
+            <div
+              className="inline-flex shrink-0 items-center rounded-md border border-slate-200 bg-slate-50 p-0.5 text-xs font-medium"
+              role="group"
+              aria-label="谱行导航"
+            >
+              <button
+                type="button"
+                data-testid="score-prev-system-btn"
+                aria-label="上一行"
+                disabled={isPlaying || activeSystemIndex <= 0}
+                onClick={() => goToSystemRef.current(activeSystemIndex - 1)}
+                className="rounded px-1.5 py-0.5 text-slate-700 hover:bg-white disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                ‹
+              </button>
+              <span
+                data-testid="score-system-indicator"
+                className="min-w-[28px] text-center text-[11px] tabular-nums text-slate-600"
+              >
+                {activeSystemIndex + 1}/{singleSystemBands.length}
+              </span>
+              <button
+                type="button"
+                data-testid="score-next-system-btn"
+                aria-label="下一行"
+                disabled={isPlaying || activeSystemIndex >= singleSystemBands.length - 1}
+                onClick={() => goToSystemRef.current(activeSystemIndex + 1)}
+                className="rounded px-1.5 py-0.5 text-slate-700 hover:bg-white disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                ›
+              </button>
+            </div>
+          )}
 
           {onLayoutModeChange && (
             <div
@@ -2079,25 +2428,50 @@ export function ScoreViewer({
         </div>
       )}
 
-      <div className="flex min-h-0 flex-1 items-stretch gap-2">
+      <div
+        className={
+          singleSystemViewEnabled
+            ? "flex min-h-0 flex-1 flex-col gap-1"
+            : "flex min-h-0 flex-1 items-stretch gap-2"
+        }
+      >
+        {singleSystemViewEnabled && measureRisks.length > 0 && singleSystemGutter && (
+          <div
+            data-testid="single-system-gutter"
+            className="shrink-0 rounded-md border border-[#eee9dc] bg-[#f8f1e3] px-0 py-0.5"
+          >
+            <MarginRiskGutter
+              measures={singleSystemGutter.measures}
+              selectedMeasureIndex={selectedMeasureIndex}
+              measureGeometry={singleSystemGutter.geometry}
+              orientation="horizontal"
+              onSelectMeasure={(m) => onSelectMeasure?.(m)}
+            />
+          </div>
+        )}
         <div
           ref={scrollContainerRef}
           data-testid="score-scroll-container"
+          data-single-system-view={singleSystemViewEnabled ? "true" : undefined}
           aria-busy={!measureGeometry && !renderError}
-          onWheel={markManualScroll}
-          onPointerDown={markManualScroll}
-          onScroll={handleContainerScroll}
-          className={`relative min-h-0 min-w-0 flex-1 rounded-lg border border-slate-100 ${
-            layoutMode === "horizontal"
-              ? playbackFrame?.state === "playing"
-                ? "overflow-x-auto overflow-y-hidden"
-                : "overflow-x-auto overflow-y-auto"
-              : "flex items-start overflow-auto"
-          }`}
+          onWheel={singleSystemViewEnabled ? undefined : markManualScroll}
+          onPointerDown={singleSystemViewEnabled ? undefined : markManualScroll}
+          onScroll={singleSystemViewEnabled ? undefined : handleContainerScroll}
           style={{ overscrollBehavior: "contain" }}
+          className={`relative min-w-0 rounded-lg border border-[#eee9dc] bg-[#f8f1e3] ${
+            singleSystemViewEnabled
+              ? "min-h-0 w-full flex-1 overflow-hidden"
+              : layoutMode === "horizontal"
+                ? `min-h-0 flex-1 ${
+                    playbackFrame?.state === "playing"
+                      ? "overflow-x-auto overflow-y-hidden"
+                      : "overflow-x-auto overflow-y-auto"
+                  }`
+                : "flex min-h-0 flex-1 items-start overflow-auto"
+          }`}
         >
-          {layoutMode === "page" && measureRisks.length > 0 && (
-            <div className="sticky left-0 z-10 shrink-0 bg-white px-1">
+          {!singleSystemViewEnabled && layoutMode === "page" && measureRisks.length > 0 && (
+            <div className="sticky left-0 z-10 shrink-0 bg-[#f8f1e3] px-1">
               <MarginRiskGutter
                 measures={measureRisks}
                 selectedMeasureIndex={selectedMeasureIndex}
@@ -2109,7 +2483,7 @@ export function ScoreViewer({
           )}
 
           {layoutMode === "horizontal" && measureRisks.length > 0 && (
-            <div className="sticky top-0 z-10 border-b border-slate-100 bg-white/90 px-1.5 py-0.5 backdrop-blur-xs">
+            <div className="sticky top-0 z-10 border-b border-[#eee9dc] bg-[#f8f1e3]/95 px-1.5 py-0.5 backdrop-blur-xs">
               <MarginRiskGutter
                 measures={measureRisks}
                 selectedMeasureIndex={selectedMeasureIndex}
@@ -2120,12 +2494,21 @@ export function ScoreViewer({
             </div>
           )}
 
-          <div
-            ref={osmdContainerRef}
-            data-testid="osmd-canvas-surface"
-            onClick={handleSurfaceClick}
-            className={layoutMode === "horizontal" ? "min-w-full cursor-pointer" : "min-w-0 flex-1 cursor-pointer"}
-          />
+          {singleSystemViewEnabled ? (
+            <div
+              data-testid="single-system-spacer"
+              className="w-full"
+              style={
+                singleSystemSpacer > 0
+                  ? { paddingTop: singleSystemSpacer, paddingBottom: singleSystemSpacer }
+                  : undefined
+              }
+            >
+              {osmdSurface}
+            </div>
+          ) : (
+            osmdSurface
+          )}
           {!measureGeometry && !renderError && (
             <div className="absolute inset-x-0 top-12 text-center text-sm text-teal-800" role="status">
               正在排版乐谱…

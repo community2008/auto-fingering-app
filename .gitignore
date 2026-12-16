@@ -1,12 +1,12 @@
 node_modules/
 dist/
 coverage/
+.certs/
 .scratch/
-.worktrees/
+uploaded-scores/
 .DS_Store
 *.local
-.edgeone/
-uploaded-scores/
-.certs/
 __pycache__/
 models/local-service/
+*.apk
+*.aab

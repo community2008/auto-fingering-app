@@ -104,6 +104,7 @@ export interface StudioState {
   selectedNoteUid: string | null;
   selectedSliceId: string | null;
   selectedMeasureIndex: number | null;
+  explainMode: boolean;
   status: string;
   errorMsg: string | null;
 
@@ -116,6 +117,7 @@ export interface StudioState {
   setCustomModelBaseUrl: (customModelBaseUrl: string) => void;
   setStatus: (status: string) => void;
   setErrorMsg: (errorMsg: string | null) => void;
+  setExplainMode: (enabled: boolean) => void;
   clearScoreErrorState: (errorMsg: string, status?: string) => void;
 
   setSolvedScore: (payload: SetSolvedScorePayload) => void;
@@ -269,6 +271,7 @@ const INITIAL_DATA = {
   selectedNoteUid: null as string | null,
   selectedSliceId: null as string | null,
   selectedMeasureIndex: null as number | null,
+  explainMode: false,
   status: "就绪",
   errorMsg: null as string | null,
 };
@@ -288,6 +291,7 @@ const createStudioStateCreator: StateCreator<StudioState> = (set, get) => ({
   setCustomModelBaseUrl: (customModelBaseUrl) => set({ customModelBaseUrl }),
   setStatus: (status) => set({ status }),
   setErrorMsg: (errorMsg) => set({ errorMsg }),
+  setExplainMode: (explainMode) => set({ explainMode }),
 
   clearScoreErrorState: (errorMsg, status = "Unsupported or invalid score") =>
     set({

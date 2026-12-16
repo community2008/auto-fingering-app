@@ -42,6 +42,9 @@ export interface FreeStudioHeaderProps {
   onChangeExportFormat: (format: ExportFormat) => void;
   onDownload: () => void;
   onOpenSettings: () => void;
+  explainMode: boolean;
+  onToggleExplain: () => void;
+  onOpenSymbolTable?: () => void;
 }
 
 export function FreeStudioHeader({
@@ -78,6 +81,9 @@ export function FreeStudioHeader({
   onChangeExportFormat,
   onDownload,
   onOpenSettings,
+  explainMode,
+  onToggleExplain,
+  onOpenSymbolTable,
 }: FreeStudioHeaderProps) {
   return (
     <header className="studio-header">
@@ -227,6 +233,34 @@ export function FreeStudioHeader({
             >
               <StudioIcon name="download" /><span className="hidden xl:inline">下载</span>
             </button>
+            <button
+              className="nav-action explain-toggle"
+              type="button"
+              aria-pressed={explainMode}
+              data-testid="explain-mode-toggle"
+              title={explainMode ? "退出解释模式" : "解释模式：点击谱面符号查看说明"}
+              aria-label="解释模式"
+              onClick={onToggleExplain}
+              style={
+                explainMode
+                  ? { background: "#eef2ff", color: "#4f46e5", boxShadow: "inset 0 0 0 1px #c7d2fe" }
+                  : undefined
+              }
+            >
+              <StudioIcon name="info" /><span className="explain-label">解释</span>
+            </button>
+            {onOpenSymbolTable && (
+              <button
+                className="nav-action symtable-toggle"
+                type="button"
+                data-testid="symbol-table-toggle"
+                title="符号表：乐谱符号介绍"
+                aria-label="符号表"
+                onClick={onOpenSymbolTable}
+              >
+                <StudioIcon name="music" /><span className="symtable-label">符号表</span>
+              </button>
+            )}
           </div>
           {children}
         </div>

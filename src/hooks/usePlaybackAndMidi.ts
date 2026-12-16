@@ -48,6 +48,11 @@ import {
 import { useGuidedSessionStore } from "../store/useGuidedSessionStore";
 import { useStudioStore } from "../store/useStudioStore";
 
+/** ~40 React commits/sec is smooth enough for hand posture and avoids
+ *  re-rendering the whole studio at the display's full refresh rate.
+ *  Audio scheduling and cursor/slice sync stay on the engine's own rAF loop. */
+const FRAME_EMIT_STEP_SCORE_SEC = 1 / 40;
+
 const PIANO_TIMBRE_STORAGE_KEY = "auto-fingering:piano-timbre";
 
 function readStoredPianoTimbre(): PianoTimbreId {
@@ -156,6 +161,11 @@ export function usePlaybackAndMidi({
   const [cursorTarget, setCursorTarget] = useState<CursorSyncTarget | null>(null);
   const [playbackFrame, setPlaybackFrame] = useState<PlaybackFrame | null>(null);
   const playbackFrameRef = useRef<PlaybackFrame | null>(null);
+  // The engine emits a frame on every rAF tick. Re-rendering the whole studio
+  // (88-key SVG, score viewer, transport) at display refresh rate is the main
+  // source of playback jank on Android WebView. Keep the imperative ref exact,
+  // but only commit React state when the score position advances meaningfully.
+  const emittedFrameRef = useRef<PlaybackFrame | null>(null);
   const [abPickStep, setAbPickStep] = useState<AbPickStep>("idle");
   const [abPickStartMeasure, setAbPickStartMeasure] = useState<number | null>(null);
 
@@ -243,7 +253,18 @@ export function usePlaybackAndMidi({
       },
       onCursorSync: setCursorTarget,
       onFrame: (frame) => {
+        // Imperative consumers (e.g. handlers reading playbackFrameRef) always
+        // see the exact latest position; this ref update costs nothing.
         playbackFrameRef.current = frame;
+        const last = emittedFrameRef.current;
+        const force =
+          frame === null ||
+          !last ||
+          frame.state !== last.state ||
+          frame.scoreSec < last.scoreSec || // seek or AB-loop restart
+          Math.abs(frame.scoreSec - last.scoreSec) >= FRAME_EMIT_STEP_SCORE_SEC;
+        if (!force) return;
+        emittedFrameRef.current = frame;
         setPlaybackFrame(frame);
       },
       onMetronomeBeat: (beat) => {

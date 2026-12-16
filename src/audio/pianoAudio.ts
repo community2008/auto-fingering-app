@@ -127,6 +127,25 @@ export interface PianoAudioDeps {
 const LIGHTWEIGHT_PIANO_NOTES = [24, 36, 48, 60, 72, 84, 96];
 export const SAMPLE_LOAD_TIMEOUT_MS = 20_000;
 
+/**
+ * Local bundled Splendid Grand samples. When present (native APK / offline
+ * build) the piano loads entirely from the app bundle so audio quality does
+ * not depend on reaching the GitHub Pages CDN — which is slow or blocked on
+ * many Android networks. The same URL works on the static web build as long as
+ * the `public/samples` folder is published with the site.
+ */
+export const LOCAL_SAMPLE_BASE_URL = "samples/splendid-grand";
+
+/** Whether to prefer local bundled samples. Can be overridden via env in builds. */
+export function localSamplesEnabled(): boolean {
+  if (typeof import.meta !== "undefined") {
+    const flag = (import.meta as unknown as { env?: Record<string, string> }).env
+      ?.VITE_LOCAL_PIANO_SAMPLES;
+    if (flag === "0" || flag === "false") return false;
+  }
+  return true;
+}
+
 function midiToFrequency(midi: number): number {
   return 440 * Math.pow(2, (midi - 69) / 12);
 }
@@ -263,13 +282,22 @@ export async function defaultLoadSmplrPiano(
   ctx: AudioContext,
   timbre: PianoTimbreId = DEFAULT_PIANO_TIMBRE
 ): Promise<SmplrPianoLike> {
-  if (typeof navigator !== "undefined" && navigator.onLine === false) {
+  const preset = getPianoTimbrePreset(timbre);
+  const usesLocalSamples = preset.source === "splendid-grand" && localSamplesEnabled();
+  // Local bundled samples work offline; only require a connection when the
+  // selected timbre must be fetched from the CDN.
+  if (!usesLocalSamples && typeof navigator !== "undefined" && navigator.onLine === false) {
     throw new Error("Browser is offline.");
   }
 
-  const preset = getPianoTimbrePreset(timbre);
   const storage = await getSmplrStorage();
   let piano: SmplrPianoLike;
+  // Resolve the local sample base against the document so it works both on a
+  // static site sub-path and inside the Capacitor WebView (https://localhost/).
+  const localBase =
+    typeof document !== "undefined"
+      ? new URL(LOCAL_SAMPLE_BASE_URL, document.baseURI).toString().replace(/\/$/, "")
+      : LOCAL_SAMPLE_BASE_URL;
 
   if (preset.source === "soundfont") {
     const { Soundfont } = await import("smplr");
@@ -286,7 +314,11 @@ export async function defaultLoadSmplrPiano(
     });
   } else {
     const { SplendidGrandPiano } = await import("smplr");
+    // Prefer the bundled local samples for reliable, offline, high-quality
+    // audio (especially on Android where the CDN is often unreachable).
+    // Fall back to smplr's CDN base only when local samples are disabled.
     piano = new SplendidGrandPiano(ctx, {
+      baseUrl: localSamplesEnabled() ? localBase : undefined,
       notesToLoad: {
         notes: LIGHTWEIGHT_PIANO_NOTES,
         fallback: "nearest",

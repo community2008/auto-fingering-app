@@ -1,3 +1,30 @@
+MusicXML Piano Auto-Fingering — Android / warm-paper derivative
+Copyright 2026 community2008 (modifications and additions)
+Copyright 2026 sunstrikes (upstream portions)
+
+This repository is a fork and derivative work based on MusicXML Piano Auto-Fingering:
+  https://github.com/sunstrikes/auto-fingering
+  Copyright 2026 sunstrikes
+  Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+All modifications and additions by community2008, and the combined derivative
+work as a whole, are licensed under the Apache License, Version 2.0 as well,
+continuing the upstream license.
+
+Required Notice: Copyright 2026 community2008 (modifications);
+Copyright 2026 sunstrikes (upstream portions, licensed under Apache-2.0).
+
+See UPSTREAM.md for full provenance and license scope.
+
+AI assistance disclosure
+
+Parts of the code, documentation, UI copy and helper scripts in this
+repository were created with AI participation (drafted or revised with
+AI assistance). All content was reviewed, edited and is maintained by
+community2008, who is responsible for the final result.
+
+---
+
 MusicXML Piano Auto-Fingering
 Copyright 2026 sunstrikes
 
@@ -104,3 +131,27 @@ corpus incorporates public note-level and fingered editions from:
    restricted to nonprofit/academic research use. Only trained PyTorch ensemble weights
    and `manifest.json` are hosted in `strike333/auto-fingering-v2`; no raw score
    files, PIG data files, audio, or video are bundled or redistributed.
+
+
+---
+
+Additional third-party sources in this derivative
+
+1. Explain-mode symbol cards and help texts
+   Files: src/content/cishoonSymbols.ts (68 symbol cards),
+          src/content/cishoonHelp.ts
+   Source: https://piano.cishoon.top/ ("此瞬练琴")
+   Crawled: 2026-12-16, via scripts/crawl-cishoon-symbols.mjs
+   Copyright belongs to the original site and its authors. These texts are
+   quoted solely as reference for offline study and musical explanation and
+   are NOT covered by this project's license. Rights holders may open an
+   issue to request removal.
+
+2. Splendid Grand Piano samples
+   Files: public/samples/splendid-grand/*.ogg (226 samples)
+   Source: https://github.com/sfzinstruments/SplendidGrandPiano
+           https://smpldsnds.github.io/sfzinstruments-splendid-grand-piano/
+   Original samples by AKAI, released into the public domain in the early
+   2000s; SFZ conversion by kinwie. Downloaded and converted to OGG for this
+   app by scripts/download-samples.mjs. Sample mapping uses smplr (MIT):
+   https://github.com/danigb/smplr

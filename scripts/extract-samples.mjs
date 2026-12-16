@@ -1,0 +1,10 @@
+import fs from 'node:fs';
+const src = fs.readFileSync('node_modules/smplr/dist/index.mjs','utf8');
+const anchor = src.indexOf('sfzinstruments-splendid-grand-piano/samples');
+const start = src.indexOf('var LAYERS = [', anchor);
+const end = src.indexOf('\nvar ', start + 20);
+const region = src.slice(start, end === -1 ? start+30000 : end);
+const names = [...region.matchAll(/\[\s*\d+\s*,\s*"([^"]+)"\s*\]/g)].map(m=>m[1]);
+const uniq = [...new Set(names)];
+fs.writeFileSync('scripts/sample-names.json', JSON.stringify(uniq, null, 0));
+console.log('unique sample names:', uniq.length);

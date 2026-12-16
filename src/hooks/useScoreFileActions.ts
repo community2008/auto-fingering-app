@@ -1,4 +1,5 @@
-import { useEffect, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
+import { Capacitor } from "@capacitor/core";
 import type { PlaybackEngine } from "../audio/playbackEngine";
 import type { MxlContainer } from "../musicxml/mxl";
 import type { ExampleScore } from "../musicxml/exampleScores";
@@ -6,6 +7,37 @@ import { exportScoreOutput, loadScoreInput, type ExportFormat, type LoadedScoreS
 import { useGuidedSessionStore } from "../store/useGuidedSessionStore";
 import { useStudioStore } from "../store/useStudioStore";
 import { SolverCancelledError, type SolverClient } from "../workers/solverClient";
+
+/**
+ * Content-based score detection.
+ *
+ * Android's file picker (Capacitor WebChromeClient) resolves the `accept`
+ * extensions through MimeTypeMap, which has no mapping for "musicxml"/"mxl",
+ * and content providers frequently return display names without extensions.
+ * So the extension alone is not a reliable gate — sniff the bytes instead.
+ */
+function looksLikeScoreFile(bytes: Uint8Array): boolean {
+  if (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b &&
+      (bytes[2] === 0x03 || bytes[2] === 0x05 || bytes[2] === 0x07)) {
+    return true; // zip container (.mxl)
+  }
+  const head = new TextDecoder("utf-8")
+    .decode(bytes.subarray(0, 1024))
+    .replace(/^\uFEFF/, "")
+    .trimStart();
+  return (
+    head.startsWith("<?xml") ||
+    head.startsWith("<score-partwise") ||
+    head.startsWith("<score-timewise") ||
+    head.includes("<score-partwise")
+  );
+}
+
+/** Read a File as bytes, tolerating test doubles / jsdom that only expose text(). */
+async function fileBytes(file: File): Promise<ArrayBuffer> {
+  if (typeof file.arrayBuffer === "function") return file.arrayBuffer();
+  return new TextEncoder().encode(await file.text()).buffer as ArrayBuffer;
+}
 
 export interface UseScoreFileActionsOptions {
   solverClientRef: React.RefObject<SolverClient | null>;
@@ -31,15 +63,27 @@ export function useScoreFileActions({
   mxlContainer,
 }: UseScoreFileActionsOptions) {
   const [library, setLibrary] = useState<string[]>([]);
+  // Static hosting / native shells have no `/api/scores` backend. Remember the
+  // first failed probe so uploads never keep sending doomed PUT requests.
+  const libraryApiUnavailableRef = useRef(Capacitor.isNativePlatform());
+  const canUseLibraryApi = () => !libraryApiUnavailableRef.current;
 
   const refreshLibrary = async () => {
+    if (!canUseLibraryApi()) return;
     try {
       const res = await fetch("/api/scores");
-      if (!res.ok) return;
+      if (!res.ok) {
+        libraryApiUnavailableRef.current = true;
+        return;
+      }
       const items = (await res.json()) as { name: string }[];
+      if (!Array.isArray(items)) {
+        libraryApiUnavailableRef.current = true;
+        return;
+      }
       setLibrary(items.map((i) => i.name));
     } catch {
-      /* library API unavailable (e.g. static hosting/tests) */
+      libraryApiUnavailableRef.current = true;
     }
   };
 
@@ -47,10 +91,10 @@ export function useScoreFileActions({
     void refreshLibrary();
   }, []);
 
-  const loadFile = async (file: File, saveToLibrary: boolean) => {
+  const loadFile = async (file: File, saveToLibrary: boolean, preloadedBytes?: ArrayBuffer) => {
     if (!solverClientRef.current) return;
     const generation = beginScoreOpen();
-    if (saveToLibrary) {
+    if (saveToLibrary && canUseLibraryApi()) {
       void fetch(`/api/scores/${encodeURIComponent(file.name)}`, { method: "PUT", body: file })
         .then(() => refreshLibrary())
         .catch(() => undefined);
@@ -63,11 +107,14 @@ export function useScoreFileActions({
     store.setStatus("正在解析 MusicXML...");
 
     try {
-      const isMxl = file.name.toLowerCase().endsWith(".mxl");
-      const session = isMxl
-        ? await loadScoreInput({ fileName: file.name, bytes: await file.arrayBuffer() })
-        : await loadScoreInput({ fileName: file.name, text: await file.text() });
-
+      // Always hand over the raw bytes: loadScoreInput detects .mxl (zip)
+      // by its magic bytes, so Android content:// URIs whose display name has
+      // no usable extension still import correctly.
+      const bytes = preloadedBytes ?? await fileBytes(file);
+      if (!looksLikeScoreFile(new Uint8Array(bytes))) {
+        throw new Error("无法识别的乐谱文件，请选择 .musicxml、.xml 或 .mxl 格式的乐谱。");
+      }
+      const session = await loadScoreInput({ fileName: file.name, bytes });
       await openScoreSession(session, file.name, generation);
     } catch (err) {
       if (err instanceof SolverCancelledError || !isCurrent(generation)) {
@@ -89,12 +136,18 @@ export function useScoreFileActions({
     }
   };
 
-  const handleUpload = (file: File) => {
-    if (!/\.(musicxml|xml|mxl)$/i.test(file.name)) {
-      useStudioStore.getState().setErrorMsg("请选择 .musicxml、.xml 或 .mxl 格式的乐谱。");
+  const handleUpload = async (file: File) => {
+    // Android's picker may hand over a display name with no usable extension
+    // (e.g. "1234") or a generic MIME type, so the extension cannot gate the
+    // import. Sniff the content up front: invalid files get a friendly error
+    // without ever reaching the library PUT, valid MusicXML imports regardless
+    // of its name or declared MIME type.
+    const bytes = await fileBytes(file);
+    if (!looksLikeScoreFile(new Uint8Array(bytes))) {
+      useStudioStore.getState().setErrorMsg("无法识别的乐谱文件，请选择 .musicxml、.xml 或 .mxl 格式的乐谱。");
       return;
     }
-    return loadFile(file, true);
+    return loadFile(file, true, bytes);
   };
 
   const handleExample = ({ title, xml }: ExampleScore) => {

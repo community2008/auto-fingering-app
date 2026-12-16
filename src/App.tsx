@@ -1,3 +1,4 @@
+import { Capacitor } from "@capacitor/core";
 import { useResumePractice } from "./hooks/useResumePractice";
 import { warningsInPracticeRange } from "./components/warningUtils";
 import { ResumePracticeCard } from "./components/ResumePracticeCard";
@@ -42,6 +43,11 @@ import { MicroRestVeil } from "./components/MicroRestVeil";
 import { PracticeBackupPanel, ScoreOpenChoice } from "./components/PracticeBackupPanel";
 import type { MeasureGeometry } from "./components/MarginRiskGutter";
 import { NoteAnchorPopover, type PopoverAnchorRect } from "./components/NoteAnchorPopover";
+import { NoteExplainPopover } from "./components/NoteExplainPopover";
+import { SymbolTableDialog } from "./components/SymbolTableDialog";
+import { buildNoteExplain } from "./explain/noteExplain";
+import { useAndroidBack } from "./hooks/useAndroidBack";
+import { useExamplePlayer } from "./hooks/useExamplePlayer";
 import { UnifiedPiano88 } from "./components/UnifiedPiano88";
 import { SimulatedMidiDebugBar } from "./components/SimulatedMidiDebugBar";
 import {
@@ -94,7 +100,9 @@ export default function App({
 }: AppProps) {
   const nowMs = useCallback(() => clockDeps?.nowMs?.() ?? Date.now(), [clockDeps]);
 
-  const [layoutMode, setLayoutMode] = useState<ScoreLayoutMode>("page");
+  // Normal multi-system engraving (page layout); the score viewport shows one
+  // system row at a time and playback advances it when a row finishes.
+  const layoutMode: ScoreLayoutMode = "page";
   const [measureGeometry, setMeasureGeometry] = useState<MeasureGeometry[]>([]);
   const [popoverOpen, setPopoverOpen] = useState<boolean>(false);
   const [popoverAnchorRect, setPopoverAnchorRect] = useState<PopoverAnchorRect | null>(null);
@@ -106,6 +114,7 @@ export default function App({
   const [studyOpen, setStudyOpen] = useState(false);
   const [reading, setReading] = useState<ReadingMode>("normal");
   const [backupOpen, setBackupOpen] = useState<boolean>(false);
+  const [symbolTableOpen, setSymbolTableOpen] = useState<boolean>(false);
   const [showStatusBar, setShowStatusBar] = useState<boolean>(true);
   const [showPianoOverhead, setShowPianoOverhead] = useState<boolean>(false);
   const [showFullPalm, setShowFullPalm] = useState(true);
@@ -133,6 +142,8 @@ export default function App({
   const selectedNoteUid = useStudioStore((s) => s.selectedNoteUid);
   const selectedSliceId = useStudioStore((s) => s.selectedSliceId);
   const selectedMeasureIndex = useStudioStore((s) => s.selectedMeasureIndex);
+  const explainMode = useStudioStore((s) => s.explainMode);
+  const setExplainMode = useStudioStore((s) => s.setExplainMode);
   const status = useStudioStore((s) => s.status);
   const errorMsg = useStudioStore((s) => s.errorMsg);
 
@@ -172,6 +183,12 @@ export default function App({
     nowMs,
     closePopover,
   });
+
+  // Short "对比听一听" previews inside the embedded symbol cards.
+  const examplePlayer = useExamplePlayer(() => playback.audioEngineRef.current);
+  useEffect(() => {
+    if ((!explainMode || !popoverOpen) && !symbolTableOpen) examplePlayer.stop(true);
+  }, [explainMode, popoverOpen, symbolTableOpen, examplePlayer.stop]);
 
   const scoreCtrl = useStudioScoreController({
     solverClientFactory,
@@ -256,6 +273,23 @@ export default function App({
     const selected = useStudioStore.getState().selectedMeasureIndex;
     if (selected !== null) resume.arm(selected, waiting.practiceSteps, waiting.effectivePracticeMode, playback.playbackSpeed, noteUid);
   };
+  const toggleExplainMode = useCallback(() => {
+    setExplainMode(!explainMode);
+    setPopoverOpen(false);
+  }, [explainMode, setExplainMode]);
+  const noteExplain = useMemo(() => {
+    if (!explainMode || !scoreCtrl.selectedNote) return null;
+    return buildNoteExplain({
+      note: scoreCtrl.selectedNote,
+      scoreDoc,
+      fingerByNoteUid,
+      solveResult,
+      anchors,
+      removedRawAnchorUids,
+      repairedAnchorUids: solveResult?.repairedAnchorUids ?? [],
+      ignoreExistingFingerings,
+    });
+  }, [explainMode, scoreCtrl.selectedNote, scoreDoc, fingerByNoteUid, solveResult, anchors, removedRawAnchorUids, ignoreExistingFingerings]);
   const suggestedStart = useMemo(
     () => resumeTarget(resume.state, waiting.effectivePracticeMode, playback.playbackSpeed, scoreDoc?.measureCount ?? 0, resume.measureBpms, resume.evidence),
     [resume.state, resume.evidence, resume.measureBpms, waiting.effectivePracticeMode, playback.playbackSpeed, scoreDoc?.measureCount],
@@ -523,14 +557,32 @@ export default function App({
   const readingOnly = reading !== "normal" && scoreDoc !== null && guided.studioMode === "free";
   const hideFingers = readingOnly && reading === "unmarked";
   const closeAllModals = () => {
-    if (readingOnly && !popoverOpen && !settingsOpen && !studyOpen && !backupOpen) setReading("normal");
+    if (readingOnly && !popoverOpen && !settingsOpen && !studyOpen && !backupOpen && !symbolTableOpen) setReading("normal");
     setPopoverOpen(false);
     setDiffDropdownOpen(false);
     scoreCtrl.setRepairPanelOpen(false);
     waiting.setPracticeReportOpen(false);
     setSettingsOpen(false);
     setStudyOpen(false);
+    setSymbolTableOpen(false);
   };
+
+  // Android hardware back: dismiss the top-most layer instead of exiting.
+  const backOverlayOpen =
+    popoverOpen || settingsOpen || studyOpen || backupOpen || symbolTableOpen ||
+    diffDropdownOpen || scoreCtrl.repairPanelOpen || waiting.practiceReportOpen;
+  useAndroidBack({
+    hasScore: scoreDoc !== null,
+    hasOverlay: backOverlayOpen,
+    readingOnly,
+    dismissOverlay: closeAllModals,
+    exitReading: () => setReading("normal"),
+    goHome: () => {
+      closeAllModals();
+      useStudioStore.getState().reset();
+      setReading("normal");
+    },
+  });
 
   const showStepGuide = guided.studioMode === "free" &&
     (waiting.waitingModeEnabled || playback.playbackState !== "playing");
@@ -561,6 +613,29 @@ export default function App({
 
   const canUndo = history.past.length > 0;
   const canRedo = history.future.length > 0;
+
+  // Stable references so memoized/effect-driven children are not fed a new
+  // object or callback on every playback frame.
+  const abLoopRange = useMemo(
+    () =>
+      playback.abLoop.enabled
+        ? {
+            startMeasureIndex: playback.abLoop.startMeasureIndex,
+            endMeasureIndex: playback.abLoop.endMeasureIndex,
+          }
+        : null,
+    [
+      playback.abLoop.enabled,
+      playback.abLoop.startMeasureIndex,
+      playback.abLoop.endMeasureIndex,
+    ],
+  );
+  const handleReadingModeChange = useCallback((mode: ReadingMode) => {
+    setPopoverOpen(false);
+    setReading(mode);
+  }, []);
+  const openSymbolTable = useCallback(() => setSymbolTableOpen(true), []);
+  const closeExplainPopover = useCallback(() => setPopoverOpen(false), []);
 
   const practiceGuide = showStepGuide && solveResult && (
     <PracticeStepGuide
@@ -640,7 +715,15 @@ export default function App({
       <input
         type="file"
         ref={fileInput}
-        accept=".musicxml,.xml,.mxl"
+        accept={
+          Capacitor.isNativePlatform()
+            ? // Android's WebChromeClient resolves accept entries through
+              // MimeTypeMap, which has no mapping for "musicxml"/"mxl".
+              // Explicit MIME types + a */* fallback keep every score file
+              // selectable in the native file picker.
+              "application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml,application/xml,text/xml,application/octet-stream,.musicxml,.xml,.mxl,*/*"
+            : ".musicxml,.xml,.mxl"
+        }
         className="hidden"
         onChange={fileActions.handleFileChange}
       />
@@ -716,6 +799,9 @@ export default function App({
           onChangeExportFormat={(fmt) => useStudioStore.getState().setExportFormat(fmt)}
           onDownload={() => void fileActions.handleDownload()}
           onOpenSettings={() => setSettingsOpen(true)}
+          explainMode={explainMode}
+          onToggleExplain={toggleExplainMode}
+          onOpenSymbolTable={() => setSymbolTableOpen(true)}
         >
           {!scoreDoc && transport}
         </FreeStudioHeader>
@@ -921,19 +1007,10 @@ export default function App({
             cursorTarget={playback.cursorTarget}
             playbackFrame={playback.playbackFrame}
             layoutMode={layoutMode}
+            singleSystemView
             readingMode={readingOnly ? reading : "normal"}
-            onReadingModeChange={guided.studioMode === "free" ? mode => {
-              setPopoverOpen(false);
-              setReading(mode);
-            } : undefined}
-            abLoopRange={
-              playback.abLoop.enabled
-                ? {
-                    startMeasureIndex: playback.abLoop.startMeasureIndex,
-                    endMeasureIndex: playback.abLoop.endMeasureIndex,
-                  }
-                : null
-            }
+            onReadingModeChange={guided.studioMode === "free" ? handleReadingModeChange : undefined}
+            abLoopRange={abLoopRange}
             abPickStep={playback.abPickStep}
             spotlightChunk={guided.spotlightChunk}
             fadingScaffolding={guided.fadingScaffoldingVisual}
@@ -955,7 +1032,6 @@ export default function App({
             blindPeeking={guided.blindPeeking}
             blindProbeLabel={guided.blindProbeLabel}
             onTriggerBlindPeek={guided.triggerBlindPeek}
-            onLayoutModeChange={setLayoutMode}
             onSelectMeasure={selectPracticeMeasure}
             onSelectNote={selectPracticeNote}
             onPickAbMeasure={playback.handlePickAbMeasure}
@@ -972,7 +1048,32 @@ export default function App({
             rendererFactory={scoreRendererFactory}
           />
 
-          {popoverOpen && scoreCtrl.selectedNote && (
+          {popoverOpen && scoreCtrl.selectedNote && explainMode && (
+            <NoteExplainPopover
+              explain={noteExplain}
+              anchorRect={popoverAnchorRect}
+              onClose={closeExplainPopover}
+              onPlayExample={examplePlayer.play}
+              playingExample={examplePlayer.playingKey}
+              onOpenSymbolTable={openSymbolTable}
+            />
+          )}
+
+          {explainMode && scoreDoc && (
+            <div className="explain-hint" data-testid="explain-hint">
+              <span className="explain-hint-text">解释模式：点击谱面上的符号查看说明</span>
+              <button
+                type="button"
+                className="explain-table-btn"
+                onClick={openSymbolTable}
+              >
+                <StudioIcon name="info" size={14} />
+                <span>符号表</span>
+              </button>
+            </div>
+          )}
+
+          {popoverOpen && scoreCtrl.selectedNote && !explainMode && (
             <NoteAnchorPopover
               note={scoreCtrl.selectedNote}
               fingerByNoteUid={fingerByNoteUid}
@@ -1131,6 +1232,13 @@ export default function App({
         <TechniqueStudyDialog
           onClose={() => setStudyOpen(false)}
           onOpen={fileActions.handleExample}
+        />
+      )}
+      {symbolTableOpen && (
+        <SymbolTableDialog
+          onClose={() => setSymbolTableOpen(false)}
+          onPlayExample={examplePlayer.play}
+          playingExample={examplePlayer.playingKey}
         />
       )}
       <PracticeSettingsModal
