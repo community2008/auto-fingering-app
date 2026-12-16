@@ -17,7 +17,7 @@
 ## 本衍生版的主要改动
 
 适配状态栏与系统返回键返回上一页；窄屏按 768px 设计宽度缩放。
-- **单行乐谱视口**：保持多行分页排版，但乐谱卡片一次只显示当前谱行，并按小节墨迹范围完整显示指法数字；播放时自动切换到当前小节所在谱行，暂停时可用 `‹ n/N ›`、滚轮或上下滑动换行。
+- **单行乐谱视口**：保持多行分页排版，但乐谱卡片一次只显示当前谱行，并按小节墨迹范围完整显示指法数字；播放时自动切换到当前小节所在谱行，暂停时可上下滑动换行。
 - **小节按钮对齐**：小节按钮条仅显示当前谱行的小节，并与实际小节坐标对齐。
 - **暖色乐谱纸面**：乐谱背景改为暖色羊皮纸色（`#f8f1e3`），其余界面配色保持上游原样。
 - **解释模式**：从https://piano.cishoon.top该网站复制 68 张乐理符号卡片与使用帮助，并提供选段试听。
@@ -61,7 +61,7 @@ npm run preview
 
 ## 来源与致谢
 
-- **上游项目**：[sunstrikes/auto-fingering](https://github.com/sunstrikes/auto-fingering)，Copyright 2026 sunstrikes，Apache License 2.0。
+- **上游项目**：[sunstrikes/auto-fingering](https://github.com/sunstrikes/auto-fingering) Apache License 2.0。
 - **解释模式符号卡片与帮助文本**：引用自「此瞬练琴」<https://piano.cishoon.top/>，版权归原站及原作者所有，仅为离线学习与解释引用，**不在本项目许可范围内**；权利人如有异议可通过 Issue 联系删除或替换。
 - **Splendid Grand 钢琴采样**：源自 [sfzinstruments/SplendidGrandPiano](https://github.com/sfzinstruments/SplendidGrandPiano)（采样由 AKAI 以公有领域发布，kinwie 转换）。
 - **指法模型训练语料**：Mutopia（CC0-1.0）、RANOTE（CC BY 4.0）、PDMX v9（CC BY 4.0）等；可选 Lumikey 先验模型的说明与开关见 [`NOTICE`](NOTICE)。
