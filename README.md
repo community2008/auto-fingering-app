@@ -2,9 +2,9 @@
 
  Android 设备上读入 MusicXML / MXL 乐谱，推导双手指法，逐步练习，并把确认过的指法无损导出回乐谱。
 
-本项目是 [MusicXML 钢琴自动指法（sunstrikes/auto-fingering）](https://github.com/sunstrikes/auto-fingering) GitHub Fork，，在上游基础上增加了 Android 分发。本项目并非上游官方仓库，也不代表上游作者认可或维护本项目。
+本项目是 [MusicXML 钢琴自动指法（sunstrikes/auto-fingering）](https://github.com/sunstrikes/auto-fingering) GitHub Fork，在上游基础上增加了 Android 分发。本项目并非上游官方仓库，也不代表上游作者认可或维护本项目。
 
-**许可**：Apache License 2.0，全文见 [`LICENSE`](LICENSE)。
+许可：Apache License 2.0，全文见 [`LICENSE`](LICENSE)。
 
 ![首页](docs/screenshots/app-home.png)
 
@@ -14,7 +14,7 @@
 | --- | --- |
 | ![练习界面](docs/screenshots/app-workspace.png) | ![解释模式](docs/screenshots/app-explain.png) |
 
-## 本衍生版的主要改动
+## 主要改动
 
 适配状态栏与系统返回键返回上一页；窄屏按 768px 设计宽度缩放。
 - **单行乐谱视口**：保持多行分页排版，但乐谱卡片一次只显示当前谱行，并按小节墨迹范围完整显示指法数字；播放时自动切换到当前小节所在谱行，暂停时可上下滑动换行。
