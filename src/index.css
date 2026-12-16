@@ -22,15 +22,16 @@
   }
 
   body {
-    min-width: 768px;
+    min-width: 0;
+    width: 100%;
+    min-height: 100%;
     background: #f6f8f7;
     color: #1c3134;
     -webkit-font-smoothing: antialiased;
     accent-color: var(--color-teal-700);
   }
 
-  :where(button, select):enabled { cursor: pointer; }
-  :where(button, select, input, a):focus-visible {
+  :where(button, select):enabled { cursor: pointer; }  :where(button, select, input, a):focus-visible {
     outline: 2px solid var(--color-teal-600);
     outline-offset: 2px;
   }
@@ -38,4 +39,9 @@
   @media (prefers-reduced-motion: no-preference) {
     button, select { transition: background-color 150ms, border-color 150ms, color 150ms, box-shadow 150ms; }
   }
+}
+
+/* Proportional phone scaling: uiScale.ts sets --ui-scale from the viewport. */
+#root {
+  zoom: var(--ui-scale, 1);
 }

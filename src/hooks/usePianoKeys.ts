@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useRef, useState, type SVGProps } from "react";
+import { useCallback, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type SVGProps } from "react";
 
 interface Callbacks {
   onVirtualNoteOn?: (midi: number, velocity: number) => void;
@@ -23,6 +23,21 @@ export function usePianoKeys(callbacks: Callbacks) {
   // Handlers are reused per pitch instead of allocating 88 × 8 closures on
   // every render (the piano re-renders continuously during playback).
   const handlerCache = useRef(new Map<number, SVGProps<SVGGElement>>());
+  // Touch input dispatches Pointer Events first and then compatibility mouse
+  // events after the finger lifts. Remember the touch so those emulated mouse
+  // events do not trigger a second attack on the same key.
+  const lastTouchAt = useRef(-Infinity);
+  const noteTouch = (event: { pointerType?: string }) => {
+    if (event.pointerType === "touch") lastTouchAt.current = Date.now();
+  };
+  const isEmulatedMouse = (event: ReactMouseEvent) => {
+    const caps = (
+      event.nativeEvent as MouseEvent & {
+        sourceCapabilities?: { firesTouchEvents?: boolean };
+      }
+    ).sourceCapabilities;
+    return Boolean(caps?.firesTouchEvents) || Date.now() - lastTouchAt.current < 800;
+  };
 
   const release = useCallback((id: number | string) => {
     const map = held.current;
@@ -76,13 +91,14 @@ export function usePianoKeys(callbacks: Callbacks) {
         onPointerDown(event) {
           if (event.pointerType === "mouse") return;
           event.preventDefault();
+          noteTouch(event);
           event.currentTarget.setPointerCapture?.(event.pointerId);
           press(event.pointerId, midi);
         },
-        onPointerUp: event => release(event.pointerId),
-        onPointerCancel: event => release(event.pointerId),
-        onLostPointerCapture: event => release(event.pointerId),
-        onMouseDown: event => { if (event.button === 0) press(`mouse-${midi}`, midi); },
+        onPointerUp: event => { noteTouch(event); release(event.pointerId); },
+        onPointerCancel: event => { noteTouch(event); release(event.pointerId); },
+        onLostPointerCapture: event => { noteTouch(event); release(event.pointerId); },
+        onMouseDown: event => { if (event.button === 0 && !isEmulatedMouse(event)) press(`mouse-${midi}`, midi); },
         onMouseUp: () => release(`mouse-${midi}`),
         onMouseLeave: () => release(`mouse-${midi}`),
         onClick(event) {

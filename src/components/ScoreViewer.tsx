@@ -2191,7 +2191,7 @@ export function ScoreViewer({
     >
       <div
         data-testid="score-viewer-header"
-        className="mb-1 flex shrink-0 items-center justify-between gap-1.5 border-b border-slate-100 pb-1 text-xs"
+        className="mb-1 flex shrink-0 flex-wrap items-center justify-between gap-x-1.5 gap-y-1 border-b border-slate-100 pb-1 text-xs"
       >
         <div className="flex items-center gap-2 text-slate-600">
           <span className="score-heading shrink-0 whitespace-nowrap font-semibold text-slate-800">乐谱画布</span>
@@ -2230,7 +2230,7 @@ export function ScoreViewer({
           </span>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-1.5">
           {manualScrollPaused && playbackFrame?.state === "playing" && (
             <button
               type="button"

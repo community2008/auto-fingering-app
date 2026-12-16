@@ -9,29 +9,6 @@
     <meta name="theme-color" content="#f6f8f7" />
     <link rel="icon" type="image/svg+xml" href="/piano.svg" />
     <title>MusicXML 钢琴自动指法</title>
-    <script>
-      // The studio UI is designed around a 768px-wide canvas (88-key piano,
-      // sheet music). On narrow phones, pin the layout viewport to 768px so the
-      // WebView scales the whole page down to the device width — the page stays
-      // fully visible without horizontal overflow and keeps its proportions.
-      // With width=768 the browser computes the correct initial-scale itself.
-      (function () {
-        var DESIGN_WIDTH = 768;
-        var cssW =
-          (window.screen && window.screen.width) ||
-          window.innerWidth ||
-          DESIGN_WIDTH;
-        if (cssW > 0 && cssW < DESIGN_WIDTH) {
-          var meta = document.querySelector('meta[name="viewport"]');
-          if (meta) {
-            meta.setAttribute(
-              "content",
-              "width=" + DESIGN_WIDTH + ", viewport-fit=cover"
-            );
-          }
-        }
-      })();
-    </script>
   </head>
   <body>
     <div id="root"></div>

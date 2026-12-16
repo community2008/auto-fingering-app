@@ -169,6 +169,14 @@ export default function App({
     };
   }, []);
 
+  // Opening a score from a scrolled welcome page must not leave the workspace shifted.
+  useEffect(() => {
+    if (!scoreDoc) return;
+    const scroller = document.scrollingElement as HTMLElement | null;
+    if (scroller && scroller.scrollTop) scroller.scrollTop = 0;
+    if (document.body.scrollTop) document.body.scrollTop = 0;
+  }, [scoreDoc]);
+
   useEffect(() => {
     if (lastDiff.length === 0) {
       setDiffDropdownOpen(false);
