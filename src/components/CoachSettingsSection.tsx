@@ -154,7 +154,7 @@ export function CoachSettingsSection({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <label htmlFor="coach-apikey-input" className="font-medium text-slate-900">
-              API Key（仅存浏览器会话，绝不进备份）
+              API Key（仅存当前会话，绝不进备份）
             </label>
             {apiKey && (
               <button
@@ -192,7 +192,7 @@ export function CoachSettingsSection({
               className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-teal-600"
             />
             <span className="text-[11px] text-slate-600">
-              <strong className="text-slate-800">在本设备记住密钥（localStorage）</strong>：默认仅存于当前标签页（sessionStorage，关标签即销毁）。{SHARED_DEVICE_SECRET_WARNING}
+              <strong className="text-slate-800">在本设备记住密钥</strong>：默认仅在本次使用期间有效，关闭应用或页面后清除。{SHARED_DEVICE_SECRET_WARNING}
             </span>
           </label>
         </div>
@@ -258,7 +258,7 @@ export function CoachSettingsSection({
           }
           className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-800"
         >
-          <option value="on-demand">仅手动按需触发（点击按钮或按 G 键，默认推荐）</option>
+          <option value="on-demand">仅手动按需触发（点击按钮，默认推荐）</option>
           <option value="every-3-bouts">每满 3 个连贯回合自动汇总 1 次</option>
           <option value="end-of-session">仅会话总结时自动汇总 1 次</option>
         </select>

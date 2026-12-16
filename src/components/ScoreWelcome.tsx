@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { exampleScores, type ExampleScore } from "../musicxml/exampleScores";
 import { StudioIcon } from "./StudioIcon";
+import { isNativeApp } from "../platform";
 
 interface Props {
   optionsId: string;
@@ -58,6 +59,7 @@ function ScoreCover({ index }: { index: number }) {
 
 export function ScoreWelcome({ optionsId, status, error, onBrowse, onUpload, onExample, onOpenStudy }: Props) {
   const [dragging, setDragging] = useState(false);
+  const nativeApp = isNativeApp();
   const busy = status.startsWith("正在");
 
   return (
@@ -88,9 +90,9 @@ export function ScoreWelcome({ optionsId, status, error, onBrowse, onUpload, onE
           <p>自动标注双手指法，跟随乐谱与琴键逐拍练习。</p>
           <div className="import-actions">
             <button className="upload-score" type="button" onClick={onBrowse}>
-              <StudioIcon name="upload" size={19} /> 上传乐谱
+              <StudioIcon name="upload" size={19} /> 导入乐谱
             </button>
-            <span className="drag-hint">或拖放文件到这里</span>
+            {!nativeApp && <span className="drag-hint">或拖放文件到这里</span>}
           </div>
           <div className="import-hints">
             <span>支持 .musicxml、.xml、.mxl</span>
@@ -99,7 +101,7 @@ export function ScoreWelcome({ optionsId, status, error, onBrowse, onUpload, onE
             </button>
           </div>
         </div>
-        {dragging && <div className="drop-target"><StudioIcon name="upload" size={28} />松开以上传乐谱</div>}
+        {dragging && !nativeApp && <div className="drop-target"><StudioIcon name="upload" size={28} />松开以导入乐谱</div>}
       </section>
       {error ? (
         <p role="alert" className="import-message bg-red-50 text-red-800">无法加载乐谱。{error}</p>

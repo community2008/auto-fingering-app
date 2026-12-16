@@ -156,7 +156,7 @@ export function useWorkspaceScoreLifecycle({
     const generation = ++openSequence.current;
     void restoreRef.current(generation).catch((error) => {
       if (generation === openSequence.current && !(error instanceof SolverCancelledError)) {
-        useStudioStore.getState().setStatus("暂时无法恢复缓存乐谱，请重新上传乐谱");
+        useStudioStore.getState().setStatus("暂时无法恢复缓存乐谱，请重新导入乐谱");
       }
     });
     return () => {
@@ -186,7 +186,7 @@ export function useWorkspaceScoreLifecycle({
       } catch (error) {
         if (error instanceof SolverCancelledError) return;
       }
-      if (isCurrent(generation)) opened.setStatus("练习数据已导入，请重新上传乐谱");
+      if (isCurrent(generation)) opened.setStatus("练习数据已导入，请重新导入乐谱");
     }, resolutions);
   };
 

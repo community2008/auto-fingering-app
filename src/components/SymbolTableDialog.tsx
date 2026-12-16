@@ -117,7 +117,7 @@ export function SymbolTableDialog({ onClose, onPlayExample, playingExample }: Sy
             );
           })}
           <p className="help-foot-note">
-            符号介绍原文爬取自 {SYMBOL_SOURCE}，已随应用离线内置；点击任意符号查看完整说明，可在卡片内「对比听一听」试听。
+            符号介绍原文来自 {SYMBOL_SOURCE}，已随应用离线内置；点击任意符号查看完整说明，可在卡片内「对比听一听」试听。
           </p>
         </div>
       ) : (

@@ -99,6 +99,7 @@ export default function App({
   coachFetch,
 }: AppProps) {
   const nowMs = useCallback(() => clockDeps?.nowMs?.() ?? Date.now(), [clockDeps]);
+  const nativePlatform = Capacitor.isNativePlatform();
 
   // Normal multi-system engraving (page layout); the score viewport shows one
   // system row at a time and playback advances it when a row finishes.
@@ -716,7 +717,7 @@ export default function App({
         type="file"
         ref={fileInput}
         accept={
-          Capacitor.isNativePlatform()
+          nativePlatform
             ? // Android's WebChromeClient resolves accept entries through
               // MimeTypeMap, which has no mapping for "musicxml"/"mxl".
               // Explicit MIME types + a */* fallback keep every score file
@@ -879,7 +880,9 @@ export default function App({
 
         {persistence.saveError && (
           <p role="status" className="shrink-0 rounded-md bg-amber-50 px-3 py-1 text-xs text-amber-900">
-            无法写入本地练习数据，请检查浏览器存储设置或备份已有记录。
+            {nativePlatform
+              ? "无法写入本地练习数据，请检查设备存储空间或先备份已有记录。"
+              : "无法写入本地练习数据，请检查浏览器存储设置或备份已有记录。"}
           </p>
         )}
         {backupOpen && persistence.storage && (
@@ -1211,7 +1214,11 @@ export default function App({
       {persistence.backupReminder && (
         <aside data-testid="practice-backup-reminder" className="backup-reminder">
           <StudioIcon name="info" size={15} />
-          <span>浏览器可能会清理本地数据，建议定期备份练习记录。</span>
+          <span>
+            {nativePlatform
+              ? "清除应用数据或卸载应用会丢失本地练习记录，建议定期备份。"
+              : "浏览器可能会清理本地数据，建议定期备份练习记录。"}
+          </span>
           <button
             type="button"
             className="font-medium text-teal-800 hover:underline"

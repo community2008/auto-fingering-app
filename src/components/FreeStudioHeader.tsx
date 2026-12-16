@@ -95,8 +95,8 @@ export function FreeStudioHeader({
 
         <div className="file-tools">
           {hasScore && (
-            <button className="nav-action" type="button" onClick={onBrowse} title="上传乐谱" aria-label="上传乐谱">
-              <StudioIcon name="upload" /><span>上传</span>
+            <button className="nav-action" type="button" onClick={onBrowse} title="导入乐谱" aria-label="导入乐谱">
+              <StudioIcon name="upload" /><span>导入</span>
             </button>
           )}
           <label className="nav-action score-library">
@@ -104,7 +104,7 @@ export function FreeStudioHeader({
             <span>乐谱库</span>
             <StudioIcon name="down" size={14} />
             <select
-              aria-label={library.length ? "已上传乐谱" : "乐谱库"}
+              aria-label={library.length ? "已导入乐谱" : "乐谱库"}
               value=""
               onChange={event => {
                 const value = event.target.value;
@@ -121,7 +121,7 @@ export function FreeStudioHeader({
               <option value="" disabled>乐谱库</option>
               <option value="study">基本功练习 · 音阶与琶音</option>
               {library.length > 0 && (
-                <optgroup label="已上传乐谱">
+                <optgroup label="已导入乐谱">
                   {library.map(name => <option key={name} value={name}>{name}</option>)}
                 </optgroup>
               )}
@@ -227,11 +227,11 @@ export function FreeStudioHeader({
               className="nav-action"
               type="button"
               disabled={!renderedXml}
-              title={`下载 .${exportFormat}`}
-              aria-label="下载"
+              title={`导出 .${exportFormat}`}
+              aria-label="导出"
               onClick={onDownload}
             >
-              <StudioIcon name="download" /><span className="hidden xl:inline">下载</span>
+              <StudioIcon name="download" /><span className="hidden xl:inline">导出</span>
             </button>
             <button
               className="nav-action explain-toggle"

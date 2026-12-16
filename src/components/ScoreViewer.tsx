@@ -2147,7 +2147,7 @@ export function ScoreViewer({
   if (!xmlString) {
     return (
       <div data-testid="score-viewer" data-layout-mode={layoutMode}>
-        {emptyState ?? "请上传 MusicXML 乐谱。"}
+        {emptyState ?? "请导入 MusicXML 乐谱。"}
       </div>
     );
   }
@@ -2364,7 +2364,7 @@ export function ScoreViewer({
             <button type="button" data-testid="reading-mode" className="reading-mode"
               aria-label={reading ? "退出专注读谱" : "专注读谱"}
               aria-pressed={reading} onClick={() => onReadingModeChange(reading ? "normal" : "focused")}
-              title={reading ? "退出专注读谱（Esc）" : "收起键盘和工具栏，扩大读谱区域"}>
+              title={reading ? "退出专注读谱" : "收起键盘和工具栏，扩大读谱区域"}>
               <StudioIcon name={reading ? "collapse" : "expand"} size={15} />
               <span>{reading ? "退出专注" : "专注读谱"}</span>
             </button>

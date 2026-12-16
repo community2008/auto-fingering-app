@@ -55,8 +55,8 @@ export function ExternalFocusCoachCard({
             {loading
               ? "生成点评中（可按 C8 直接继续）..."
               : remoteConfigured
-                ? "获取 AI 外部注意点评 (G)"
-                : "刷新外部注意提示 (G)"}
+                ? "获取 AI 外部注意点评"
+                : "刷新外部注意提示"}
           </button>
         )}
       </div>
