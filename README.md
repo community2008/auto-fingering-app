@@ -6,8 +6,6 @@
 
 许可：Apache License 2.0，全文见 [`LICENSE`](LICENSE)。
 
-![首页](docs/screenshots/app-home.png)
-
 ## 界面预览
 
 | 练习界面 | 解释模式 |
