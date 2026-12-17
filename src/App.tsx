@@ -45,6 +45,11 @@ import type { MeasureGeometry } from "./components/MarginRiskGutter";
 import { NoteAnchorPopover, type PopoverAnchorRect } from "./components/NoteAnchorPopover";
 import { NoteExplainPopover } from "./components/NoteExplainPopover";
 import { SymbolTableDialog } from "./components/SymbolTableDialog";
+import { ScoreLibraryDialog, type LibraryPreset } from "./components/ScoreLibraryDialog";
+import { hydrateLibraryToken, onlineLibraryAvailable } from "./library/libraryClient";
+import { installNativeAuthListener } from "./library/nativeAuth";
+import { readAppSettings, writeAppSettings } from "./settings/appSettings";
+import type { EhsGhostOpacity } from "./guided/ehsController";
 import { buildNoteExplain } from "./explain/noteExplain";
 import { useAndroidBack } from "./hooks/useAndroidBack";
 import { useExamplePlayer } from "./hooks/useExamplePlayer";
@@ -100,6 +105,9 @@ export default function App({
 }: AppProps) {
   const nowMs = useCallback(() => clockDeps?.nowMs?.() ?? Date.now(), [clockDeps]);
   const nativePlatform = Capacitor.isNativePlatform();
+  // The online library is always on the web; in the packaged app it needs a configured
+  // hosted API origin (VITE_LIBRARY_API_BASE) and never talks to R2 directly.
+  const onlineLibraryEnabled = onlineLibraryAvailable();
 
   // Normal multi-system engraving (page layout); the score viewport shows one
   // system row at a time and playback advances it when a row finishes.
@@ -116,6 +124,51 @@ export default function App({
   const [reading, setReading] = useState<ReadingMode>("normal");
   const [backupOpen, setBackupOpen] = useState<boolean>(false);
   const [symbolTableOpen, setSymbolTableOpen] = useState<boolean>(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryPreset, setLibraryPreset] = useState<LibraryPreset | null>(null);
+  const [libraryNotice, setLibraryNotice] = useState<string | null>(null);
+  const openLibrary = useCallback((preset?: LibraryPreset) => {
+    setLibraryPreset(preset ?? null);
+    setLibraryNotice(null);
+    setLibraryOpen(true);
+  }, []);
+  // Native GitHub login returns through autofingering://auth/callback; reopen the library on return.
+  useEffect(() => {
+    if (!nativePlatform || !onlineLibraryEnabled) return;
+    let disposed = false;
+    let dispose: (() => void) | undefined;
+    // Bring back the saved GitHub session before the library dialog is opened.
+    void hydrateLibraryToken().catch(() => undefined);
+    void installNativeAuthListener((result) => {
+      if (disposed) return;
+      setLibraryPreset(null);
+      setLibraryNotice(result.ok ? null : "GitHub 登录未完成，请重试。");
+      setLibraryOpen(true);
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else dispose = fn;
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      dispose?.();
+    };
+  }, [nativePlatform, onlineLibraryEnabled]);
+  // GitHub OAuth redirects back with ?library=1 (or ?auth_error=...); reopen the dialog and clean the URL.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const wantsLibrary = params.get("library") === "1";
+    const authError = params.get("auth_error");
+    if (!wantsLibrary && !authError) return;
+    setLibraryPreset(null);
+    setLibraryNotice(authError ? "GitHub 登录未完成，请重试。" : null);
+    setLibraryOpen(true);
+    params.delete("library");
+    params.delete("auth_error");
+    const search = params.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`);
+  }, []);
   const [showStatusBar, setShowStatusBar] = useState<boolean>(true);
   const [showPianoOverhead, setShowPianoOverhead] = useState<boolean>(false);
   const [showFullPalm, setShowFullPalm] = useState(true);
@@ -167,6 +220,21 @@ export default function App({
     return () => {
       useStudioStore.getState().reset();
     };
+  }, []);
+
+  // App-level settings are kept on this device and take effect on every launch.
+  // Restoring a score never overwrites them.
+  useEffect(() => {
+    const settings = readAppSettings();
+    const studio = useStudioStore.getState();
+    if (studio.priorMode !== settings.priorMode) studio.setPriorMode(settings.priorMode);
+    if (studio.priorLambda !== settings.priorLambda) studio.setPriorLambda(settings.priorLambda);
+    useGuidedSessionStore.getState().setEhsGhostOpacity(settings.ehsGhostOpacity);
+  }, []);
+
+  const handleChangeGhostOpacity = useCallback((opacity: EhsGhostOpacity) => {
+    useGuidedSessionStore.getState().setEhsGhostOpacity(opacity);
+    writeAppSettings({ ehsGhostOpacity: opacity });
   }, []);
 
   // Opening a score from a scrolled welcome page must not leave the workspace shifted.
@@ -421,9 +489,7 @@ export default function App({
       if (saved?.ehsLookaheadPreset !== undefined) {
         guidedStore.setEhsLookaheadPreset(saved.ehsLookaheadPreset);
       }
-      if (saved?.ehsGhostOpacity !== undefined) {
-        guidedStore.setEhsGhostOpacity(saved.ehsGhostOpacity);
-      }
+      // Passed-note ghost opacity is an app-level setting; score restore must not overwrite it.
       if (saved?.ehsAutoStallFlashEnabled !== undefined) {
         guidedStore.setEhsAutoStallFlashEnabled(saved.ehsAutoStallFlashEnabled);
       }
@@ -779,6 +845,7 @@ export default function App({
           remainingMinutes={guided.remainingMinutes}
           hasPersistenceStorage={Boolean(persistence.storage)}
           library={fileActions.library}
+          localScores={fileActions.localLibrary}
           effectivePracticeMode={waiting.effectivePracticeMode}
           isSingleStaff={isSingleStaff}
           singleStaffHand={singleStaffHand}
@@ -799,7 +866,9 @@ export default function App({
             setBackupOpen(true);
             persistence.dismissReminder();
           }}
-          onLibrarySelect={(name) => void fileActions.handleLibrarySelect(name)}
+          onLibrarySelect={(id, name) => void fileActions.handleLibrarySelect(id, name)}
+          onLocalScoreSelect={(id) => void fileActions.openLocalScore(id)}
+          onOpenOnlineLibrary={onlineLibraryEnabled ? () => openLibrary() : undefined}
           onChangePracticeMode={waiting.handlePracticeModeChange}
           onSingleStaffHandToggle={(hand) => void scoreCtrl.handleSingleStaffHandToggle(hand)}
           onIgnoreExistingToggle={scoreCtrl.handleIgnoreExistingToggle}
@@ -877,7 +946,7 @@ export default function App({
               onToggleL3SilentBeat={guided.setL3SilentBeatEnabled}
               onToggleEhs={guided.setEhsEnabled}
               onChangePreset={guided.setEhsLookaheadPreset}
-              onChangeGhostOpacity={guided.setEhsGhostOpacity}
+              onChangeGhostOpacity={handleChangeGhostOpacity}
               onAcceptProgression={guided.acceptEhsProgressionPrompt}
               onDismissProgression={guided.dismissEhsProgressionPrompt}
               onSkipBridgeWindow={guided.handleSkipBridgeWindow}
@@ -1002,6 +1071,11 @@ export default function App({
                 onUpload={fileActions.handleUpload}
                 onExample={fileActions.handleExample}
                 onOpenStudy={() => setStudyOpen(true)}
+                onOpenLibrary={onlineLibraryEnabled ? openLibrary : undefined}
+                localScores={fileActions.localLibrary}
+                onOpenLocalScore={(id) => void fileActions.openLocalScore(id)}
+                onExportLocalScore={(id) => void fileActions.exportLocalScore(id).catch(() => undefined)}
+                onDeleteLocalScore={(id) => void fileActions.removeLocalScore(id)}
               />
             }
             xmlString={renderedXml}
@@ -1256,6 +1330,16 @@ export default function App({
           playingExample={examplePlayer.playingKey}
         />
       )}
+      {onlineLibraryEnabled && (
+        <ScoreLibraryDialog
+          open={libraryOpen}
+          preset={libraryPreset}
+          notice={libraryNotice}
+          onClose={() => setLibraryOpen(false)}
+          onOpenScore={fileActions.openLibraryScore}
+          onLibraryChanged={fileActions.refreshLibrary}
+        />
+      )}
       <PracticeSettingsModal
         open={settingsOpen}
         midiState={playback.midiState}
@@ -1327,7 +1411,7 @@ export default function App({
         }
         onToggleEhsEnabled={() => guided.setEhsEnabled(!guided.ehsEnabled)}
         onChangeEhsLookaheadPreset={guided.setEhsLookaheadPreset}
-        onChangeEhsGhostOpacity={guided.setEhsGhostOpacity}
+        onChangeEhsGhostOpacity={handleChangeGhostOpacity}
         onToggleEhsAutoStallFlash={() =>
           guided.setEhsAutoStallFlashEnabled(!guided.ehsAutoStallFlashEnabled)
         }

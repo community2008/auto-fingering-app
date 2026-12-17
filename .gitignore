@@ -10,3 +10,14 @@ __pycache__/
 models/local-service/
 *.apk
 *.aab
+
+# Private deployment / Cloudflare credentials (never publish)
+.env
+.env.*
+!.env.example
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.wrangler/
+.private/
+.wrangler.toml.local

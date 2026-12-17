@@ -148,8 +148,14 @@ export interface PlaybackEngine {
 }
 
 const GRACE_NOTE_PLAYBACK_SEC = 0.09;
+// Queue far enough ahead to absorb UI/GC jank (also keeps AB-loop restarts
+// seamless against the background ticker interval).
 const DEFAULT_SCHEDULE_AHEAD_REAL_SEC = 4.0;
-const DEFAULT_BACKGROUND_TICK_MS = 250;
+const DEFAULT_BACKGROUND_TICK_MS = 150;
+// A note handed to Web Audio long after its nominal onset has already passed
+// would start abruptly (click / bunching); nudge only genuinely late events
+// just past currentTime, keeping loop-boundary times intact.
+const LATE_SCHEDULE_TOLERANCE_SEC = 0.25;
 
 /**
  * Creates a background-safe periodic ticker using an inline Web Worker when available
@@ -474,6 +480,14 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
     return anchorScoreSec + realElapsed * speed;
   };
 
+  const alignAudioTime = (ctx: AudioContext, rawTime: number): number => {
+    if (!Number.isFinite(rawTime)) return ctx.currentTime + 0.001;
+    if (rawTime < ctx.currentTime - LATE_SCHEDULE_TOLERANCE_SEC) {
+      return ctx.currentTime + 0.001;
+    }
+    return Math.max(0, rawTime);
+  };
+
   const scheduleUpcomingNotes = () => {
     if (!activeSchedule) return;
     const ctx = deps.audioEngine.getAudioContext();
@@ -484,7 +498,10 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       const note = activeSchedule.notes[nextNoteIndex];
       if (note.onsetSec > horizonScoreSec + 1e-6) break;
 
-      const audioTime = anchorAudioTime + Math.max(0, note.onsetSec - anchorScoreSec) / speed;
+      const audioTime = alignAudioTime(
+        ctx,
+        anchorAudioTime + Math.max(0, note.onsetSec - anchorScoreSec) / speed
+      );
       const audioDuration = Math.max(0.05, note.durationSec / speed);
       deps.audioEngine.triggerNote({
         midi: note.midi,
@@ -509,7 +526,10 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
       const beat = activeScoreBeats[nextScoreBeatIndex];
       if (beat.scoreSec > horizonScoreSec + 1e-6) break;
 
-      const audioTime = anchorAudioTime + Math.max(0, beat.scoreSec - anchorScoreSec) / speed;
+      const audioTime = alignAudioTime(
+        ctx,
+        anchorAudioTime + Math.max(0, beat.scoreSec - anchorScoreSec) / speed
+      );
       metronomeAudio.triggerClick({ time: audioTime, isAccent: beat.isAccent });
       visualBeatTimeline.push({
         key: `score:${beat.measureIndex}:${beat.beatIndex}:${audioTime.toFixed(4)}`,

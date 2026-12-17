@@ -269,7 +269,7 @@ export function PracticeSettingsModal({
   l3SilentBeatEnabled = true,
   ehsEnabled = false,
   ehsLookaheadPreset = "2-beats",
-  ehsGhostOpacity = 0.06,
+  ehsGhostOpacity = 0,
   ehsAutoStallFlashEnabled = true,
   ehsDisabledInL0 = false,
   performanceDateKey = null,

@@ -1,0 +1,13 @@
+# Cloudflare Pages configuration for the online score library.
+# Only bindings and non-secret settings live here. Real secrets go into
+# `.dev.vars` (local, git-ignored) or `wrangler pages secret put` (production).
+# See docs/cloudflare-score-library.md for the deployment steps.
+
+name = "your-pages-project"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-12-01"
+
+[[r2_buckets]]
+binding = "SCORES"
+# Replace with your own Pages project and R2 bucket names before deploying.
+bucket_name = "your-r2-bucket-name"

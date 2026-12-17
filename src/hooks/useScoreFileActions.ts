@@ -1,6 +1,17 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
-import { Capacitor } from "@capacitor/core";
 import type { PlaybackEngine } from "../audio/playbackEngine";
+import type { LibraryOption, LibraryScore } from "../../shared/scoreLibrary";
+import { downloadLibraryScore, libraryRequest, onlineLibraryAvailable } from "../library/libraryClient";
+import { exportFile } from "../library/fileExport";
+import {
+  LOCAL_LIBRARY_EVENT,
+  deleteLocalScore,
+  getLocalScore,
+  listLocalScores,
+  saveLocalScore,
+  type LocalScoreMeta,
+} from "../library/localScoreStore";
+import { isNativeApp } from "../platform";
 import type { MxlContainer } from "../musicxml/mxl";
 import type { ExampleScore } from "../musicxml/exampleScores";
 import { exportScoreOutput, loadScoreInput, type ExportFormat, type LoadedScoreSession } from "../musicxml/scoreSession";
@@ -62,39 +73,98 @@ export function useScoreFileActions({
   exportFormat,
   mxlContainer,
 }: UseScoreFileActionsOptions) {
-  const [library, setLibrary] = useState<string[]>([]);
-  // Static hosting / native shells have no `/api/scores` backend. Remember the
-  // first failed probe so uploads never keep sending doomed PUT requests.
-  const libraryApiUnavailableRef = useRef(Capacitor.isNativePlatform());
-  const canUseLibraryApi = () => !libraryApiUnavailableRef.current;
+  const [library, setLibrary] = useState<LibraryOption[]>([]);
+  // Scores downloaded from the online library are kept in the on-device shelf
+  // so they stay available offline and can be re-exported later.
+  const [localLibrary, setLocalLibrary] = useState<LocalScoreMeta[]>([]);
+  // Remember the probe result: "v2" is the Cloudflare/R2 library (POST + metadata),
+  // "legacy" is the old name-based local library, "none" disables all library requests.
+  // Native shells without a configured hosted API origin disable library requests.
+  const libraryApiModeRef = useRef<"unknown" | "v2" | "legacy" | "none">(
+    onlineLibraryAvailable() ? "unknown" : "none",
+  );
 
   const refreshLibrary = async () => {
-    if (!canUseLibraryApi()) return;
+    if (libraryApiModeRef.current === "none") return;
     try {
-      const res = await fetch("/api/scores");
+      const res = await libraryRequest("/api/scores?limit=200");
       if (!res.ok) {
-        libraryApiUnavailableRef.current = true;
+        libraryApiModeRef.current = "none";
+        setLibrary([]);
         return;
       }
-      const items = (await res.json()) as { name: string }[];
-      if (!Array.isArray(items)) {
-        libraryApiUnavailableRef.current = true;
+      const data = (await res.json()) as unknown;
+      if (Array.isArray(data)) {
+        libraryApiModeRef.current = "legacy";
+        setLibrary(
+          (data as { name: string }[])
+            .filter((item) => typeof item?.name === "string")
+            .map((item) => ({ id: item.name, label: item.name, fileName: item.name })),
+        );
         return;
       }
-      setLibrary(items.map((i) => i.name));
+      if (data && typeof data === "object" && (data as { version?: number }).version === 2) {
+        const items = (data as { items?: LibraryScore[] }).items;
+        if (!Array.isArray(items)) {
+          libraryApiModeRef.current = "none";
+          setLibrary([]);
+          return;
+        }
+        libraryApiModeRef.current = "v2";
+        setLibrary(items.map((score) => ({ id: score.id, label: score.title, fileName: score.fileName })));
+        return;
+      }
+      libraryApiModeRef.current = "none";
+      setLibrary([]);
     } catch {
-      libraryApiUnavailableRef.current = true;
+      libraryApiModeRef.current = "none";
+    }
+  };
+
+  const refreshLocalLibrary = async () => {
+    try {
+      setLocalLibrary(await listLocalScores());
+    } catch {
+      setLocalLibrary([]);
     }
   };
 
   useEffect(() => {
     void refreshLibrary();
+    void refreshLocalLibrary();
+    const onLocalChanged = () => {
+      void refreshLocalLibrary();
+    };
+    window.addEventListener(LOCAL_LIBRARY_EVENT, onLocalChanged);
+    return () => window.removeEventListener(LOCAL_LIBRARY_EVENT, onLocalChanged);
   }, []);
+
+  /** Best-effort: persist a downloaded score into the app's local score shelf. */
+  const rememberDownloadedScore = async (
+    score: { id: string; title: string; composer?: string; section?: LibraryScore["section"]; category?: LibraryScore["category"] },
+    file: File,
+  ) => {
+    try {
+      await saveLocalScore({
+        remoteId: score.id,
+        title: score.title,
+        composer: score.composer ?? "",
+        section: score.section,
+        category: score.category,
+        source: "online",
+        file,
+      });
+    } catch {
+      // Local archiving is best-effort; opening the score still works.
+    }
+  };
 
   const loadFile = async (file: File, saveToLibrary: boolean, preloadedBytes?: ArrayBuffer) => {
     if (!solverClientRef.current) return;
     const generation = beginScoreOpen();
-    if (saveToLibrary && canUseLibraryApi()) {
+    // Only the legacy name-based library auto-saves local imports. Public uploads go
+    // through the library dialog so the user can pick a section and category first.
+    if (saveToLibrary && libraryApiModeRef.current === "legacy") {
       void fetch(`/api/scores/${encodeURIComponent(file.name)}`, { method: "PUT", body: file })
         .then(() => refreshLibrary())
         .catch(() => undefined);
@@ -124,15 +194,83 @@ export function useScoreFileActions({
     }
   };
 
-  const handleLibrarySelect = async (name: string) => {
-    if (!name) return;
+  const handleLibrarySelect = async (id: string, fileName?: string) => {
+    if (!id) return;
     try {
-      const res = await fetch(`/api/scores/${encodeURIComponent(name)}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const file = new File([await res.arrayBuffer()], name);
+      if (libraryApiModeRef.current === "legacy") {
+        const res = await fetch(`/api/scores/${encodeURIComponent(id)}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const file = new File([await res.arrayBuffer()], id);
+        await loadFile(file, false);
+        return;
+      }
+      const file = await downloadLibraryScore({ id, fileName: fileName || `${id}.musicxml` });
+      const option = library.find((entry) => entry.id === id);
+      await rememberDownloadedScore(
+        { id, title: option?.label ?? fileName ?? id, section: undefined, category: undefined },
+        file,
+      );
       await loadFile(file, false);
     } catch (err) {
       useStudioStore.getState().clearScoreErrorState(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const openLibraryScore = async (score: LibraryScore) => {
+    try {
+      const file = await downloadLibraryScore(score);
+      await rememberDownloadedScore(score, file);
+      await loadFile(file, false);
+    } catch (err) {
+      useStudioStore.getState().clearScoreErrorState(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const openLocalScore = async (id: string) => {
+    if (!id) return;
+    try {
+      const record = await getLocalScore(id);
+      if (!record) {
+        await refreshLocalLibrary();
+        throw new Error("本机乐谱不存在或已被移除");
+      }
+      const file = new File([record.bytes], record.fileName || `${record.title}.musicxml`);
+      await loadFile(file, false);
+    } catch (err) {
+      useStudioStore.getState().clearScoreErrorState(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const removeLocalScore = async (id: string) => {
+    if (!id) return;
+    try {
+      await deleteLocalScore(id);
+      await refreshLocalLibrary();
+    } catch (err) {
+      useStudioStore.getState().setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const exportLocalScore = async (id: string) => {
+    if (!id) return;
+    try {
+      const record = await getLocalScore(id);
+      if (!record) {
+        await refreshLocalLibrary();
+        throw new Error("本机乐谱不存在或已被移除");
+      }
+      await exportFile({
+        fileName: record.fileName || `${record.title}.musicxml`,
+        mimeType:
+          record.format === "mxl"
+            ? "application/vnd.recordare.musicxml"
+            : "application/vnd.recordare.musicxml+xml;charset=utf-8",
+        bytes: new Uint8Array(record.bytes),
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (isNativeApp() && typeof window.alert === "function") window.alert(`导出失败：${message}`);
+      else throw err;
     }
   };
 
@@ -166,25 +304,34 @@ export function useScoreFileActions({
     if (!renderedXml) return;
     const baseName = fileName.replace(/\.(musicxml|xml|mxl)$/i, "") || "score";
     const output = await exportScoreOutput(renderedXml, exportFormat, mxlContainer);
-    const blobPart: BlobPart = output.bytes
+    const bytes = output.bytes
       ? new Uint8Array(output.bytes)
-      : output.text ?? renderedXml;
-    const blob = new Blob([blobPart], { type: output.mimeType });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `${baseName}-fingered.${output.extension}`;
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    URL.revokeObjectURL(url);
+      : new TextEncoder().encode(output.text ?? renderedXml);
+    try {
+      await exportFile({
+        fileName: `${baseName}-fingered.${output.extension}`,
+        mimeType: output.mimeType,
+        bytes,
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (isNativeApp() && typeof window.alert === "function") window.alert(`导出失败：${message}`);
+      else throw err;
+    }
   };
 
   return {
     library,
+    localLibrary,
     handleUpload,
     handleExample,
     handleLibrarySelect,
+    openLibraryScore,
+    openLocalScore,
+    removeLocalScore,
+    exportLocalScore,
+    refreshLibrary,
+    refreshLocalLibrary,
     handleFileChange,
     handleDownload,
   };

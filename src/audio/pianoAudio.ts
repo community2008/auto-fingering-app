@@ -1,3 +1,5 @@
+import { getAudioBus } from "./audioBus";
+
 export type AudioEngineStatus = "idle" | "loading" | "samples" | "synth";
 
 export type PianoTimbreId =
@@ -125,6 +127,21 @@ export interface PianoAudioDeps {
 }
 
 const LIGHTWEIGHT_PIANO_NOTES = [24, 36, 48, 60, 72, 84, 96];
+/**
+ * The bundled Splendid Grand preset has five velocity layers. Playback and
+ * on-screen/MIDI notes use 85-127, so only those two layers are decoded
+ * (14 files instead of 35), which cuts startup latency and memory pressure.
+ */
+const SPLENDID_VELOCITY_RANGE: [number, number] = [85, 127];
+const MAX_SMPLR_VOICES = 64;
+// smplr default dispatch window is only 200ms, polled every 50ms. A 650ms
+// window lets notes be committed to Web Audio well before they sound, so a
+// busy JS thread (React renders, OSC/score updates) cannot delay attacks.
+const SMPLR_SCHEDULER_LOOKAHEAD_MS = 650;
+const SMPLR_SCHEDULER_INTERVAL_MS = 25;
+// AB-loop wraps restart slightly in the past relative to the tick; keep those
+// musical boundary times intact and only correct genuinely late notes.
+const LATE_NOTE_TOLERANCE_SEC = 0.25;
 export const SAMPLE_LOAD_TIMEOUT_MS = 20_000;
 
 /**
@@ -153,13 +170,20 @@ function midiToFrequency(midi: number): number {
 interface ActiveSynthVoice {
   oscillators: OscillatorNode[];
   envelopeGain: GainNode;
+  filter: BiquadFilterNode;
+  partialGains: GainNode[];
+  startTime: number;
   stopTime: number;
 }
 
+const MAX_SYNTH_VOICES = 32;
+
+// Normalised partial mix: the old 0.72 + 0.24 + 0.10 sum could exceed 1.0
+// per voice once several keys were held, clipping before the master bus.
 const HARMONICS: Array<{ ratio: number; type: OscillatorType; level: number }> = [
-  { ratio: 1, type: "triangle", level: 0.72 },
-  { ratio: 2, type: "sine", level: 0.24 },
-  { ratio: 3, type: "sine", level: 0.1 },
+  { ratio: 1, type: "triangle", level: 0.6 },
+  { ratio: 2, type: "sine", level: 0.22 },
+  { ratio: 3, type: "sine", level: 0.09 },
 ];
 
 /**
@@ -168,26 +192,71 @@ const HARMONICS: Array<{ ratio: number; type: OscillatorType; level: number }> =
  */
 function createSynthPiano(ctx: AudioContext) {
   const activeVoices = new Set<ActiveSynthVoice>();
+  const output = getAudioBus(ctx).input;
+
+  const disposeVoiceNodes = (voice: ActiveSynthVoice) => {
+    for (const node of [voice.envelopeGain, voice.filter, ...voice.partialGains]) {
+      try {
+        node.disconnect?.();
+      } catch {
+        // ignore mock or already disconnected nodes
+      }
+    }
+  };
 
   const pruneFinishedVoices = (now: number) => {
     for (const voice of activeVoices) {
       if (voice.stopTime <= now) {
         activeVoices.delete(voice);
+        disposeVoiceNodes(voice);
+      }
+    }
+  };
+
+  // Cap polyphony so long pedal-like sustains cannot grow an unbounded node graph.
+  const stealOldestVoice = (now: number) => {
+    let oldest: ActiveSynthVoice | null = null;
+    for (const voice of activeVoices) {
+      if (!oldest || voice.startTime < oldest.startTime) oldest = voice;
+    }
+    if (!oldest) return;
+    activeVoices.delete(oldest);
+    try {
+      const gain = oldest.envelopeGain.gain;
+      gain.cancelScheduledValues(now);
+      const current = Math.max(0.0001, Number(gain.value) || 0.0001);
+      gain.setValueAtTime(current, now);
+      gain.linearRampToValueAtTime(0.0001, now + 0.012);
+    } catch {
+      // ignore mock nodes
+    }
+    for (const osc of oldest.oscillators) {
+      try {
+        osc.stop(now + 0.016);
+      } catch {
+        // ignore already stopped oscillators
       }
     }
   };
 
   return {
     triggerNote({ midi, time, duration, velocity = 88 }: TriggerNoteParams) {
-      const startTime = Math.max(ctx.currentTime, time);
-      pruneFinishedVoices(ctx.currentTime);
+      const now = ctx.currentTime;
+      // A note that arrives long after its onset (main-thread stall) must still
+      // begin slightly ahead of currentTime; scheduling far in the past clicks.
+      const startTime =
+        Number.isFinite(time) && time >= now - LATE_NOTE_TOLERANCE_SEC
+          ? Math.max(0, time)
+          : now + 0.001;
+      pruneFinishedVoices(now);
+      if (activeVoices.size >= MAX_SYNTH_VOICES) stealOldestVoice(now);
 
       const freq = midiToFrequency(midi);
       const safeDuration = Math.max(0.06, duration);
       const releaseSec = Math.min(0.35, Math.max(0.14, safeDuration * 0.35));
       const releaseStart = startTime + safeDuration;
       const stopTime = releaseStart + releaseSec;
-      const peakGain = Math.min(0.28, Math.max(0.03, (velocity / 127) * 0.22));
+      const peakGain = Math.min(0.22, Math.max(0.02, (velocity / 127) * 0.18));
 
       const filter = ctx.createBiquadFilter();
       filter.type = "lowpass";
@@ -205,9 +274,10 @@ function createSynthPiano(ctx: AudioContext) {
       envGain.gain.exponentialRampToValueAtTime(0.0001, stopTime);
 
       filter.connect(envGain);
-      envGain.connect(ctx.destination);
+      envGain.connect(output);
 
       const oscillators: OscillatorNode[] = [];
+      const partialGains: GainNode[] = [];
       for (const h of HARMONICS) {
         const osc = ctx.createOscillator();
         osc.type = h.type;
@@ -221,11 +291,15 @@ function createSynthPiano(ctx: AudioContext) {
         osc.start(startTime);
         osc.stop(stopTime + 0.01);
         oscillators.push(osc);
+        partialGains.push(partialGain);
       }
 
       const voice: ActiveSynthVoice = {
         oscillators,
         envelopeGain: envGain,
+        filter,
+        partialGains,
+        startTime,
         stopTime: stopTime + 0.02,
       };
       activeVoices.add(voice);
@@ -290,7 +364,14 @@ export async function defaultLoadSmplrPiano(
     throw new Error("Browser is offline.");
   }
 
-  const storage = await getSmplrStorage();
+  const [storage, smplr] = await Promise.all([getSmplrStorage(), import("smplr")]);
+  const bus = getAudioBus(ctx);
+  const scheduler = smplr.Scheduler(ctx, {
+    lookaheadMs: SMPLR_SCHEDULER_LOOKAHEAD_MS,
+    intervalMs: SMPLR_SCHEDULER_INTERVAL_MS,
+  });
+  // Spread via a variable so smplr's extra routing/voice options stay type-safe.
+  const outputOptions = { destination: bus.input, maxVoices: MAX_SMPLR_VOICES, scheduler };
   let piano: SmplrPianoLike;
   // Resolve the local sample base against the document so it works both on a
   // static site sub-path and inside the Capacitor WebView (https://localhost/).
@@ -300,27 +381,28 @@ export async function defaultLoadSmplrPiano(
       : LOCAL_SAMPLE_BASE_URL;
 
   if (preset.source === "soundfont") {
-    const { Soundfont } = await import("smplr");
-    piano = new Soundfont(ctx, {
+    piano = new smplr.Soundfont(ctx, {
+      ...outputOptions,
       kit: preset.kit ?? "FluidR3_GM",
       instrument: preset.instrument ?? "electric_piano_1",
       storage,
     });
   } else if (preset.source === "electric-piano") {
-    const { ElectricPiano } = await import("smplr");
-    piano = new ElectricPiano(ctx, {
+    piano = new smplr.ElectricPiano(ctx, {
+      ...outputOptions,
       instrument: preset.instrument ?? "CP80",
       storage,
     });
   } else {
-    const { SplendidGrandPiano } = await import("smplr");
     // Prefer the bundled local samples for reliable, offline, high-quality
     // audio (especially on Android where the CDN is often unreachable).
     // Fall back to smplr's CDN base only when local samples are disabled.
-    piano = new SplendidGrandPiano(ctx, {
+    piano = new smplr.SplendidGrandPiano(ctx, {
+      ...outputOptions,
       baseUrl: localSamplesEnabled() ? localBase : undefined,
       notesToLoad: {
         notes: LIGHTWEIGHT_PIANO_NOTES,
+        velocityRange: SPLENDID_VELOCITY_RANGE,
         fallback: "nearest",
       },
       decayTime: 0.4,
@@ -526,18 +608,29 @@ export function createPianoAudioEngine(deps?: PianoAudioDeps): PianoAudioEngine 
     triggerNote(params: TriggerNoteParams) {
       if (status === "samples" && smplrPiano) {
         const ctx = ensureAudioContext();
-        pruneSmplrStops(ctx.currentTime);
+        const now = ctx.currentTime;
+        pruneSmplrStops(now);
         const safeDuration = Math.max(0.05, params.duration);
+        // Never hand smplr an onset that is already in the past: clamping keeps
+        // the release envelope valid and avoids bursty catch-up attacks.
+        const scheduledTime =
+          Number.isFinite(params.time) && params.time >= now - LATE_NOTE_TOLERANCE_SEC
+            ? params.time
+            : now + 0.001;
+        const rawVelocity = Math.round(params.velocity ?? 88);
+        // Keep soft dynamics intact (the sampler resolves missing layers by
+        // nearest loaded velocity); only guard against out-of-range values.
+        const velocity = Math.min(127, Math.max(1, rawVelocity));
         const stopHandle = smplrPiano.start({
           note: params.midi,
-          time: params.time,
+          time: scheduledTime,
           duration: safeDuration,
-          velocity: params.velocity ?? 88,
+          velocity,
         });
         if (typeof stopHandle === "function") {
           activeSmplrStops.add({
             stop: stopHandle as () => void,
-            endTime: Math.max(ctx.currentTime, params.time) + safeDuration + 1.0,
+            endTime: Math.max(now, scheduledTime) + safeDuration + 1.0,
           });
         }
         return;

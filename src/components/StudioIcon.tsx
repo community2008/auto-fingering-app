@@ -22,6 +22,9 @@ const paths = {
   play: "M6 4.5v15l13-7.5Z",
   pause: "M6 5h4v14H6zM14 5h4v14h-4z",
   stop: "M5 5h14v14H5z",
+  cloud: "M7 18a4 4 0 0 1-.6-7.95A6 6 0 0 1 18 9.5a4.25 4.25 0 0 1 .5 8.47M12 12v7m-3-3 3 3 3-3",
+  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14Zm5 12 4.5 4.5",
+  user: "M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8Zm-7 8a7 7 0 0 1 14 0",
 };
 
 export function StudioIcon({ name, size = 17 }: { name: keyof typeof paths; size?: number }) {

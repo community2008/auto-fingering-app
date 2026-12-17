@@ -22,7 +22,12 @@
   },
   "include": [
     "src",
+    "tests",
+    "shared",
+    "worker",
+    "functions",
     "vite.config.ts",
+    "vitest.config.ts",
     "server"
   ]
 }

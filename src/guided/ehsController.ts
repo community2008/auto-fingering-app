@@ -8,7 +8,7 @@ export type EhsGhostOpacity = 0 | 0.06;
 
 export const EHS_DEFAULT_ENABLED = false;
 export const EHS_DEFAULT_PRESET: EhsActiveLookaheadPreset = "2-beats";
-export const EHS_DEFAULT_GHOST_OPACITY: EhsGhostOpacity = 0.06;
+export const EHS_DEFAULT_GHOST_OPACITY: EhsGhostOpacity = 0;
 export const EHS_DEFAULT_AUTO_STALL_FLASH_ENABLED = true;
 export const EHS_FLASH_DURATION_MS = 1500;
 export const EHS_SPOTLIGHT_BEATS = 1.5;
