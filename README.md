@@ -6,13 +6,13 @@
 
 许可：Apache License 2.0，全文见 [`LICENSE`](LICENSE)。
 
-![首页](docs/screenshots/app-home.png)
+![练习主页](docs/screenshots/app-home.png)
 
 ## 界面预览
 
-| 练习界面 | 解释模式 |
+| 练习工作台 | 解释模式 |
 | --- | --- |
-| ![练习界面](docs/screenshots/app-workspace.png) | ![解释模式](docs/screenshots/app-explain.png) |
+| ![练习工作台](docs/screenshots/app-workspace.png) | ![解释模式](docs/screenshots/app-explain.png) |
 
 ## 主要改动
 
