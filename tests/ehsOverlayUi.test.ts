@@ -22,6 +22,7 @@ import type { WorkerRequest, WorkerResponse } from "../src/workers/protocol";
 import { createSolverClient, type WorkerLike } from "../src/workers/solverClient";
 import { perfBudget } from "./perfBudget";
 
+import { disableCountInForSpec } from "./legacyCountIn";
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
 const BEAMED_MULTI_SYSTEM_XML = `<?xml version="1.0" encoding="UTF-8"?>
@@ -596,6 +597,7 @@ describe("App Eye-Hand Span Overlay end-to-end integration", () => {
 
     appContainer = document.createElement("div");
     document.body.appendChild(appContainer);
+    disableCountInForSpec();
     root = createRoot(appContainer);
 
     await act(async () => {
@@ -836,6 +838,7 @@ describe("App Eye-Hand Span Overlay end-to-end integration", () => {
 
     appContainer = document.createElement("div");
     document.body.appendChild(appContainer);
+    disableCountInForSpec();
     root = createRoot(appContainer);
 
     await act(async () => {

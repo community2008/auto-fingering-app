@@ -1,3 +1,4 @@
+import type { EncodedHandPayload, RemotePredictResponse } from "../prior/remoteService";
 import type {
   AnchorOverride,
   Finger,
@@ -6,6 +7,12 @@ import type {
   PriorMode,
   SolveResult,
 } from "../domain/types";
+
+/** On-device ONNX result prepared on the main thread (Capacitor plugins are unavailable in workers). */
+export interface NativePriorPayload {
+  payloads: EncodedHandPayload[];
+  response: RemotePredictResponse;
+}
 
 export interface FullSolveWorkerRequest {
   type?: "solve";
@@ -16,6 +23,7 @@ export interface FullSolveWorkerRequest {
   priorMode?: PriorMode;
   lambda?: number;
   customModelBaseUrl?: string;
+  nativePrior?: NativePriorPayload;
 }
 
 export interface LocalResolveWorkerRequest {
@@ -33,6 +41,7 @@ export interface LocalResolveWorkerRequest {
   priorMode?: PriorMode;
   lambda?: number;
   customModelBaseUrl?: string;
+  nativePrior?: NativePriorPayload;
 }
 
 export interface LoadPriorWorkerRequest {
@@ -43,6 +52,7 @@ export interface LoadPriorWorkerRequest {
   profile: HandSpanProfile;
   ignoreExistingFingerings?: boolean;
   customModelBaseUrl?: string;
+  nativePrior?: NativePriorPayload;
 }
 
 export type WorkerRequest =

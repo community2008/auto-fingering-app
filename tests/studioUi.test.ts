@@ -90,7 +90,7 @@ describe("Score import screen", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   function openStudio() {
-    const fetch = vi.fn().mockResolvedValue({ ok: false });
+    const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => [] });
     vi.stubGlobal("fetch", fetch);
     const render = vi.fn(async (_xml: string) => ({ measureCount: 2, measureGeometry: [] }));
     const fade = vi.fn();
@@ -557,12 +557,14 @@ describe("Slice 4: Top-Bottom Split Studio layout & warning/gutter interaction s
       expect.objectContaining({ measureIndex: 0, midi: 64, hand: "RH", finger: 2 }),
     ]);
 
-    // Page mode: vertical MarginRiskGutter aggregates the 1 system row; measure-ruler shows 1 system pill with 3 measure cells
+    // Single-line layout: horizontal MarginRiskGutter shows one bar per measure, and the score renders one row.
+    const gutter = mountedContainer.querySelector('[data-testid="margin-risk-gutter"]') as HTMLElement;
+    expect(gutter.dataset.orientation).toBe("horizontal");
     const systemGutterBars = Array.from(
-      mountedContainer.querySelectorAll<HTMLButtonElement>("[data-testid='margin-risk-gutter'] [data-system-index]")
+      mountedContainer.querySelectorAll<HTMLButtonElement>("[data-testid='margin-risk-gutter'] [data-measure-index]")
     );
-    expect(systemGutterBars).toHaveLength(1);
-    expect(systemGutterBars[0].dataset.severity).toBe("danger");
+    expect(systemGutterBars).toHaveLength(3);
+    expect(systemGutterBars[1].dataset.severity).toBe("danger");
 
     const rulerItems = Array.from(
       mountedContainer.querySelectorAll<HTMLButtonElement>("[data-testid='measure-ruler'] [data-testid^='measure-ruler-item-']")
@@ -572,57 +574,35 @@ describe("Slice 4: Top-Bottom Split Studio layout & warning/gutter interaction s
     expect(["warn", "danger"]).toContain(rulerItems[1].dataset.severity);
     expect(rulerItems[2].dataset.severity).toBe("danger");
 
-    // Step Prev warning from -1 wraps to last warning (m.3)
-    const prevWarnBtn = mountedContainer.querySelector('[data-testid="warning-prev-btn"]') as HTMLButtonElement;
-    await act(async () => {
-      prevWarnBtn.click();
-      await Promise.resolve();
-    });
+    // Warning step-nav buttons are no longer rendered in StudioStatusBar
+    expect(mountedContainer.querySelector('[data-testid="warning-prev-btn"]')).toBeNull();
+    expect(mountedContainer.querySelector('[data-testid="warning-next-btn"]')).toBeNull();
+    expect(mountedContainer.querySelector('[data-testid="active-warning-label"]')).toBeNull();
 
     const viewer = mountedContainer.querySelector('[data-testid="score-viewer"]') as HTMLElement;
-    expect(viewer.dataset.activeMeasure).toBe("2");
-    expect(systemGutterBars[0].getAttribute("aria-pressed")).toBe("true");
-    expect(highlightMeasure).toHaveBeenLastCalledWith(2);
-    expect(scrollToMeasure).toHaveBeenLastCalledWith(2, expect.any(HTMLElement));
-    expect(mountedContainer.querySelector('[data-testid="active-warning-label"]')?.textContent).toContain("第3小节");
-    expect(mountedContainer.querySelector('[data-testid="piano-slice-summary"]')?.textContent).toContain("第3小节");
+    expect(viewer.dataset.layoutMode).toBe("page");
 
-    // Click ruler item for m.2 -> selects slice in m.2 and scrolls
+    // Click ruler item for m.2 -> selects slice in m.2
     await act(async () => {
       rulerItems[1].click();
       await Promise.resolve();
     });
     expect(viewer.dataset.activeMeasure).toBe("1");
     expect(highlightMeasure).toHaveBeenLastCalledWith(1);
-    expect(scrollToMeasure).toHaveBeenLastCalledWith(1, expect.any(HTMLElement));
-
-    // Toggle layout mode to Horizontal -> re-renders with layoutMode: "horizontal" and horizontal 3-bar gutter, then back to Multi-line Page
-    const horizontalBtn = mountedContainer.querySelector('[data-testid="layout-horizontal-btn"]') as HTMLButtonElement;
-    await act(async () => {
-      horizontalBtn.click();
-      await Promise.resolve();
-    });
-    expect(viewer.dataset.layoutMode).toBe("horizontal");
-    expect(rendererSpy.render).toHaveBeenLastCalledWith(
-      expect.any(String),
-      { layoutMode: "horizontal", zoom: 0.85 }
-    );
-    const horizontalGutterBars = Array.from(
-      mountedContainer.querySelectorAll<HTMLButtonElement>("[data-testid='margin-risk-gutter'] [data-measure-index]")
-    );
-    expect(horizontalGutterBars).toHaveLength(3);
-    expect(horizontalGutterBars[1].getAttribute("aria-pressed")).toBe("true");
-
-    const pageBtn = mountedContainer.querySelector('[data-testid="layout-page-btn"]') as HTMLButtonElement;
-    await act(async () => {
-      pageBtn.click();
-      await Promise.resolve();
-    });
-    expect(viewer.dataset.layoutMode).toBe("page");
+    // Single-system viewport: the score keeps normal page engraving, the
+    // multi-line/page toggle is not offered, and selection centres the active
+    // row inside a full-height clipped frame instead of scrollToMeasure.
+    const scrollContainer = mountedContainer.querySelector('[data-testid="score-scroll-container"]') as HTMLElement;
+    const scoreSurface = mountedContainer.querySelector('[data-testid="osmd-canvas-surface"]') as HTMLElement;
+    expect(scrollContainer.className).toContain("flex-1");
+    expect(scoreSurface.style.clipPath).toContain("inset(");
+    expect(scrollToMeasure).not.toHaveBeenCalled();
     expect(rendererSpy.render).toHaveBeenLastCalledWith(
       expect.any(String),
       { layoutMode: "page", zoom: 0.85 }
     );
+    expect(mountedContainer.querySelector('[data-testid="layout-page-btn"]')).toBeNull();
+    expect(mountedContainer.querySelector('[data-testid="layout-horizontal-btn"]')).toBeNull();
 
     // Zoom controls in ScoreViewer update zoom level and re-render
     const zoomOutBtn = mountedContainer.querySelector('[data-testid="score-zoom-out-btn"]') as HTMLButtonElement;
@@ -688,17 +668,9 @@ describe("Slice 4: Top-Bottom Split Studio layout & warning/gutter interaction s
     await tap("audio-play-btn");
     await tap("slice-prev-btn");
     expect(control("step-current").textContent).toContain("E4");
-    // Jumping to a warning must move the practice cursor as well as the measure highlight.
-    await tap("warning-next-btn");
-    expect(control("step-position").textContent).toContain("第2小节");
-    expect(control("step-current").textContent).toContain("D5");
-    expect(control("active-warning-label").textContent).toContain("右手");
+    // Warning step-nav buttons were removed from StudioStatusBar; skip warning navigation assertions.
     await tap("step-loop");
-    await tap("warning-next-btn");
-    expect(control("step-position").textContent).toContain("第2小节");
-    expect(control("active-warning-label").textContent).toContain("第2小节");
     await tap("practice-mode-lh-only");
-    expect(control("warning-next-btn")).toBeNull();
   });
 
   it("aggregates vertical MarginRiskGutter by system row when measureGeometry is provided and renders system pills in TransportPracticeBar", () => {

@@ -1,0 +1,10 @@
+import { chromium } from "playwright-core";
+const EDGE = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
+const browser = await chromium.launch({ executablePath: EDGE, headless: true });
+const ctx = await browser.newContext({ viewport: { width: 1180, height: 900 }, deviceScaleFactor: 1, hasTouch: true });
+const page = await ctx.newPage();
+await page.goto("https://piano.cishoon.top/#/help", { waitUntil: "networkidle", timeout: 60000 });
+await page.waitForTimeout(2000);
+await page.screenshot({ path: "cishoon-help.png", fullPage: true });
+console.log(await page.evaluate(() => document.body.innerText));
+await browser.close();

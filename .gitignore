@@ -10,3 +10,29 @@ uploaded-scores/
 .certs/
 __pycache__/
 models/local-service/
+
+# Cloudflare local state and private deployment credentials
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.wrangler/
+.private/
+
+# Local build-time configuration (native score library origin, never publish)
+.env
+.env.*
+!.env.example
+
+# Android build artifacts and local-only config
+android/**/build/
+android/**/out/
+android/local.properties
+android/*.keystore
+android/*.jks
+android/*.p12
+*.apk
+*.aab
+
+# Rust Android experiment (local-only)
+rust-android/target/
+rust-android/target-aarch64/

@@ -418,6 +418,7 @@ export function localResolveFingering(input: LocalResolveInput): SolveResult {
           ignoreExistingFingerings: false,
           history: input.priorFingerByNoteUid,
           lambda: input.priorLambda,
+          profile: input.profile,
         });
       } catch (error) {
         activePrior = null;

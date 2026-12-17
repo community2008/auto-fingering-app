@@ -1,6 +1,7 @@
-import type { Finger, Hand, OnsetSlice } from "../domain/types";
+import type { Finger, Hand, HandSpanProfile, OnsetSlice } from "../domain/types";
 
-export type PriorMode = "local-service" | "sequence" | "temporal" | "model-assist";
+/** "dynamic" is the offline pianoplayer-style velocity optimiser (new default). */
+export type PriorMode = "local-service" | "sequence" | "temporal" | "model-assist" | "dynamic";
 export type ModelMode = PriorMode;
 export type BundledModelMode = Exclude<PriorMode, "local-service">;
 export function isBundledPriorDisabled(): boolean {
@@ -8,10 +9,14 @@ export function isBundledPriorDisabled(): boolean {
   return value === "0" || value === "false";
 }
 
-export const DEFAULT_PRIOR_MODE: PriorMode = isBundledPriorDisabled() ? "local-service" : "sequence";
+export const DEFAULT_PRIOR_MODE: PriorMode = isBundledPriorDisabled() ? "local-service" : "dynamic";
 export const LOCAL_SERVICE_LAMBDA = 1.0;
 export const TEMPORAL_LAMBDA = 1.25;
 export const SEQUENCE_LAMBDA = 10;
+/** Default strength for the Lumikey (model-assist) prior. */
+export const MODEL_ASSIST_LAMBDA = 2.0;
+/** Default strength for the offline dynamic (pianoplayer-style) backend. */
+export const DYNAMIC_LAMBDA = 1.0;
 
 /**
  * The temporal and Lumikey priors use a capped log loss. The sequence
@@ -23,7 +28,9 @@ export const DEFAULT_PRIOR_PER_NOTE_CAP = 6.0;
 export function defaultStrength(mode: PriorMode) {
   if (mode === "local-service") return LOCAL_SERVICE_LAMBDA;
   if (mode === "sequence") return SEQUENCE_LAMBDA;
-  return mode === "temporal" ? TEMPORAL_LAMBDA : DEFAULT_PRIOR_LAMBDA;
+  if (mode === "temporal") return TEMPORAL_LAMBDA;
+  if (mode === "dynamic") return DYNAMIC_LAMBDA;
+  return MODEL_ASSIST_LAMBDA;
 }
 
 /**
@@ -109,7 +116,12 @@ export interface FingeringPrior {
    */
   buildStructuredTable?(
     onsetSlices: readonly OnsetSlice[],
-    options?: { ignoreExistingFingerings?: boolean; lambda?: number }
+    options?: {
+      ignoreExistingFingerings?: boolean;
+      lambda?: number;
+      /** Solver hand-size profile, so physical priors can match it. */
+      profile?: HandSpanProfile;
+    }
   ): PriorTable;
 }
 

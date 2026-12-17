@@ -286,7 +286,7 @@ describe("Web MIDI packet parsing & hot-plug controller", () => {
 });
 
 describe("<App /> Web MIDI integration, Practice Settings & local sound", () => {
-  it("updates header status and Practice Settings device list on hot-plug, highlights keys on NoteOn/NoteOff/CC64, and gates audio by MIDI Local Sound", async () => {
+  it("updates header status and Practice Settings device list on hot-plug, highlights keys on NoteOn/NoteOff/CC64, and always-on MIDI Local Sound triggers audio", async () => {
     const dev1 = makeMockInput("dev-1", "Roland FP-30X");
     const access = makeMockMidiAccess([dev1]);
     const { startedNotes, audioDeps } = createSpyAudioDeps();
@@ -332,13 +332,13 @@ describe("<App /> Web MIDI integration, Practice Settings & local sound", () => 
     expect(settingsBtn.textContent).toContain("已连接 2 台");
     expect(Array.from(select.options).map((o) => o.value)).toEqual(["all", "dev-1", "dev-2"]);
 
-    // MIDI Local Sound defaults to OFF -> NoteOn highlights key 60 without triggering audio
+    // MIDI Local Sound defaults to ON -> NoteOn highlights key 60 AND triggers audio
     await act(async () => {
       dev1.emitMessage([0x90, 60, 100]);
     });
     const key60 = mountedContainer.querySelector('[data-testid="piano-key-60"]')!;
     expect(key60.getAttribute("data-key-pressed")).toBe("true");
-    expect(startedNotes.length).toBe(0);
+    expect(startedNotes.some((n) => n.note === 60)).toBe(true);
 
     // CC 64 Sustain pressed
     await act(async () => {
@@ -354,17 +354,16 @@ describe("<App /> Web MIDI integration, Practice Settings & local sound", () => 
     expect(key60.getAttribute("data-key-pressed")).not.toBe("true");
     expect(mountedContainer.querySelector('[data-testid="midi-sustain-indicator"]')).toBeNull();
 
-    // Enable MIDI Local Sound -> NoteOn triggers PianoAudioEngine
-    const localSoundToggle = mountedContainer.querySelector('[data-testid="midi-local-sound-toggle"]') as HTMLInputElement;
-    expect(localSoundToggle.checked).toBe(false);
-    await act(async () => {
-      localSoundToggle.click();
-    });
-    expect(localSoundToggle.checked).toBe(true);
+    // MIDI Local Sound toggle removed — now always ON; verify the static label is shown
+    const localSoundInfo = mountedContainer.querySelector('[data-testid="practice-settings-modal"]')?.textContent;
+    expect(localSoundInfo).toContain("已固定开启");
 
+    // Local Sound is always on, so NoteOn from a second device also triggers audio
+    const beforeSecondDeviceNotes = startedNotes.length;
     await act(async () => {
       dev2.emitMessage([0x90, 64, 95]);
     });
+    expect(startedNotes.length).toBeGreaterThan(beforeSecondDeviceNotes);
     expect(startedNotes.some((n) => n.note === 64)).toBe(true);
   });
 

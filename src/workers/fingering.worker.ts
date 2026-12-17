@@ -1,6 +1,10 @@
 import type { FingeringPrior } from "../domain/types";
 import { getCachedPrior, loadPrior } from "../prior/loader";
-import { checkRemoteServiceHealth, fetchStructuredRemotePrior } from "../prior/remoteService";
+import {
+  checkRemoteServiceHealth,
+  createRemotePriorFromResponse,
+  fetchStructuredRemotePrior,
+} from "../prior/remoteService";
 import { applyAnchorOverridesToSlices, localResolveFingering } from "../solver/localResolve";
 import { solveFingering } from "../solver/solveFingering";
 import type { WorkerRequest, WorkerResponse } from "./protocol";
@@ -82,6 +86,8 @@ export async function handleWorkerRequestAsync(
   try {
     if (mode === "local-service") {
       if (req.type === "load-prior") {
+        // Weights are loaded natively at app start; a bundled native prior confirms readiness.
+        if (req.nativePrior) return handleWorkerRequest(req);
         const health = await checkRemoteServiceHealth();
         if (!health.ok) {
           return {
@@ -91,6 +97,10 @@ export async function handleWorkerRequestAsync(
           };
         }
         return handleWorkerRequest(req);
+      }
+      if (req.nativePrior) {
+        const prior = createRemotePriorFromResponse(req.nativePrior.payloads, req.nativePrior.response);
+        return handleWorkerRequest(req, prior);
       }
       const effectiveSlices =
         req.type === "local-resolve"

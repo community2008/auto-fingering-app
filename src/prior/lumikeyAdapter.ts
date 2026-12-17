@@ -4,7 +4,7 @@
  * Token encoding (`buildTokens`, `isBlackKey`, `midiToPitchClass`) is adapted from
  * `@lumikey/piano-fingering-model` (MIT License, https://github.com/lumikey/piano-fingering-model).
  */
-import type { Finger, Hand, OnsetSlice } from "../domain/types";
+import type { Finger, Hand, HandSpanProfile, OnsetSlice } from "../domain/types";
 import {
   DEFAULT_PRIOR_LAMBDA,
   DEFAULT_PRIOR_PER_NOTE_CAP,
@@ -208,12 +208,13 @@ export function buildPriorTableForSlices(
     history?: Readonly<Record<string, Finger>>;
     lambda?: number;
     perNoteCap?: number;
+    profile?: HandSpanProfile;
   }
 ): PriorTable {
   const ignoreExistingFingerings = Boolean(options?.ignoreExistingFingerings);
   const lambda = options?.lambda ?? prior.defaultLambda ?? DEFAULT_PRIOR_LAMBDA;
   if (prior.buildStructuredTable) {
-    return prior.buildStructuredTable(onsetSlices, { ignoreExistingFingerings, lambda });
+    return prior.buildStructuredTable(onsetSlices, { ignoreExistingFingerings, lambda, profile: options?.profile });
   }
   const perNoteCap = options?.perNoteCap ?? DEFAULT_PRIOR_PER_NOTE_CAP;
   const noteLogProbsByUid: Record<string, Float32Array> = {};

@@ -1,6 +1,6 @@
 {
   "name": "musicxml-auto-fingering",
-  "version": "0.1.0",
+  "version": "1.4.0",
   "private": true,
   "type": "module",
   "bin": {
@@ -20,6 +20,16 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@capacitor/android": "^7.6.11",
+    "@capacitor/app": "^7.1.2",
+    "@capacitor/browser": "^7.0.5",
+    "@capacitor/cli": "^7.6.11",
+    "@capacitor/core": "^7.6.11",
+    "@capacitor/filesystem": "^7.1.9",
+    "@capacitor/preferences": "^7.0.4",
+    "@capacitor/share": "^7.0.4",
+    "@capacitor/status-bar": "^7.0.6",
+    "@tonejs/midi": "^2.0.28",
     "jszip": "^3.10.2",
     "opensheetmusicdisplay": "^2.3.1",
     "playwright-core": "^1.65.1",

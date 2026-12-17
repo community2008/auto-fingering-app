@@ -47,6 +47,12 @@ import {
 } from "../midi/webMidi";
 import { useGuidedSessionStore } from "../store/useGuidedSessionStore";
 import { useStudioStore } from "../store/useStudioStore";
+import { readAppSettings, writeAppSettings } from "../settings/appSettings";
+
+/** ~40 React commits/sec is smooth enough for hand posture and avoids
+ *  re-rendering the whole studio at the display's full refresh rate.
+ *  Audio scheduling and cursor/slice sync stay on the engine's own rAF loop. */
+const FRAME_EMIT_STEP_SCORE_SEC = 1 / 40;
 
 const PIANO_TIMBRE_STORAGE_KEY = "auto-fingering:piano-timbre";
 
@@ -138,7 +144,10 @@ export function usePlaybackAndMidi({
   const [playbackSpeed, setPlaybackSpeed] = useState<SpeedMultiplier>(1.0);
   const [metronomeEnabled, setMetronomeEnabled] = useState<boolean>(false);
   const [metronomeVolume, setMetronomeVolume] = useState<number>(0.7);
-  const [countInEnabled, setCountInEnabled] = useState<boolean>(false);
+  // App-level setting: one-bar count-in defaults to on and persists across launches.
+  const [countInEnabled, setCountInEnabled] = useState<boolean>(() => readAppSettings().countInEnabled);
+  const countInEnabledRef = useRef(countInEnabled);
+  countInEnabledRef.current = countInEnabled;
   const [activeMetronomeBeat, setActiveMetronomeBeat] = useState<MetronomeBeatEvent | null>(null);
   const activeMetronomeBeatRef = useRef<MetronomeBeatEvent | null>(null);
   const [freeAcousticState, setFreeAcousticState] = useState<FreeAcousticState | null>(null);
@@ -156,10 +165,15 @@ export function usePlaybackAndMidi({
   const [cursorTarget, setCursorTarget] = useState<CursorSyncTarget | null>(null);
   const [playbackFrame, setPlaybackFrame] = useState<PlaybackFrame | null>(null);
   const playbackFrameRef = useRef<PlaybackFrame | null>(null);
+  // The engine emits a frame on every rAF tick. Re-rendering the whole studio
+  // (88-key SVG, score viewer, transport) at display refresh rate is the main
+  // source of playback jank on Android WebView. Keep the imperative ref exact,
+  // but only commit React state when the score position advances meaningfully.
+  const emittedFrameRef = useRef<PlaybackFrame | null>(null);
   const [abPickStep, setAbPickStep] = useState<AbPickStep>("idle");
   const [abPickStartMeasure, setAbPickStartMeasure] = useState<number | null>(null);
 
-  const [midiLocalSound, setMidiLocalSound] = useState<boolean>(false);
+  const [midiLocalSound, setMidiLocalSound] = useState<boolean>(true);
   const [midiState, setMidiState] = useState<MidiConnectionState>({
     status: "unsupported",
     devices: [],
@@ -243,7 +257,18 @@ export function usePlaybackAndMidi({
       },
       onCursorSync: setCursorTarget,
       onFrame: (frame) => {
+        // Imperative consumers (e.g. handlers reading playbackFrameRef) always
+        // see the exact latest position; this ref update costs nothing.
         playbackFrameRef.current = frame;
+        const last = emittedFrameRef.current;
+        const force =
+          frame === null ||
+          !last ||
+          frame.state !== last.state ||
+          frame.scoreSec < last.scoreSec || // seek or AB-loop restart
+          Math.abs(frame.scoreSec - last.scoreSec) >= FRAME_EMIT_STEP_SCORE_SEC;
+        if (!force) return;
+        emittedFrameRef.current = frame;
         setPlaybackFrame(frame);
       },
       onMetronomeBeat: (beat) => {
@@ -285,12 +310,33 @@ export function usePlaybackAndMidi({
       },
     });
     playbackEngineRef.current = engine;
+    engine.setCountInEnabled(countInEnabledRef.current);
     return () => {
       engine.dispose();
       playbackEngineRef.current = null;
       audioEngineRef.current = null;
     };
   }, [audioDeps, updatePlaybackState, midiCapture]);
+
+  /** Immediate audition path: once samples/synth are ready, trigger on the same
+   *  task instead of waiting a promise tick, which keeps fast key runs tight. */
+  const triggerAuditionNote = (midi: number, velocity: number) => {
+    const audio = audioEngineRef.current;
+    if (!audio) return;
+    const status = audio.getStatus();
+    if (status === "samples" || status === "synth") {
+      const ctx = audio.getAudioContext();
+      const ctxState = ctx.state as string;
+      if (ctxState !== "suspended" && ctxState !== "interrupted") {
+        audio.triggerNote({ midi, time: ctx.currentTime, duration: 0.35, velocity });
+        return;
+      }
+    }
+    void audio.prepare().then(() => {
+      const ctx = audio.getAudioContext();
+      audio.triggerNote({ midi, time: ctx.currentTime, duration: 0.35, velocity });
+    });
+  };
 
   const handleMidiInputEvent = (event: MidiInputEvent) => {
     midiCapture.record(event);
@@ -321,18 +367,7 @@ export function usePlaybackAndMidi({
         ? midiLocalSoundRef.current
         : event.source !== "midi" || midiLocalSoundRef.current;
       if (shouldPlayLocalAudio) {
-        const audio = audioEngineRef.current;
-        if (audio) {
-          void audio.prepare().then(() => {
-            const ctx = audio.getAudioContext();
-            audio.triggerNote({
-              midi: event.midi,
-              time: ctx.currentTime,
-              duration: 0.35,
-              velocity: event.velocity,
-            });
-          });
-        }
+        triggerAuditionNote(event.midi, event.velocity);
       }
       if (waitingActive) {
         waitingState.processWaitingNoteOn(event.midi);
@@ -524,11 +559,11 @@ export function usePlaybackAndMidi({
   };
 
   const handleToggleCountIn = () => {
-    setCountInEnabled((prev) => {
-      const next = !prev;
-      playbackEngineRef.current?.setCountInEnabled(next);
-      return next;
-    });
+    const next = !countInEnabledRef.current;
+    countInEnabledRef.current = next;
+    setCountInEnabled(next);
+    playbackEngineRef.current?.setCountInEnabled(next);
+    writeAppSettings({ countInEnabled: next });
   };
 
   const handleChangePianoTimbre = (nextTimbre: PianoTimbreId) => {

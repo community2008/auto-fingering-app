@@ -1,5 +1,6 @@
 import type { ScoreDocument } from "../domain/types";
 import { buildTickToSecMapper } from "../musicxml/parser";
+import { getAudioBus } from "./audioBus";
 
 export interface MetronomeBeatEvent {
   measureIndex: number;
@@ -45,7 +46,7 @@ export function createMetronomeAudio(getAudioContext: () => AudioContext): Metro
     if (!masterGain || masterCtx !== ctx) {
       masterGain = ctx.createGain();
       masterGain.gain.value = volume;
-      masterGain.connect(ctx.destination);
+      masterGain.connect(getAudioBus(ctx).input);
       masterCtx = ctx;
     }
     return masterGain;

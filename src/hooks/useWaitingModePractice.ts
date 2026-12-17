@@ -365,7 +365,7 @@ export function useWaitingModePractice({
     if (effectivePracticeMode === "both" || step.accompanimentNotes.length === 0) return;
     const audio = audioEngineRef.current;
     if (!audio) return;
-    void audio.prepare().then(() => {
+    const fire = () => {
       const ctx = audio.getAudioContext();
       const now = ctx.currentTime;
       for (const note of step.accompanimentNotes) {
@@ -375,7 +375,13 @@ export function useWaitingModePractice({
           duration: Math.max(0.08, note.durationSec / playbackSpeed),
         });
       }
-    });
+    };
+    const status = audio.getStatus();
+    if (status === "samples" || status === "synth") {
+      fire();
+      return;
+    }
+    void audio.prepare().then(fire);
   };
 
   const triggerStepAdvanceMetronome = (step: PracticeStep) => {

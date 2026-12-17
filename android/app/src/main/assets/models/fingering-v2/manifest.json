@@ -1,0 +1,59 @@
+{
+  "version": "v2.9",
+  "format": "onnx-opset17",
+  "use_tta": true,
+  "use_marginals": true,
+  "structured_weights": {
+    "unary": 1.0,
+    "transition": 0.0,
+    "intraChord": 0.25,
+    "chordTuple": 0.0,
+    "ergonomic": 0.008
+  },
+  "models": [
+    {
+      "file": "v26_s3_bilstm192_o2_pure_scratch.onnx",
+      "source": "v26_s3_bilstm192_o2_pure_scratch.pt",
+      "in_dim": 176,
+      "out_dim": 125,
+      "use_tta": true,
+      "repr_dim": 384,
+      "temperature": 1.35,
+      "bytes": 7943375,
+      "weight": 1.0
+    },
+    {
+      "file": "v27_bilstm192_d224_o2_hand_ft.onnx",
+      "source": "v27_bilstm192_d224_o2_hand_ft.pt",
+      "in_dim": 192,
+      "out_dim": 125,
+      "use_tta": false,
+      "repr_dim": 448,
+      "temperature": 1.7,
+      "bytes": 10635195,
+      "weight": 1.0
+    },
+    {
+      "file": "v28w_bilstm240_d224_L2_hand.onnx",
+      "source": "v28w_bilstm240_d224_L2_hand.pt",
+      "in_dim": 240,
+      "out_dim": 125,
+      "use_tta": false,
+      "repr_dim": 448,
+      "temperature": 1.35,
+      "bytes": 10979259,
+      "weight": 1.0
+    },
+    {
+      "file": "v29_pre_conf240_d192_L4_wide.onnx",
+      "source": "v29_pre_conf240_d192_L4_wide.pt",
+      "in_dim": 240,
+      "out_dim": 125,
+      "use_tta": true,
+      "repr_dim": 192,
+      "temperature": 1.35,
+      "bytes": 9891039,
+      "weight": 1.0
+    }
+  ]
+}

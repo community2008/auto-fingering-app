@@ -15,6 +15,7 @@ import {
 } from "../domain/types";
 import type { BridgeHandPositionPreview } from "../guided/bridgeWindow";
 import { QWERTY_TO_MIDI } from "../midi/webMidi";
+import { isNativeApp } from "../platform";
 import { isBlackKey, midiToPitchLabel } from "../solver/keyboard";
 import { whiteKeyIndexToMidi } from "./dualTrackModel";
 import {
@@ -317,6 +318,7 @@ export function UnifiedPiano88({
 }: UnifiedPiano88Props) {
   const dimRh = practiceMode === "lh-only";
   const dimLh = practiceMode === "rh-only";
+  const nativeApp = isNativeApp();
   const keys = usePianoKeys({ onVirtualNoteOn, onVirtualNoteOff, onAuditionMidi });
 
   const postureIndex = useMemo(() => {
@@ -327,7 +329,7 @@ export function UnifiedPiano88({
   const [skin, setSkin] = useState(false);
   const [zoom, setZoom] = useState(false);
   const [showTypingKeys, setShowTypingKeys] = useState(false);
-  const showLayout = showTypingKeys && !scaffoldingHideTargets && (!scoreDoc || Boolean(typingRange && practiceGuide));
+  const showLayout = !nativeApp && showTypingKeys && !scaffoldingHideTargets && (!scoreDoc || Boolean(typingRange && practiceGuide));
   const transpose = typingRange?.transpose ?? 0;
   const typingKeys = useMemo(() => {
     const labels = new Map<number, string>();
@@ -453,13 +455,17 @@ export function UnifiedPiano88({
         {!scoreDoc ? (
           <div className="keyboard-intro">
             <h2 className="welcome-heading">
-              <StudioIcon name="piano" size={21} />虚拟钢琴 <small>88 键</small>
+              <StudioIcon name="piano" size={21} />钢琴键盘 <small>88 键</small>
             </h2>
             <p>
-              点击琴键或按 <kbd>Z–M</kbd> / <kbd>Q–I</kbd> 试听
-              <button type="button" className="typing-labels" {...typingToggle}>
-                {showTypingKeys ? "隐藏键位" : "显示键位"}
-              </button>
+              {nativeApp ? "点击琴键试听" : (
+                <>
+                  点击琴键或按 <kbd>Z–M</kbd> / <kbd>Q–I</kbd> 试听
+                  <button type="button" className="typing-labels" {...typingToggle}>
+                    {showTypingKeys ? "隐藏键位" : "显示键位"}
+                  </button>
+                </>
+              )}
             </p>
             {sustainPedalPressed && (
               <span data-testid="midi-sustain-indicator" className="text-xs text-amber-800">延音踏板</span>
@@ -495,7 +501,7 @@ export function UnifiedPiano88({
                   {onToggleWaitingSound && (
                     <button type="button" className="waiting-sound" data-testid="waiting-sound"
                       aria-pressed={waitingSound} onClick={onToggleWaitingSound}
-                      title="等待模式下，用浏览器为虚拟键盘、电脑键盘和 MIDI 按键发声">
+                      title="等待模式下，为屏幕琴键与 MIDI 按键发声">
                       按键发声{waitingSound ? "开" : "关"}
                     </button>
                   )}
@@ -615,7 +621,7 @@ export function UnifiedPiano88({
                 </span>
               )}
               <span className="hidden whitespace-nowrap text-[11px] text-slate-400 2xl:inline">
-                点击琴键或按 Z–M / Q–I 键试听
+                {nativeApp ? "点击琴键试听" : "点击琴键或按 Z–M / Q–I 键试听"}
               </span>
               {slices.length > 0 && !practiceGuide && (
                 <>
@@ -1121,27 +1127,34 @@ export function UnifiedPiano88({
           </svg>
         </div>
         {practiceGuide}
-        {!practiceGuide && !scaffoldingHideTargets && badges.length > 0 && (
-          <div className="flex flex-wrap items-center justify-center gap-x-3 gap-y-0.5 py-0.5 text-[11px] text-slate-600">
-            {(["LH", "RH"] as const).map((hand) => {
-              const entries = badges.filter((b) => b.hand === hand);
-              if (!entries.length) return null;
-              return (
-                <span key={hand} className={hand === "LH" ? "text-indigo-700" : "text-teal-800"}>
-                  {hand === "LH" ? "左手" : "右手"}{entries[0].targetOnly ? "目标" : ""}{"　"}
-                  {entries
-                    .map((b) => `${midiToPitchLabel(b.midi)} · ${b.finger} 指${b.held ? "保持" : ""}`)
-                    .join("　")}
+        {/* Always keep this legend row mounted at a fixed height. Previously it
+            was conditionally rendered on badges.length, so it appeared and
+            disappeared between notes and shifted the whole workspace layout. */}
+        {!practiceGuide && !scaffoldingHideTargets && (
+          <div className="flex h-[21px] flex-nowrap items-center justify-center gap-x-3 overflow-hidden whitespace-nowrap py-0.5 text-[11px] text-slate-600">
+            {badges.length > 0 && (
+              <>
+                {(["LH", "RH"] as const).map((hand) => {
+                  const entries = badges.filter((b) => b.hand === hand);
+                  if (!entries.length) return null;
+                  return (
+                    <span key={hand} className={hand === "LH" ? "text-indigo-700" : "text-teal-800"}>
+                      {hand === "LH" ? "左手" : "右手"}{entries[0].targetOnly ? "目标" : ""}{"　"}
+                      {entries
+                        .map((b) => `${midiToPitchLabel(b.midi)} · ${b.finger} 指${b.held ? "保持" : ""}`)
+                        .join("　")}
+                    </span>
+                  );
+                })}
+                <span className="text-slate-500">
+                  实心新按　双圈保持{showUpcomingPreview ? "　上沿预告下一步" : ""}
+                  {badges.some((b) => b.targetOnly) && <span className="text-amber-800">　虚线为谱面目标</span>}
                 </span>
-              );
-            })}
-            <span className="text-slate-500">
-              实心新按　双圈保持{showUpcomingPreview ? "　上沿预告下一步" : ""}
-              {badges.some((b) => b.targetOnly) && <span className="text-amber-800">　虚线为谱面目标</span>}
-            </span>
+              </>
+            )}
           </div>
         )}
-      </div>
+       </div>
     </section>
   );
 }

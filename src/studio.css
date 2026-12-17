@@ -51,7 +51,7 @@
   --width: 1572px;
   --gutter: 14px;
   display: flex;
-  height: 100dvh;
+  height: calc(100dvh / var(--ui-scale, 1));
   min-height: 620px;
   flex-direction: column;
   overflow: hidden;
@@ -420,3 +420,97 @@
 }
 .keyboard-intro .typing-labels { margin-left: 8px; padding: 5px 8px; }
 .typing-labels[aria-pressed=true] { background: #c8e8e2; color: #07443e; }
+
+/* Device-adaptive layout: fit phone screens instead of a fixed 768px canvas. */
+@media (max-width: 767px) {
+  .workspace {
+    --gutter: 8px;
+    height: calc(100dvh / var(--ui-scale, 1));
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .workspace-main { padding-block: 3px; gap: 3px; min-height: 180px; }
+  .studio-nav {
+    flex-wrap: wrap;
+    width: calc(100% - 2 * var(--gutter));
+    min-height: 0;
+    padding-block: 5px;
+    gap: 5px 8px;
+  }
+  .studio-brand { order: 1; font-size: 17px; gap: 8px; }
+  .studio-brand img { width: 30px; height: 30px; }
+  .workspace .studio-brand span { display: none; }
+  .file-tools { order: 2; margin-right: 0; margin-left: 0; }
+  .file-tools .nav-action span { display: none; }
+  .start-page .score-library span { display: inline; }
+  .nav-action { min-height: 34px; padding-inline: 7px; gap: 5px; }
+  .studio-nav .midi-status,
+  .studio-nav .settings-label { display: none; }
+  .studio-settings { order: 4; margin-left: auto; padding-inline: 6px; }
+  [data-testid="guided-launch-strip"] { order: 3; }
+  .workspace .edit-tools {
+    position: relative;
+    order: 5;
+    flex: 1 1 100%;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    margin-inline: 0;
+    gap: 6px;
+    white-space: nowrap;
+    min-width: 0;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .workspace .edit-tools::-webkit-scrollbar { display: none; }
+  .workspace .edit-tools > * { flex-shrink: 0; }
+  .workspace .edit-tools .hand-selector button { padding: 4px 7px; }
+  .workspace .practice-settings > span { position: absolute; clip-path: inset(50%); width: 1px; overflow: hidden; }
+  .workspace .practice-settings { min-width: 30px; padding: 4px; }
+
+  .workspace .keyboard,
+  .start-page .keyboard { padding-left: 8px; padding-right: 8px; }
+  .keyboard-scroll > svg { min-width: clamp(560px, 170vw, 720px); }
+  .keyboard-toolbar { padding-bottom: 2px; }
+  .workspace .step-guide { gap: 8px; padding-inline: 6px; }
+  .workspace .step-guide button { height: 29px; padding-inline: 8px; }
+  .workspace .transport { padding-inline: 8px; }
+  .workspace .transport-row {
+    position: relative;
+    flex-wrap: nowrap;
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding-bottom: 2px;
+  }
+  .workspace .transport-row::-webkit-scrollbar { display: none; }
+  .workspace .transport-row > * { flex-shrink: 0; }
+  .workspace .practice-overview { padding: 3px 8px; gap: 3px 10px; }
+  .workspace .step-guide { min-height: 0; padding-block: 4px; }
+}
+@media (max-width: 767px) and (max-height: 700px) {
+  .workspace .keyboard-scroll > svg { min-width: 520px; }
+  .workspace .step-guide button { height: 26px; padding-inline: 7px; }
+  .workspace .step-note { font-size: 13px; padding-block: 2px; }
+  .workspace .backup-reminder { display: none; }
+  .workspace-main { min-height: 240px; }
+  .workspace .practice-overview { padding-block: 2px; }
+}
+
+/* Short screens (landscape phones, split screen): keep the score readable and
+   let the workspace scroll vertically instead of collapsing the score pane. */
+@media (max-height: 560px) {
+  .workspace {
+    height: calc(100dvh / var(--ui-scale, 1));
+    min-height: 0;
+    overflow-y: auto;
+  }
+  .workspace-main {
+    flex: 0 0 auto;
+    height: clamp(220px, 58dvh, 340px);
+    min-height: 0;
+  }
+  .workspace .keyboard-scroll > svg { max-height: 96px; }
+  .workspace .backup-reminder { display: none; }
+}

@@ -1,0 +1,16 @@
+import { chromium } from "playwright-core";
+const EDGE = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
+const URL = "https://127.0.0.1:4173/";
+const browser = await chromium.launch({ executablePath: EDGE, headless: true, args: ["--ignore-certificate-errors"] });
+const ctx = await browser.newContext({ viewport: { width: 1360, height: 900 }, deviceScaleFactor: 1 });
+const page = await ctx.newPage();
+const errs = [];
+page.on("pageerror", e => errs.push("pageerror: " + e.message));
+page.on("console", m => { if (m.type() === "error") errs.push("console: " + m.text()); });
+await page.goto(URL, { waitUntil: "networkidle", timeout: 60000 });
+await page.waitForTimeout(1500);
+await page.screenshot({ path: "verify-home.png", fullPage: true });
+console.log("=== HOME text ===");
+console.log((await page.evaluate(() => document.body.innerText)).slice(0, 1200));
+console.log("=== errors ===", errs.slice(0, 15));
+await browser.close();

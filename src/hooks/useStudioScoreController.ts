@@ -27,6 +27,7 @@ import type { PriorLoadProgress } from "../prior/loader";
 import { applyAnchorOverridesToSlices, localResolveFingering } from "../solver/localResolve";
 import { computeNextAnchorState, useStudioStore } from "../store/useStudioStore";
 import { createSolverClient, SolverCancelledError, type SolverClient } from "../workers/solverClient";
+import { writeAppSettings } from "../settings/appSettings";
 import type { PlaybackEngine } from "../audio/playbackEngine";
 
 export interface UseStudioScoreControllerOptions {
@@ -215,6 +216,7 @@ export function useStudioScoreController({
 
   const handlePriorModeChange = (nextMode: PriorMode) => {
     useStudioStore.getState().setPriorMode(nextMode);
+    writeAppSettings({ priorMode: nextMode, priorLambda: useStudioStore.getState().priorLambda });
     const request = ++modelRequest.current;
     setPriorLoading(false);
     setPriorFallbackReason(null);
@@ -252,6 +254,7 @@ export function useStudioScoreController({
 
   const handlePriorLambdaChange = (nextLambda: number) => {
     useStudioStore.getState().setPriorLambda(nextLambda);
+    writeAppSettings({ priorLambda: nextLambda });
     if (rawXmlText) {
       void reSolveScore(
         rawXmlText,

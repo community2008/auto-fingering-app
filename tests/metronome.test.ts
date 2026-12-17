@@ -12,6 +12,7 @@ import { createPianoAudioEngine } from "../src/audio/pianoAudio";
 import { createPlaybackEngine, type CursorSyncTarget } from "../src/audio/playbackEngine";
 import { buildMetronomeBeats, buildCountInBeats, type MetronomeBeatEvent } from "../src/audio/metronome";
 
+import { disableCountInForSpec } from "./legacyCountIn";
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
 const METER_TEMPO_PICKUP_XML = `<?xml version="1.0" encoding="UTF-8"?>
@@ -390,6 +391,7 @@ describe("Slice 3: End-to-End Metronome & Count-In UI in <App />", () => {
 
     mountedContainer = document.createElement("div");
     document.body.appendChild(mountedContainer);
+    disableCountInForSpec();
     mountedRoot = createRoot(mountedContainer);
 
     await act(async () => {

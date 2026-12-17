@@ -5,6 +5,7 @@ import {
 } from "./lumikeyTransformer";
 import { createTemporalPrior, TEMPORAL_MODEL_BYTES } from "./temporal";
 import { createSequencePrior, SEQUENCE_MODEL_BYTES } from "./sequence";
+import { createDynamicPrior } from "./dynamicPrior";
 import { isBundledPriorDisabled, type BundledModelMode, type FingeringPrior } from "./types";
 export { isBundledPriorDisabled } from "./types";
 
@@ -41,7 +42,14 @@ function baseFor(mode: BundledModelMode, url?: string) {
   return (mode === "model-assist" && url?.trim() || "/models").replace(/\/+$/, "");
 }
 
+let dynamicPrior: FingeringPrior | null = null;
+function getDynamicPrior(): FingeringPrior {
+  if (!dynamicPrior) dynamicPrior = createDynamicPrior();
+  return dynamicPrior;
+}
+
 export function getCachedPrior(mode: BundledModelMode, url?: string): FingeringPrior | null {
+  if (mode === "dynamic") return getDynamicPrior();
   const entry = entries.get(mode);
   return entry?.baseUrl === baseFor(mode, url) ? entry.prior ?? null : null;
 }
@@ -92,6 +100,11 @@ export async function loadPrior(
   mode: BundledModelMode,
   options?: LoadLumikeyPriorOptions,
 ): Promise<FingeringPrior> {
+  // The dynamic backend is pure TypeScript: no downloaded weights, no service.
+  if (mode === "dynamic") {
+    options?.onProgress?.({ loadedBytes: 1, totalBytes: 1 });
+    return getDynamicPrior();
+  }
   if (isBundledPriorDisabled() && (mode !== "model-assist" || !options?.baseUrl?.trim())) {
     throw new Error("当前构建已关闭内置指法模型");
   }

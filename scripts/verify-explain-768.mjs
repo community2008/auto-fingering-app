@@ -1,0 +1,24 @@
+import { chromium } from "playwright-core";
+const EDGE = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
+const browser = await chromium.launch({ executablePath: EDGE, headless: true, args: ["--ignore-certificate-errors"] });
+const page = await (await browser.newContext({ viewport: { width: 768, height: 950 } })).newPage();
+const errs = [];
+page.on("pageerror", e => errs.push(e.message));
+await page.goto("https://127.0.0.1:4173/", { waitUntil: "networkidle" });
+await page.locator(".example-score").first().click();
+await page.waitForTimeout(2200);
+const t = page.locator('[data-testid="explain-mode-toggle"]');
+console.log("toggle text:", await t.innerText(), "visible:", await t.isVisible());
+await t.click();
+await page.waitForTimeout(300);
+console.log("pressed:", await t.getAttribute("aria-pressed"));
+// click a note on the score
+const note = page.locator('[data-testid="osmd-canvas-surface"] svg').first();
+await note.click({ position: { x: 260, y: 90 } });
+await page.waitForTimeout(600);
+console.log("explain popover:", await page.locator(".explain-popover").count());
+const txt = await page.locator(".explain-popover").innerText().catch(() => "");
+console.log("popover text:", txt.replace(/\n/g, " | ").slice(0, 220));
+await page.screenshot({ path: "verify-explain-768.png" });
+console.log("errors:", errs.slice(0, 3));
+await browser.close();

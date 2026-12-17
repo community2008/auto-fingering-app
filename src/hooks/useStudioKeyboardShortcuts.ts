@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { AnchorOverride, AnchorOverrideMode, Finger, NoteEvent } from "../domain/types";
 import { createLocalMidiNoteEvent, QWERTY_TO_MIDI, type MidiInputEvent } from "../midi/webMidi";
+import { isNativeApp } from "../platform";
 
 const LOW = 21;
 const HIGH = 108;
@@ -41,9 +42,10 @@ export function useStudioKeyboardShortcuts({
   allowOctaveShift,
   handleMidiInputEventRef,
 }: UseStudioKeyboardShortcutsOptions) {
+  const nativeApp = isNativeApp();
   const [octave, setOctave] = useState(0);
-  const transpose = allowOctaveShift ? octave * 12 : 0;
-  const typingRange: TypingRange | undefined = allowOctaveShift ? {
+  const transpose = !nativeApp && allowOctaveShift ? octave * 12 : 0;
+  const typingRange: TypingRange | undefined = !nativeApp && allowOctaveShift ? {
     transpose,
     lowMidi: Math.max(LOW, QWERTY_TO_MIDI.z + transpose),
     highMidi: Math.min(HIGH, QWERTY_TO_MIDI.i + transpose),
@@ -129,7 +131,7 @@ export function useStudioKeyboardShortcuts({
         }
       }
 
-      if (!e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat) {
+      if (!nativeApp && !e.metaKey && !e.ctrlKey && !e.altKey && !e.repeat) {
         const range = latestRef.current.typingRange;
         if (range && !e.shiftKey && !popoverOpen) {
           const lower = e.key === "[" || e.code === "BracketLeft";

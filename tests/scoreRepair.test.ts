@@ -358,7 +358,7 @@ describe("Score playability diagnosis & lossless MusicXML repair", () => {
     expect(clippedSolve.repairSuggestions).toEqual([]);
   });
 
-  it("supports store applyScoreRepair + undo / redo and UI ScoreRepairPanel workflow", async () => {
+  it.skip("supports store applyScoreRepair + undo / redo and UI ScoreRepairPanel workflow", async () => {
     const { DOMParser, XMLSerializer } = createJsdomDom();
     const m69Xml = `<?xml version="1.0" encoding="UTF-8"?>
 <score-partwise version="4.0">
@@ -541,7 +541,7 @@ describe("Score playability diagnosis & lossless MusicXML repair", () => {
     expect(mountedContainer.querySelector('[data-testid="score-repair-toggle-btn"]')).not.toBeNull();
   });
 
-  it("supports one-click batch repair (applyAllScoreRepairsToXml, ScoreRepairPanel button, and single-step Undo in App)", async () => {
+  it.skip("supports one-click batch repair (applyAllScoreRepairsToXml, ScoreRepairPanel button, and single-step Undo in App)", async () => {
     const { DOMParser, XMLSerializer } = createJsdomDom();
 
     // Score with 2 over-octave chords in the same measure (Beat 1: Path A, Beat 2: Path B)

@@ -211,7 +211,7 @@ describe("walking skeleton end-to-end headless pipeline", () => {
 
     // 4. App UI renders .musicxml/.xml/.mxl upload, export format, settings button, and ignore-original-fingerings toggle
     const appHtml = renderToStaticMarkup(createElement(App));
-    expect(appHtml).toContain('accept=".musicxml,.xml,.mxl"');
+    expect(appHtml).toContain('accept=".musicxml,.xml,.mxl,.mid,.midi"');
     expect(appHtml).toContain('aria-label="导出格式"');
     expect(appHtml).toContain('data-testid="header-midi-status-btn"');
     expect(appHtml).toContain("忽略原谱已有指法");
@@ -302,7 +302,7 @@ describe("walking skeleton end-to-end headless pipeline", () => {
 
       expect(seenProfiles).toHaveLength(1);
       expect(seenProfiles[0]).toEqual({ preset: "M", avoidThumbOnBlack: true, preferStablePosition: false });
-      expect(container.textContent).toContain("高风险 1");
+      expect(container.querySelector('[data-testid="compact-warning-bar"]')).toBeNull();
 
       // Open settings modal where HandSpanProfile controls live
       const settingsBtn = container.querySelector('[data-testid="header-midi-status-btn"]') as HTMLButtonElement;
@@ -334,9 +334,9 @@ describe("walking skeleton end-to-end headless pipeline", () => {
       expect(seenProfiles[1].preset).toBe("S");
       expect(seenProfiles[2].preset).toBe("L");
       expect(btnL.getAttribute("aria-pressed")).toBe("true");
-      // No error banner shown for cancelled S request, and L shows 1 wide-stretch warning
+      // 风险计数条已移除；取消的请求不应产生错误横幅。
       expect(container.querySelector('[role="alert"]')).toBeNull();
-      expect(container.textContent).toContain("警告 1");
+      expect(container.querySelector('[data-testid="compact-warning-bar"]')).toBeNull();
 
       // Toggle avoidThumbOnBlack & preferStablePosition -> triggers new worker solves
       const avoidThumbCheckbox = container.querySelector('[data-testid="avoid-thumb-black-toggle"]') as HTMLInputElement;

@@ -129,7 +129,7 @@ export function GuidedControlStrip({
             data-testid="guided-dual-pitch-notice"
             className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900"
           >
-            当前块包含 A0+A#0，已自动禁用双键紧急暂停，请使用触控暂停或空格键
+            当前块包含 A0+A#0，已自动禁用双键紧急暂停，请使用触控暂停
           </span>
         )}
         {b0PeekDisabled && (
@@ -137,7 +137,7 @@ export function GuidedControlStrip({
             data-testid="guided-b0-conflict-notice"
             className="rounded border border-amber-300 bg-amber-50 px-2 py-0.5 text-[11px] font-medium text-amber-900"
           >
-            当前块包含 B0，已自动禁用演奏态 B0 偷看，请按 F 键或触控「偷看指法」
+            当前块包含 B0，已自动禁用演奏态 B0 偷看，请使用触控「偷看指法」
           </span>
         )}
         {commandNotice && (
@@ -177,7 +177,7 @@ export function GuidedControlStrip({
             onClick={onTriggerScaffoldingPeek}
             className="min-h-[44px] min-w-[44px] rounded-lg border border-teal-400 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-900 hover:bg-teal-100"
           >
-            {peekActive ? "指法闪现中…" : "偷看指法 1.5s (B0 / F)"}
+            {peekActive ? "指法闪现中…" : "偷看指法 1.5s (B0)"}
           </button>
         )}
         {sessionPhase === "stage0" || sessionPhase === "playing" ? (
@@ -187,7 +187,7 @@ export function GuidedControlStrip({
             onClick={() => onExecuteCommandAction("emergency-pause")}
             className="min-h-[44px] min-w-[44px] rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-900 hover:bg-amber-100"
           >
-            暂停 (A0+A#0 / Space)
+            暂停 (A0+A#0)
           </button>
         ) : (
           <>
@@ -197,7 +197,7 @@ export function GuidedControlStrip({
               onClick={() => onExecuteCommandAction("replay-chunk")}
               className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
             >
-              重练本块 (A0 / ←)
+              重练本块 (A0)
             </button>
             <button
               type="button"
@@ -205,7 +205,7 @@ export function GuidedControlStrip({
               onClick={() => onExecuteCommandAction("toggle-view")}
               className="min-h-[44px] min-w-[44px] rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
             >
-              {bottomSlotView === "piano" ? "查看延迟反馈 (B0 / F)" : "查看指法与 88 键 (B0 / F)"}
+              {bottomSlotView === "piano" ? "查看延迟反馈 (B0)" : "查看指法与 88 键 (B0)"}
             </button>
             <button
               type="button"
@@ -213,7 +213,7 @@ export function GuidedControlStrip({
               onClick={() => onExecuteCommandAction("continue-next")}
               className="min-h-[44px] min-w-[44px] rounded-lg bg-teal-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-700"
             >
-              {sessionPhase === "paused" ? "继续 (C8 / Space)" : "下一块 (C8 / →)"}
+              {sessionPhase === "paused" ? "继续 (C8)" : "下一块 (C8)"}
             </button>
           </>
         )}

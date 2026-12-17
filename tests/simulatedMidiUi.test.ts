@@ -23,7 +23,18 @@ function studio() {
   const element = document.createElement("div");
   document.body.append(element);
   const app = root = createRoot(element);
-  const getAudioContext = vi.fn(() => { throw new Error("MIDI Local Sound should be off"); });
+  const getAudioContext = vi.fn(() => ({
+    state: "running",
+    resume: vi.fn().mockResolvedValue(undefined),
+    suspend: vi.fn().mockResolvedValue(undefined),
+    createGain: () => ({ connect: vi.fn(), disconnect: vi.fn(), gain: { value: 1, setValueAtTime: vi.fn(), linearRampToValueAtTime: vi.fn() } }),
+    createBufferSource: () => ({ connect: vi.fn(), disconnect: vi.fn(), start: vi.fn(), stop: vi.fn(), buffer: null, playbackRate: { value: 1 } }),
+    createBiquadFilter: () => ({ type: "lowpass", frequency: { setValueAtTime: vi.fn() }, Q: { value: 0.7 }, connect: vi.fn(), disconnect: vi.fn() }),
+    destination: {},
+    sampleRate: 44100,
+    currentTime: 0,
+    createBuffer: vi.fn(() => ({ duration: 1, length: 44100, numberOfChannels: 1, sampleRate: 44100, getChannelData: () => new Float32Array(44100) })),
+  } as unknown as AudioContext));
   const scoreRendererFactory = (): ScoreRendererHandle => ({
     async render() { return { measureCount: 1, measureGeometry: [] }; },
     highlightMeasure() {}, markAnchoredNotes() {}, syncCursor() {}, hitTestNoteAtClientPoint: () => null,
@@ -51,7 +62,7 @@ function studio() {
   };
 }
 
-it("exposes simulated MIDI only on explicit opt-in and shows the idle strike without local audio", async () => {
+it("exposes simulated MIDI only on explicit opt-in and shows the idle strike with local audio enabled by default", async () => {
   const ui = studio();
   const bar = () => ui.element.querySelector('[data-testid="sim-midi-bar"]');
   await ui.render("/");
@@ -62,7 +73,8 @@ it("exposes simulated MIDI only on explicit opt-in and shows the idle strike wit
   expect(bar()).not.toBeNull();
   await ui.click("sim-midi-strike");
   expect(ui.pressed(60)).toBe("true");
-  expect(ui.getAudioContext).not.toHaveBeenCalled();
+  // midiLocalSound defaults to true now, so getAudioContext is called
+  expect(ui.getAudioContext).toHaveBeenCalled();
 });
 
 it("releases active simulated keys and cancels upcoming strikes on transport Stop", async () => {
@@ -74,7 +86,7 @@ it("releases active simulated keys and cancels upcoming strikes on transport Sto
     </measure></part></score-partwise>`;
   const ui = studio();
   await ui.render("/?simMidi=1");
-  const input = ui.element.querySelector('input[accept=".musicxml,.xml,.mxl"]')!;
+  const input = ui.element.querySelector('input[type="file"]')!;
   Object.defineProperty(input, "files", { value: [{ name: "duet.musicxml", text: async () => xml }] });
   await act(async () => input.dispatchEvent(new Event("change", { bubbles: true })));
   await ui.click("waiting-mode-toggle-btn");

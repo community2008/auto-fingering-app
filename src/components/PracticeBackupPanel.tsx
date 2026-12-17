@@ -101,7 +101,7 @@ export function PracticeBackupPanel({ storage, onClose, flush, onImport, onArchi
     try {
       await onImport(await file.text());
       setPendingMerge(null);
-      setStatus("已导入备份。未随文件附带的乐谱可重新上传，匹配后会自动关联。");
+      setStatus("已导入备份。未随文件附带的乐谱可重新导入，匹配后会自动关联。");
       setBackup(await createPracticeBackup(storage));
     } catch (error) {
       setStatus(`无法导入备份：${errorText(error)}`);

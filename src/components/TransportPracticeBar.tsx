@@ -391,7 +391,7 @@ export function TransportPracticeBar({
                           ? " · 点击设为 A-B 起点"
                           : abPickStep === "end"
                             ? " · 点击设为 A-B 终点"
-                            : " · Shift+点击设为 A-B 循环终点";
+                            : " · 点击设为 A-B 循环终点";
 
                       return (
                         <button

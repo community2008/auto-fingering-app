@@ -2,7 +2,7 @@
   --width: 1160px;
   --section-gap: clamp(22px, 3.6vh, 36px);
   --gutter: clamp(18px, 5vw, 72px);
-  min-height: 100dvh;
+  min-height: calc(100dvh / var(--ui-scale, 1));
   padding-bottom: 24px;
 }
 
@@ -246,4 +246,36 @@
   .start-page .midi-label { display: none; }
   .start-page .midi-status { padding-left: 10px; margin-right: 0; }
   .example-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Phones: let the welcome page fill the device width and stay readable. */
+@media (max-width: 640px) {
+  .start-page {
+    --gutter: 12px;
+    --section-gap: 16px;
+    min-height: calc(100dvh / var(--ui-scale, 1));
+    padding-bottom: 14px;
+  }
+  .start-page .studio-nav { gap: 6px 8px; }
+  .score-import {
+    min-height: 0;
+    padding: 22px 18px;
+  }
+  .score-landscape { display: none; }
+  .import-copy h2 { font-size: clamp(24px, 7vw, 32px); }
+  .import-copy p { margin-top: 8px; font-size: 13px; }
+  .import-actions { margin-top: 18px; gap: 12px; flex-wrap: wrap; }
+  .upload-score { height: 44px; padding: 0 18px; font-size: 15px; }
+  .drag-hint { display: none; }
+  .import-hints { margin-top: 8px; flex-wrap: wrap; }
+  .example-list { grid-template-columns: 1fr; gap: 8px; margin-top: 10px; }
+  .example-score { padding: 11px 12px; gap: 12px; }
+  .score-cover { width: 44px; height: 44px; }
+  .example-score strong { font-size: 15px; }
+  .example-score small { margin-top: 2px; }
+  .start-page .keyboard { padding: 14px 10px 16px; border-radius: 14px; }
+  .keyboard-intro { flex-wrap: wrap; gap: 4px 10px; margin-bottom: 10px; }
+  .keyboard-intro p { display: none; }
+  .welcome-heading { font-size: 16px; }
+  .start-page .backup-reminder { margin-top: 12px; }
 }

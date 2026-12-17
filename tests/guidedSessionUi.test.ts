@@ -11,6 +11,7 @@ import { localResolveFingering } from "../src/solver/localResolve";
 import type { WorkerRequest, WorkerResponse } from "../src/workers/protocol";
 import { createSolverClient, type WorkerLike } from "../src/workers/solverClient";
 
+import { disableCountInForSpec } from "./legacyCountIn";
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
 let mountedRoot: Root | null = null;
@@ -19,6 +20,7 @@ let mountedContainer: HTMLElement | null = null;
 function mount(element: ReturnType<typeof createElement>): HTMLElement {
   mountedContainer = document.createElement("div");
   document.body.appendChild(mountedContainer);
+  disableCountInForSpec();
   mountedRoot = createRoot(mountedContainer);
   act(() => {
     mountedRoot!.render(element);

@@ -1854,6 +1854,7 @@ export function solveFingering(
         ignoreExistingFingerings,
         lambda: priorLambda,
         perNoteCap: priorPerNoteCap,
+        profile,
       });
       chosenPass = solvePass(table);
       priorUsed = true;
@@ -1872,6 +1873,7 @@ export function solveFingering(
         history: heuristicPass.fingerByNoteUid,
         lambda: priorLambda,
         perNoteCap: priorPerNoteCap,
+        profile,
       });
 
       const pass1 = solvePass(priorTable1);
@@ -1888,6 +1890,7 @@ export function solveFingering(
           history: pass1.fingerByNoteUid,
           lambda: priorLambda,
           perNoteCap: priorPerNoteCap,
+          profile,
         });
         const pass2 = solvePass(priorTable2);
         chosenPass = pass2.totalCost <= pass1.totalCost ? pass2 : pass1;

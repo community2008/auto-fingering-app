@@ -18,6 +18,9 @@ export interface MeasureGeometry {
   height: number;
   left?: number;
   width?: number;
+  /** Ink bounds including engraved annotations (fingerings, etc.) above/below the measure. */
+  inkTop?: number;
+  inkBottom?: number;
 }
 
 export interface MeasureSystemGroup {

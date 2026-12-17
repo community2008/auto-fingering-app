@@ -1,5 +1,7 @@
 import type { ReactNode } from "react";
 import { exampleScores, type ExampleScore } from "../musicxml/exampleScores";
+import type { LibraryOption } from "../../shared/scoreLibrary";
+import type { LocalScoreMeta } from "../library/localScoreStore";
 import { StudioIcon } from "./StudioIcon";
 import type { Hand, PracticeMode } from "../domain/types";
 import type { MidiConnectionState } from "../midi/webMidi";
@@ -14,7 +16,8 @@ export interface FreeStudioHeaderProps {
   suspendedSnapshot: SuspendedGuidedSessionSnapshot | null;
   remainingMinutes: number;
   hasPersistenceStorage: boolean;
-  library: string[];
+  library: LibraryOption[];
+  localScores?: LocalScoreMeta[];
   effectivePracticeMode: PracticeMode;
   isSingleStaff: boolean;
   singleStaffHand: Hand;
@@ -33,7 +36,9 @@ export interface FreeStudioHeaderProps {
   optionsId: string;
   children?: ReactNode;
   onOpenBackup: () => void;
-  onLibrarySelect: (name: string) => void;
+  onLibrarySelect: (id: string, fileName?: string) => void;
+  onLocalScoreSelect?: (id: string) => void;
+  onOpenOnlineLibrary?: () => void;
   onChangePracticeMode: (mode: PracticeMode) => void;
   onSingleStaffHandToggle: (hand: Hand) => void;
   onIgnoreExistingToggle: (checked: boolean) => void;
@@ -42,6 +47,9 @@ export interface FreeStudioHeaderProps {
   onChangeExportFormat: (format: ExportFormat) => void;
   onDownload: () => void;
   onOpenSettings: () => void;
+  explainMode: boolean;
+  onToggleExplain: () => void;
+  onOpenSymbolTable?: () => void;
 }
 
 export function FreeStudioHeader({
@@ -51,6 +59,7 @@ export function FreeStudioHeader({
   remainingMinutes,
   hasPersistenceStorage,
   library,
+  localScores = [],
   effectivePracticeMode,
   isSingleStaff,
   singleStaffHand,
@@ -70,6 +79,8 @@ export function FreeStudioHeader({
   children,
   onOpenBackup,
   onLibrarySelect,
+  onLocalScoreSelect,
+  onOpenOnlineLibrary,
   onChangePracticeMode,
   onSingleStaffHandToggle,
   onIgnoreExistingToggle,
@@ -78,6 +89,9 @@ export function FreeStudioHeader({
   onChangeExportFormat,
   onDownload,
   onOpenSettings,
+  explainMode,
+  onToggleExplain,
+  onOpenSymbolTable,
 }: FreeStudioHeaderProps) {
   return (
     <header className="studio-header">
@@ -89,8 +103,13 @@ export function FreeStudioHeader({
 
         <div className="file-tools">
           {hasScore && (
-            <button className="nav-action" type="button" onClick={onBrowse} title="上传乐谱" aria-label="上传乐谱">
-              <StudioIcon name="upload" /><span>上传</span>
+            <button className="nav-action" type="button" onClick={onBrowse} title="导入乐谱" aria-label="导入乐谱">
+              <StudioIcon name="upload" /><span>导入</span>
+            </button>
+          )}
+          {onOpenOnlineLibrary && (
+            <button className="nav-action" type="button" onClick={onOpenOnlineLibrary} title="在线曲谱库" aria-label="在线曲谱库">
+              <StudioIcon name="cloud" size={18} /><span>在线曲谱</span>
             </button>
           )}
           <label className="nav-action score-library">
@@ -98,25 +117,33 @@ export function FreeStudioHeader({
             <span>乐谱库</span>
             <StudioIcon name="down" size={14} />
             <select
-              aria-label={library.length ? "已上传乐谱" : "乐谱库"}
+              aria-label={library.length ? "已导入乐谱" : "乐谱库"}
               value=""
               onChange={event => {
                 const value = event.target.value;
                 const example = exampleScores.find(score => score.title === value);
-                if (value === "study") {
+                if (value.startsWith("local:")) {
+                  onLocalScoreSelect?.(value.slice("local:".length));
+                } else if (value === "study") {
                   onOpenStudy();
                 } else if (example) {
                   onExample(example);
                 } else if (value) {
-                  onLibrarySelect(value);
+                  const item = library.find(entry => entry.id === value);
+                  if (item) onLibrarySelect(item.id, item.fileName);
                 }
               }}
             >
               <option value="" disabled>乐谱库</option>
               <option value="study">基本功练习 · 音阶与琶音</option>
+              {localScores.length > 0 && (
+                <optgroup label="我的乐谱（本机保存）">
+                  {localScores.map(item => <option key={item.id} value={`local:${item.id}`}>{item.title}</option>)}
+                </optgroup>
+              )}
               {library.length > 0 && (
-                <optgroup label="已上传乐谱">
-                  {library.map(name => <option key={name} value={name}>{name}</option>)}
+                <optgroup label="已导入乐谱">
+                  {library.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
                 </optgroup>
               )}
               <optgroup label="示例乐谱">
@@ -221,12 +248,40 @@ export function FreeStudioHeader({
               className="nav-action"
               type="button"
               disabled={!renderedXml}
-              title={`下载 .${exportFormat}`}
-              aria-label="下载"
+              title={`导出 .${exportFormat}`}
+              aria-label="导出"
               onClick={onDownload}
             >
-              <StudioIcon name="download" /><span className="hidden xl:inline">下载</span>
+              <StudioIcon name="download" /><span className="hidden xl:inline">导出</span>
             </button>
+            <button
+              className="nav-action explain-toggle"
+              type="button"
+              aria-pressed={explainMode}
+              data-testid="explain-mode-toggle"
+              title={explainMode ? "退出解释模式" : "解释模式：点击谱面符号查看说明"}
+              aria-label="解释模式"
+              onClick={onToggleExplain}
+              style={
+                explainMode
+                  ? { background: "#eef2ff", color: "#4f46e5", boxShadow: "inset 0 0 0 1px #c7d2fe" }
+                  : undefined
+              }
+            >
+              <StudioIcon name="info" /><span className="explain-label">解释</span>
+            </button>
+            {onOpenSymbolTable && (
+              <button
+                className="nav-action symtable-toggle"
+                type="button"
+                data-testid="symbol-table-toggle"
+                title="符号表：乐谱符号介绍"
+                aria-label="符号表"
+                onClick={onOpenSymbolTable}
+              >
+                <StudioIcon name="music" /><span className="symtable-label">符号表</span>
+              </button>
+            )}
           </div>
           {children}
         </div>

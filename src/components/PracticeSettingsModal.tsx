@@ -1,10 +1,9 @@
 import { useEffect, useState } from "react";
+import { isNativeApp } from "../platform";
 import priorNotice from "../../NOTICE?raw";
 import { train as trainingSet } from "../../scripts/fingering/dataset-v1.json";
 import { DEFAULT_PRIOR_MODE, defaultStrength, isBundledPriorDisabled } from "../prior/types";
 import {
-  DEFAULT_PIANO_TIMBRE,
-  PIANO_TIMBRE_PRESETS,
   type AudioEngineStatus,
   type PianoTimbreId,
 } from "../audio/pianoAudio";
@@ -82,11 +81,8 @@ function PriorStrength({ mode, value, onChange }: {
   value: number;
   onChange?: (strength: number) => void;
 }) {
-  // Re-solving parses and renders the score. Commit a pointer drag once on
-  // release, and let keyboard users adjust the setting one step at a time.
   const [draft, setDraft] = useState<number | null>(null);
   const shown = draft ?? value;
-  const normal = defaultStrength(mode);
   const label = strengthLabel(mode, shown);
   return (
     <div>
@@ -97,13 +93,6 @@ function PriorStrength({ mode, value, onChange }: {
         <span data-testid="prior-lambda-label" className="text-xs font-semibold tabular-nums text-teal-800">
           {label} · {shown.toFixed(2)}
         </span>
-        <button
-          type="button"
-          data-testid="prior-strength-reset"
-          className="ml-auto min-h-10 rounded-md px-2 text-xs text-teal-800 hover:bg-teal-50 disabled:text-slate-400"
-          disabled={shown === normal}
-          onClick={() => onChange?.(normal)}
-        >恢复默认</button>
       </div>
       <input
         id="prior-lambda-slider"
@@ -248,9 +237,6 @@ export function getMidiStatusBadgeClass(midiState: MidiConnectionState): string 
 export function PracticeSettingsModal({
   open,
   midiState,
-  midiLocalSound,
-  audioStatus = "idle",
-  pianoTimbre = DEFAULT_PIANO_TIMBRE,
   speedMultiplier,
   baseBpm,
   countInEnabled,
@@ -268,7 +254,7 @@ export function PracticeSettingsModal({
   l3SilentBeatEnabled = true,
   ehsEnabled = false,
   ehsLookaheadPreset = "2-beats",
-  ehsGhostOpacity = 0.06,
+  ehsGhostOpacity = 0,
   ehsAutoStallFlashEnabled = true,
   ehsDisabledInL0 = false,
   performanceDateKey = null,
@@ -284,9 +270,6 @@ export function PracticeSettingsModal({
   priorFallbackReason = null,
   customModelBaseUrl = "",
   onSelectDevice,
-  onToggleLocalSound,
-  onChangePianoTimbre,
-  onPreviewTimbre,
   onToggleCountIn,
   onToggleLoopGap,
   onChangeMetronomeVolume,
@@ -330,6 +313,7 @@ export function PracticeSettingsModal({
 
   const statusLabel = formatMidiStatusLabel(midiState);
   const badgeClass = getMidiStatusBadgeClass(midiState);
+  const nativeApp = isNativeApp();
 
   return (
     <div
@@ -379,7 +363,7 @@ export function PracticeSettingsModal({
             >
               <option value="all">
                 全部已连接设备（合并）
-                {midiState.devices.length > 0 ? ` — ${midiState.devices.length} 台在线` : ""}
+                {midiState.devices.length > 0 ? ` — ${midiState.devices.length} 台已连接` : ""}
               </option>
               {midiState.devices.map((device) => (
                 <option key={device.id} value={device.id}>
@@ -390,76 +374,15 @@ export function PracticeSettingsModal({
             </select>
           </div>
 
-          {/* MIDI Local Sound Toggle */}
-          <div className="rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-            <label className="flex cursor-pointer items-start gap-2.5">
-              <input
-                type="checkbox"
-                data-testid="midi-local-sound-toggle"
-                checked={midiLocalSound}
-                onChange={(e) => onToggleLocalSound(e.target.checked)}
-                className="mt-0.5 h-3.5 w-3.5 rounded border-slate-300 text-slate-900"
-              />
-              <div>
-                <div className="font-semibold text-slate-800">MIDI 本地发声</div>
-                <p className="mt-0.5 text-[11px] text-slate-500">
-                  使用浏览器音源播放 MIDI 输入。进入等待模式时默认关闭，此时也控制虚拟键盘和电脑键盘的按键声。电钢琴自带扬声器时可保持关闭。
-                </p>
-              </div>
+          {/* MIDI Local Sound: always on (removed toggle & timbre selector); default sample is Splendid Grand */}
+          <div className="rounded-lg border border-teal-200 bg-teal-50 p-2.5">
+            <label className="flex cursor-default items-start gap-2.5">
+              <div className="font-semibold text-slate-800">MIDI 本地发声（已固定开启）</div>
             </label>
+            <p className="mt-0.5 text-[11px] text-slate-500">
+              使用应用内置的 Splendid Grand 钢琴采样播放 MIDI 输入。
+            </p>
           </div>
-
-          {/* Piano / Electric Piano Timbre Selector */}
-          {onChangePianoTimbre && (
-            <div className="space-y-1.5 rounded-lg border border-slate-200 bg-slate-50 p-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <label htmlFor="piano-timbre-select" className="font-semibold text-slate-800">
-                  播放与本地 MIDI 音色
-                </label>
-                <span
-                  data-testid="settings-audio-status"
-                  className="text-[11px] font-medium text-slate-500"
-                >
-                  {audioStatus === "loading"
-                    ? "采样加载中..."
-                    : audioStatus === "samples"
-                      ? "采样已就绪"
-                      : audioStatus === "synth"
-                        ? "已回退合成器（可切换重试）"
-                        : "首次播放时懒加载"}
-                </span>
-              </div>
-              <div className="flex items-center gap-2">
-                <select
-                  id="piano-timbre-select"
-                  data-testid="piano-timbre-select"
-                  aria-label="播放与本地 MIDI 音色"
-                  value={pianoTimbre}
-                  onChange={(e) => onChangePianoTimbre(e.target.value as PianoTimbreId)}
-                  className="min-w-0 flex-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800"
-                >
-                  {PIANO_TIMBRE_PRESETS.map((preset) => (
-                    <option key={preset.id} value={preset.id}>
-                      {preset.label}
-                    </option>
-                  ))}
-                </select>
-                {onPreviewTimbre && (
-                  <button
-                    type="button"
-                    data-testid="piano-timbre-preview-btn"
-                    onClick={onPreviewTimbre}
-                    className="shrink-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                  >
-                    试听
-                  </button>
-                )}
-              </div>
-              <p className="text-[11px] text-slate-500">
-                默认使用在线原声三角钢琴 (Splendid Grand) 采样，首次加载后会在浏览器本地缓存；切换电钢或其它音色后可点击「试听」即时加载。
-              </p>
-            </div>
-          )}
 
           {/* Unsupported / Denied / USB Connection Guide */}
           <div
@@ -468,27 +391,40 @@ export function PracticeSettingsModal({
           >
             {midiState.status === "unsupported" && (
               <p className="mb-2 font-medium text-amber-800">
-                Web MIDI API 在当前浏览器或非 HTTPS 环境下不可用（例如 Safari）。您仍可通过点击屏幕上的 88 键钢琴或使用电脑键盘（Z–M 与 Q–I）进行练习。
+                {nativeApp
+                  ? "当前设备不支持 MIDI 输入。您仍可点击屏幕上的 88 键钢琴进行练习。"
+                  : "Web MIDI API 在当前浏览器或非 HTTPS 环境下不可用（例如 Safari）。您仍可通过点击屏幕上的 88 键钢琴或使用电脑键盘（Z–M 与 Q–I）进行练习。"}
               </p>
             )}
             {midiState.status === "denied" && (
               <p className="mb-2 font-medium text-red-700">
-                MIDI 权限被拒绝。请在浏览器站点设置中允许访问 MIDI 设备后刷新页面，或使用屏幕琴键 / 电脑键盘快捷键。
+                {nativeApp
+                  ? "MIDI 权限被拒绝。请在系统设置中允许访问 MIDI 设备后重试，或使用屏幕琴键练习。"
+                  : "MIDI 权限被拒绝。请在浏览器站点设置中允许访问 MIDI 设备后刷新页面，或使用屏幕琴键 / 电脑键盘快捷键。"}
               </p>
             )}
-            {midiState.status === "error" && midiState.errorMessage && (
+            {midiState.status === "error" && midiState.errorMessage && !nativeApp && (
               <p className="mb-2 font-medium text-red-700">{midiState.errorMessage}</p>
             )}
-            <div className="font-semibold text-slate-800">USB 与虚拟输入连接指南</div>
+            <div className="font-semibold text-slate-800">
+              {nativeApp ? "USB MIDI 连接指南" : "USB 与虚拟输入连接指南"}
+            </div>
             <ul className="mt-1 list-disc space-y-0.5 pl-4">
               <li>
-                通过 USB-B/USB-C 数据线（或系统蓝牙 MIDI）连接电钢琴并开机，设备将自动热插拔识别。
+                通过 USB-B/USB-C 数据线（或系统蓝牙 MIDI）连接电钢琴并开机，{nativeApp ? "应用会自动识别设备。" : "设备将自动热插拔识别。"}
               </li>
-              <li>请在 HTTPS（或 localhost）环境下使用 Chrome、Edge 或 Opera 以获得 Web MIDI 支持。</li>
-              <li>
-                软件回退方案：点击屏幕上的 88 键琴键，或按电脑键盘{" "}
-                <span className="font-mono">Z–M</span> / <span className="font-mono">Q–I</span> 键。
-              </li>
+              {!nativeApp && (
+                <>
+                  <li>请在 HTTPS（或 localhost）环境下使用 Chrome、Edge 或 Opera 以获得 Web MIDI 支持。</li>
+                  <li>
+                    软件回退方案：点击屏幕上的 88 键琴键，或按电脑键盘{" "}
+                    <span className="font-mono">Z–M</span> / <span className="font-mono">Q–I</span> 键。
+                  </li>
+                </>
+              )}
+              {nativeApp && (
+                <li>未连接 MIDI 键盘时，可直接点击屏幕上的 88 键琴键进行练习或试听。</li>
+              )}
             </ul>
           </div>
 
@@ -1015,8 +951,8 @@ export function PracticeSettingsModal({
                       role="group"
                       aria-label="指法风格"
                     >
-                      {(["local-service", "sequence", "temporal", "model-assist"] as const)
-                        .filter(mode => !isBundledPriorDisabled() || mode === "local-service" || mode === "model-assist")
+                      {(["dynamic", "model-assist", "local-service", "sequence", "temporal"] as const)
+                        .filter(mode => !isBundledPriorDisabled() || mode === "local-service" || mode === "model-assist" || mode === "dynamic")
                         .map(mode => (
                         <button key={mode} type="button"
                           data-testid={`prior-mode-${mode === "model-assist" ? "assist" : mode}-btn`}
@@ -1037,6 +973,8 @@ export function PracticeSettingsModal({
                       <p className="text-xs text-slate-600">
                         {priorMode === "local-service"
                           ? "连接本机高精度集成指法服务（/api/fingering），结合多架构神经网络与和弦/手型人体工学联合求解。"
+                          : priorMode === "dynamic"
+                          ? "完整迁移 pianoplayer 的手型档位、速度成本、skip 规则与和弦一致性搜索，再由现有 A* 求解器和人体工学模型联合解码；完全离线，无需下载模型。"
                           : priorMode === "sequence"
                           ? "根据前后音符和已有指法安排换指。用「局部重算」锁定一个音后，模型会重新评估附近的指法。"
                           : priorMode === "temporal"

@@ -46,7 +46,6 @@ export function GuidedSessionLaunchCard({
   macroSections,
   motorChunks,
   passageClusters,
-  chunkJunctions,
   sessionPlan = null,
   timeBoxMinutes,
   selectedMacroSectionId,
@@ -71,7 +70,6 @@ export function GuidedSessionLaunchCard({
       ? sessionPlan.items.slice(0, 6).map((item) => item.chunk)
       : (filteredChunks.length > 0 ? filteredChunks : motorChunks).slice(0, 6);
 
-  const highRiskCount = chunkJunctions.filter((j) => j.isHighRisk).length;
   const totalSavedMeasures = passageClusters.reduce((sum, cluster) => {
     const first = cluster.instances[0];
     const protoMeasures = first ? first.endMeasureIndex - first.startMeasureIndex + 1 : 0;
@@ -183,12 +181,12 @@ export function GuidedSessionLaunchCard({
                 </span>
               </div>
               <div className="text-[11px] text-slate-500">
-                可复用约 {totalSavedMeasures} 个重复小节 · 高风险衔接 {highRiskCount} 处
+                可复用约 {totalSavedMeasures} 个重复小节
               </div>
             </div>
           ) : (
             <div className="mt-1.5 text-xs text-slate-500">
-              无大段重复 · 共 {motorChunks.length} 个组块，高风险衔接 {highRiskCount} 处
+              无大段重复 · 共 {motorChunks.length} 个组块
             </div>
           )}
         </div>

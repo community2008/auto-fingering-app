@@ -1,4 +1,5 @@
 import type { Finger, Hand, OnsetSlice } from "../domain/types";
+import { isNativeOnnxAvailable, nativeOnnxPredict } from "./nativeOnnx";
 import {
   DEFAULT_PRIOR_PER_NOTE_CAP,
   type FingeringPrior,
@@ -18,14 +19,14 @@ export interface RemoteServiceHealth {
   error?: string;
 }
 
-interface RemoteHandPrediction {
+export interface RemoteHandPrediction {
   unary: number[][];
   marg_log_probs: number[][];
   voice_pairs: Array<[number, number, number[]]>;
   intra_pairs: Array<[number, number, number[]]>;
 }
 
-interface RemotePredictResponse {
+export interface RemotePredictResponse {
   hands: Partial<Record<Hand, RemoteHandPrediction>>;
   structured_weights?: Partial<StructuredPriorWeights>;
   device?: string;
@@ -33,7 +34,7 @@ interface RemotePredictResponse {
   elapsed_ms?: number;
 }
 
-interface EncodedHandPayload {
+export interface EncodedHandPayload {
   hand: Hand;
   sec: number;
   notes: Array<[number, number, number]>;
@@ -69,7 +70,7 @@ function estimateSecPerTick(slices: readonly OnsetSlice[]): number {
   return 1 / 960;
 }
 
-function encodeHandPayload(
+export function encodeHandPayload(
   slices: readonly OnsetSlice[],
   hand: Hand,
   ignoreExistingFingerings: boolean
@@ -162,7 +163,7 @@ export async function checkRemoteServiceHealth(
   }
 }
 
-function createRemotePriorFromResponse(
+export function createRemotePriorFromResponse(
   payloads: readonly EncodedHandPayload[],
   response: RemotePredictResponse
 ): FingeringPrior {
@@ -240,6 +241,85 @@ function createRemotePriorFromResponse(
   };
 }
 
+/** Build the JSON body consumed by both POST /predict and the native ONNX plugin. */
+export function buildPredictRequestBody(payloads: readonly EncodedHandPayload[]): {
+  hands: Array<{
+    hand: Hand;
+    sec: number;
+    notes: Array<[number, number, number]>;
+    anchors: number[];
+    other_hand_notes: Array<[number, number, number]> | null;
+  }>;
+} {
+  const otherMap: Record<Hand, Array<[number, number, number]> | null> = { RH: null, LH: null };
+  for (const p of payloads) otherMap[p.hand] = p.notes;
+  // Explicitly compute the other hand for each payload (same as the FastAPI request).
+  const rh = payloads.find(p => p.hand === "RH");
+  const lh = payloads.find(p => p.hand === "LH");
+  return {
+    hands: payloads.map(p => ({
+      hand: p.hand,
+      sec: p.sec,
+      notes: p.notes,
+      anchors: p.anchors,
+      other_hand_notes: p.hand === "RH" ? (lh ? lh.notes : null) : (rh ? rh.notes : null),
+    })),
+  };
+}
+
+export interface NativePriorBundle {
+  payloads: EncodedHandPayload[];
+  response: RemotePredictResponse;
+}
+
+/**
+ * Runs the bundled ONNX ensemble through the Android native bridge and returns
+ * the raw response plus the payload list (plain JSON, safe to post to workers).
+ * Returns null when the native bridge is unavailable.
+ */
+const nativeBundleCache = new Map<string, NativePriorBundle>();
+
+export function clearNativePriorCache(): void {
+  nativeBundleCache.clear();
+}
+
+export async function buildNativeOnnxPriorBundle(
+  onsetSlices: readonly OnsetSlice[],
+  options?: { ignoreExistingFingerings?: boolean }
+): Promise<NativePriorBundle | null> {
+  if (!isNativeOnnxAvailable()) return null;
+  const ignore = Boolean(options?.ignoreExistingFingerings);
+  const payloads: EncodedHandPayload[] = [];
+  const rh = encodeHandPayload(onsetSlices, "RH", ignore);
+  const lh = encodeHandPayload(onsetSlices, "LH", ignore);
+  if (rh) payloads.push(rh);
+  if (lh) payloads.push(lh);
+  if (payloads.length === 0) {
+    return { payloads, response: { hands: {} } };
+  }
+  const cacheKey = JSON.stringify(payloads.map(p => [p.hand, Number(p.sec.toFixed(6)), p.notes, p.anchors]));
+  const cached = nativeBundleCache.get(cacheKey);
+  if (cached) return cached;
+  const data = await nativeOnnxPredict(JSON.stringify(buildPredictRequestBody(payloads)));
+  const bundle: NativePriorBundle = { payloads, response: data as RemotePredictResponse };
+  nativeBundleCache.set(cacheKey, bundle);
+  if (nativeBundleCache.size > REQUEST_CACHE_LIMIT) {
+    const first = nativeBundleCache.keys().next().value;
+    if (first !== undefined) nativeBundleCache.delete(first);
+  }
+  return bundle;
+}
+
+/** Convenience wrapper that turns the native response into a FingeringPrior. */
+export async function fetchNativeOnnxPrior(
+  onsetSlices: readonly OnsetSlice[],
+  options?: { ignoreExistingFingerings?: boolean }
+): Promise<FingeringPrior> {
+  const bundle = await buildNativeOnnxPriorBundle(onsetSlices, options);
+  if (!bundle) throw new Error("原生 ONNX 指法引擎不可用");
+  return createRemotePriorFromResponse(bundle.payloads, bundle.response);
+}
+
 export async function fetchStructuredRemotePrior(
   onsetSlices: readonly OnsetSlice[],
   options?: {
@@ -263,6 +343,24 @@ export async function fetchStructuredRemotePrior(
   const cacheKey = buildRequestKey(base, payloads);
   const cached = priorCache.get(cacheKey);
   if (cached) return cached;
+
+  // Native Android shell: run the bundled ONNX ensemble on-device instead of HTTP.
+  if (!options?.fetchFn && !options?.baseUrl && isNativeOnnxAvailable()) {
+    try {
+      const data = (await nativeOnnxPredict(JSON.stringify({ hands: payloads.map(p => ({
+        hand: p.hand,
+        sec: p.sec,
+        notes: p.notes,
+        anchors: p.anchors,
+        other_hand_notes: otherMap[p.hand],
+      })) }))) as RemotePredictResponse;
+      const prior = createRemotePriorFromResponse(payloads, data);
+      rememberPrior(cacheKey, prior);
+      return prior;
+    } catch {
+      // Fall through to HTTP so a dev build with a reachable FastAPI service still works.
+    }
+  }
 
   const fetcher = options?.fetchFn ?? globalThis.fetch?.bind(globalThis);
   if (!fetcher) {

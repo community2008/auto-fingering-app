@@ -8,6 +8,9 @@ import type {
   SolveResult,
 } from "../domain/types";
 import type { PriorLoadProgress } from "../prior/loader";
+import { isNativeOnnxAvailable, prepareNativeOnnx } from "../prior/nativeOnnx";
+import { buildNativeOnnxPriorBundle } from "../prior/remoteService";
+import { applyAnchorOverridesToSlices } from "../solver/localResolve";
 import type { WorkerRequest, WorkerResponse } from "./protocol";
 
 export class SolverCancelledError extends Error {
@@ -133,7 +136,7 @@ export function createSolverClient(
   }
 
   function dispatch(
-    buildRequest: (requestId: number) => WorkerRequest,
+    buildRequest: (requestId: number) => WorkerRequest | Promise<WorkerRequest>,
     onProgress?: (progress: PriorLoadProgress) => void
   ): Promise<SolveResult> {
     if (activeRequest) {
@@ -147,8 +150,57 @@ export function createSolverClient(
 
     return new Promise<SolveResult>((resolve, reject) => {
       activeRequest = { requestId, onProgress, resolve, reject };
-      w.postMessage(buildRequest(requestId));
+
+      const postRequest = (req: WorkerRequest) => {
+        // A newer request may have superseded this one while the native ONNX
+        // prior was being computed on the main thread.
+        if (!activeRequest || activeRequest.requestId !== requestId) return;
+        w.postMessage(req);
+      };
+      const failRequest = (err: unknown) => {
+        if (activeRequest && activeRequest.requestId === requestId) {
+          activeRequest = null;
+          reject(err);
+        }
+      };
+
+      try {
+        const built = buildRequest(requestId);
+        if (built && typeof (built as Promise<WorkerRequest>).then === "function") {
+          // Async only on the native ONNX path, where the prior bundle has to
+          // be computed on the main thread before the worker message is sent.
+          (built as Promise<WorkerRequest>).then(postRequest, failRequest);
+        } else {
+          // Synchronous path preserves immediate postMessage ordering, which
+          // the worker seam and its tests rely on.
+          postRequest(built as WorkerRequest);
+        }
+      } catch (err) {
+        failRequest(err);
+      }
     });
+  }
+
+  /**
+   * Capacitor plugins cannot run inside a Web Worker, so when the native ONNX
+   * engine is available the "local-service" prior is computed on the main
+   * thread and the plain-JSON result is forwarded to the worker.
+   */
+  function attachNativePrior(
+    req: WorkerRequest,
+    slices: OnsetSlice[],
+    ignoreExistingFingerings?: boolean
+  ): WorkerRequest | Promise<WorkerRequest> {
+    if (req.priorMode !== "local-service" || !isNativeOnnxAvailable()) return req;
+    return buildNativeOnnxPriorBundle(slices, { ignoreExistingFingerings })
+      .then((bundle) => {
+        if (!bundle) return req;
+        return { ...req, nativePrior: { payloads: bundle.payloads, response: bundle.response } };
+      })
+      .catch(() => {
+        // Let the worker fall back to HTTP / heuristic prior with a clear reason.
+        return req;
+      });
   }
 
   return {
@@ -158,46 +210,64 @@ export function createSolverClient(
       options?: SolverClientSolveOptions
     ): Promise<SolveResult> {
       return dispatch(
-        (requestId) => ({
-          requestId,
-          onsetSlices,
-          profile,
-          ignoreExistingFingerings: options?.ignoreExistingFingerings,
-          ...(options?.priorMode ? { priorMode: options.priorMode } : {}),
-          ...(options?.lambda !== undefined ? { lambda: options.lambda } : {}),
-          ...(options?.customModelBaseUrl
-            ? { customModelBaseUrl: options.customModelBaseUrl }
-            : {}),
-        }),
+        (requestId) => {
+          const req: WorkerRequest = {
+            requestId,
+            onsetSlices,
+            profile,
+            ignoreExistingFingerings: options?.ignoreExistingFingerings,
+            ...(options?.priorMode ? { priorMode: options.priorMode } : {}),
+            ...(options?.lambda !== undefined ? { lambda: options.lambda } : {}),
+            ...(options?.customModelBaseUrl
+              ? { customModelBaseUrl: options.customModelBaseUrl }
+              : {}),
+          };
+          return attachNativePrior(req, onsetSlices, options?.ignoreExistingFingerings);
+        },
         options?.onPriorProgress
       );
     },
 
     resolveLocal(input: LocalResolveClientInput): Promise<SolveResult> {
       return dispatch(
-        (requestId) => ({
-          type: "local-resolve",
-          requestId,
-          onsetSlices: input.onsetSlices,
-          profile: input.profile,
-          priorFingerByNoteUid: input.priorFingerByNoteUid,
-          priorReleases: input.priorReleases,
-          targetNoteUid: input.targetNoteUid,
-          override: input.override,
-          anchors: input.anchors,
-          removedRawAnchorUids: input.removedRawAnchorUids,
-          ignoreExistingFingerings: input.ignoreExistingFingerings,
-          ...(input.priorMode ? { priorMode: input.priorMode } : {}),
-          ...(input.lambda !== undefined ? { lambda: input.lambda } : {}),
-          ...(input.customModelBaseUrl
-            ? { customModelBaseUrl: input.customModelBaseUrl }
-            : {}),
-        }),
+        (requestId) => {
+          const req: WorkerRequest = {
+            type: "local-resolve",
+            requestId,
+            onsetSlices: input.onsetSlices,
+            profile: input.profile,
+            priorFingerByNoteUid: input.priorFingerByNoteUid,
+            priorReleases: input.priorReleases,
+            targetNoteUid: input.targetNoteUid,
+            override: input.override,
+            anchors: input.anchors,
+            removedRawAnchorUids: input.removedRawAnchorUids,
+            ignoreExistingFingerings: input.ignoreExistingFingerings,
+            ...(input.priorMode ? { priorMode: input.priorMode } : {}),
+            ...(input.lambda !== undefined ? { lambda: input.lambda } : {}),
+            ...(input.customModelBaseUrl
+              ? { customModelBaseUrl: input.customModelBaseUrl }
+              : {}),
+          };
+          if (req.priorMode !== "local-service" || !isNativeOnnxAvailable()) return req;
+          const effectiveSlices = applyAnchorOverridesToSlices(
+            input.onsetSlices,
+            input.anchors,
+            input.removedRawAnchorUids ?? [],
+            Boolean(input.ignoreExistingFingerings)
+          );
+          return attachNativePrior(req, effectiveSlices, input.ignoreExistingFingerings);
+        },
         input.onPriorProgress
       );
     },
 
     async preloadPrior(options): Promise<void> {
+      if (options?.priorMode === "local-service" && isNativeOnnxAvailable()) {
+        const status = await prepareNativeOnnx();
+        if (status.ready) return;
+        throw new Error(status.error || "本地 ONNX 指法模型尚未就绪");
+      }
       await dispatch(
         (requestId) => ({
           type: "load-prior",

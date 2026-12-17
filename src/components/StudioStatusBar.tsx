@@ -1,15 +1,6 @@
-import { useMemo, useState } from "react";
-import { movementHint } from "./warningUtils";
 import { PRIOR_LABELS, strengthLabel } from "./priorLabels";
-import type {
-  PriorMode,
-  ScoreRepairOption,
-  ScoreRepairSuggestion,
-  SolveResult,
-  TransitionCue,
-} from "../domain/types";
+import type { PriorMode, SolveResult } from "../domain/types";
 import type { FreeAcousticState } from "../hooks/usePlaybackAndMidi";
-import type { BatchScoreRepairSelection } from "../musicxml/repairWriter";
 import type {
   PracticeAnalyticsState,
   PracticeProgressionEvaluation,
@@ -18,7 +9,6 @@ import type {
 import type { NoteDiffEntry } from "../store/useStudioStore";
 import { AcousticProfileSlot } from "./AcousticProfileSlot";
 import { PracticeReportDropdown } from "./PracticeReportDropdown";
-import { ScoreRepairPanel } from "./ScoreRepairPanel";
 
 export interface StudioStatusBarProps {
   scoreTitle: string;
@@ -28,17 +18,6 @@ export interface StudioStatusBarProps {
   priorMode: PriorMode;
   priorLambda: number;
   priorFallbackReason: string | null;
-  sortedWarnings: TransitionCue[];
-  onSelectWarning: (cue: TransitionCue) => void;
-  visibleRepairSuggestions: ScoreRepairSuggestion[];
-  hasHighRiskRepair: boolean;
-  repairPanelOpen: boolean;
-  setRepairPanelOpen: React.Dispatch<React.SetStateAction<boolean>>;
-  isApplyingRepair: boolean;
-  onLocateRepairSuggestion: (suggestion: ScoreRepairSuggestion) => void;
-  onApplyRepairOption: (suggestion: ScoreRepairSuggestion, option: ScoreRepairOption) => void;
-  onApplyAllRepairs: (items: BatchScoreRepairSelection[]) => void;
-  onDismissRepair: (repairId: string) => void;
   isFreeMode: boolean;
   freeAcousticState: FreeAcousticState | null;
   freeAcousticOpen: boolean;
@@ -74,17 +53,6 @@ export function StudioStatusBar({
   priorMode,
   priorLambda,
   priorFallbackReason,
-  sortedWarnings,
-  onSelectWarning,
-  visibleRepairSuggestions,
-  hasHighRiskRepair,
-  repairPanelOpen,
-  setRepairPanelOpen,
-  isApplyingRepair,
-  onLocateRepairSuggestion,
-  onApplyRepairOption,
-  onApplyAllRepairs,
-  onDismissRepair,
   isFreeMode,
   freeAcousticState,
   freeAcousticOpen,
@@ -108,18 +76,6 @@ export function StudioStatusBar({
   setDiffDropdownOpen,
   onSelectNote,
 }: StudioStatusBarProps) {
-  const [activeWarning, setActiveWarning] = useState<TransitionCue | null>(null);
-  const dangerCount = useMemo(() => sortedWarnings.filter(w => w.severity === "danger").length, [sortedWarnings]);
-  const warnCount = sortedWarnings.length - dangerCount;
-  const selected = activeWarning ? sortedWarnings.indexOf(activeWarning) : -1;
-  const onStepWarning = (delta: -1 | 1) => {
-    const length = sortedWarnings.length;
-    if (!length) return;
-    const base = selected < 0 && delta === -1 ? 0 : selected;
-    const next = sortedWarnings[(base + delta + length) % length];
-    setActiveWarning(next);
-    onSelectWarning(next);
-  };
   return (
     <div
       data-testid="top-status-warning-bar"
@@ -168,85 +124,6 @@ export function StudioStatusBar({
       </div>
 
       <div className="status-badges flex max-w-full flex-wrap items-center gap-1.5">
-        {solveResult && (
-          <div
-            data-testid="compact-warning-bar"
-            className="inline-flex max-w-full flex-wrap items-center gap-1 whitespace-nowrap text-[11px]"
-          >
-            <span className={dangerCount ? "font-semibold text-red-700" : "text-slate-500"}>高风险 {dangerCount}</span>
-            <span className="text-slate-300">·</span>
-            <span className={warnCount ? "font-semibold text-amber-700" : "text-slate-500"}>警告 {warnCount}</span>
-            {sortedWarnings.length > 0 && (
-              <>
-                <button
-                  type="button"
-                  data-testid="warning-prev-btn"
-                  aria-label="上一条警告"
-                  onClick={() => onStepWarning(-1)}
-                  className="ml-1 rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-slate-100"
-                >
-                  &lt;
-                </button>
-                <button
-                  type="button"
-                  data-testid="warning-next-btn"
-                  aria-label="下一条警告"
-                  onClick={() => onStepWarning(1)}
-                  className="rounded border border-slate-300 bg-white px-1.5 py-0.5 text-[10px] font-bold text-slate-700 hover:bg-slate-100"
-                >
-                  &gt;
-                </button>
-                {selected >= 0 && activeWarning && (
-                  <span
-                    data-testid="active-warning-label"
-                    title={activeWarning.spanContext === "release" ? activeWarning.label : undefined}
-                    className="max-w-32 truncate font-medium text-slate-700"
-                  >
-                    第{activeWarning.measureIndex + 1}小节 {activeWarning.hand === "LH" ? "左手" : "右手"}{" "}
-                    {movementHint(activeWarning)}
-                  </span>
-                )}
-              </>
-            )}
-          </div>
-        )}
-
-        {visibleRepairSuggestions.length > 0 && (
-          <div className="relative max-lg:static">
-            <button
-              type="button"
-              data-testid="score-repair-toggle-btn"
-              onClick={() => {
-                setRepairPanelOpen((v) => !v);
-                setDiffDropdownOpen(false);
-              }}
-              className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
-                hasHighRiskRepair
-                  ? "border-red-300 bg-red-50 text-red-700 hover:bg-red-100"
-                  : "border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100"
-              }`}
-            >
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  hasHighRiskRepair ? "bg-red-500" : "bg-amber-500"
-                }`}
-              />
-              乐谱修复建议 {visibleRepairSuggestions.length}
-            </button>
-            {repairPanelOpen && (
-              <ScoreRepairPanel
-                suggestions={visibleRepairSuggestions}
-                isApplying={isApplyingRepair}
-                onLocateSuggestion={onLocateRepairSuggestion}
-                onApplyOption={onApplyRepairOption}
-                onApplyAll={onApplyAllRepairs}
-                onDismissSuggestion={onDismissRepair}
-                onClose={() => setRepairPanelOpen(false)}
-              />
-            )}
-          </div>
-        )}
-
         {isFreeMode && freeAcousticState && (
           <div className="relative max-lg:static">
             <button
@@ -256,7 +133,6 @@ export function StudioStatusBar({
               onClick={() => {
                 setFreeAcousticOpen((v) => !v);
                 setPracticeReportOpen(false);
-                setRepairPanelOpen(false);
                 setDiffDropdownOpen(false);
               }}
               className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold transition ${
@@ -326,7 +202,6 @@ export function StudioStatusBar({
             open={practiceReportOpen}
             onToggle={() => {
               setPracticeReportOpen((v) => !v);
-              setRepairPanelOpen(false);
               setDiffDropdownOpen(false);
             }}
             onClose={() => setPracticeReportOpen(false)}
@@ -350,7 +225,6 @@ export function StudioStatusBar({
               data-testid="diff-summary-pill"
               onClick={() => {
                 setDiffDropdownOpen((v) => !v);
-                setRepairPanelOpen(false);
               }}
               className="inline-flex items-center gap-1 rounded-full border border-violet-300 bg-violet-50 px-2.5 py-0.5 text-[11px] font-semibold text-violet-800 hover:bg-violet-100"
             >

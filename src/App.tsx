@@ -1,8 +1,10 @@
+import { Capacitor } from "@capacitor/core";
+import type { SolveResult } from "./domain/types";
 import { useResumePractice } from "./hooks/useResumePractice";
-import { warningsInPracticeRange } from "./components/warningUtils";
 import { ResumePracticeCard } from "./components/ResumePracticeCard";
 import { resumeTarget } from "./practice/resumePractice";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { parseMusicXml } from "./musicxml/parser";
 import {
   createDefaultAbLoopBounds,
   normalizeAbLoopBounds,
@@ -42,6 +44,19 @@ import { MicroRestVeil } from "./components/MicroRestVeil";
 import { PracticeBackupPanel, ScoreOpenChoice } from "./components/PracticeBackupPanel";
 import type { MeasureGeometry } from "./components/MarginRiskGutter";
 import { NoteAnchorPopover, type PopoverAnchorRect } from "./components/NoteAnchorPopover";
+import { NoteExplainPopover } from "./components/NoteExplainPopover";
+import { SymbolTableDialog } from "./components/SymbolTableDialog";
+import { ScoreLibraryDialog, type LibraryPreset } from "./components/ScoreLibraryDialog";
+import { hydrateLibraryToken, onlineLibraryAvailable } from "./library/libraryClient";
+import { installNativeAuthListener } from "./library/nativeAuth";
+import { hasPromptedModelChoice, markModelChoicePrompted, readAppSettings, writeAppSettings } from "./settings/appSettings";
+import { ModelChoiceOnboarding } from "./components/ModelChoiceOnboarding";
+import { isNativeOnnxAvailable, nativeOnnxStatus, type OnnxEngineStatus } from "./prior/nativeOnnx";
+import type { PriorMode } from "./prior/types";
+import type { EhsGhostOpacity } from "./guided/ehsController";
+import { buildNoteExplain } from "./explain/noteExplain";
+import { useAndroidBack } from "./hooks/useAndroidBack";
+import { useExamplePlayer } from "./hooks/useExamplePlayer";
 import { UnifiedPiano88 } from "./components/UnifiedPiano88";
 import { SimulatedMidiDebugBar } from "./components/SimulatedMidiDebugBar";
 import {
@@ -93,8 +108,14 @@ export default function App({
   coachFetch,
 }: AppProps) {
   const nowMs = useCallback(() => clockDeps?.nowMs?.() ?? Date.now(), [clockDeps]);
+  const nativePlatform = Capacitor.isNativePlatform();
+  // The online library is always on the web; in the packaged app it needs a configured
+  // hosted API origin (VITE_LIBRARY_API_BASE) and never talks to R2 directly.
+  const onlineLibraryEnabled = onlineLibraryAvailable();
 
-  const [layoutMode, setLayoutMode] = useState<ScoreLayoutMode>("page");
+  // Normal multi-system engraving (page layout); the score viewport shows one
+  // system row at a time and playback advances it when a row finishes.
+  const layoutMode: ScoreLayoutMode = "page";
   const [measureGeometry, setMeasureGeometry] = useState<MeasureGeometry[]>([]);
   const [popoverOpen, setPopoverOpen] = useState<boolean>(false);
   const [popoverAnchorRect, setPopoverAnchorRect] = useState<PopoverAnchorRect | null>(null);
@@ -103,9 +124,60 @@ export default function App({
   const optionsId = useId();
   const browse = () => fileInput.current?.click();
   const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
+  const [modelChoiceOpen, setModelChoiceOpen] = useState<boolean>(false);
+  const [restorePromptOpen, setRestorePromptOpen] = useState<boolean>(false);
+  const [restoreInfo, setRestoreInfo] = useState<{ fileName: string; rawXmlText: string; title: string } | null>(null);
+  const [nativeOnnx] = useState<boolean>(() => isNativeOnnxAvailable());
+  const [onnxStatus, setOnnxStatus] = useState<OnnxEngineStatus | null>(null);
   const [studyOpen, setStudyOpen] = useState(false);
   const [reading, setReading] = useState<ReadingMode>("normal");
   const [backupOpen, setBackupOpen] = useState<boolean>(false);
+  const [symbolTableOpen, setSymbolTableOpen] = useState<boolean>(false);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryPreset, setLibraryPreset] = useState<LibraryPreset | null>(null);
+  const [libraryNotice, setLibraryNotice] = useState<string | null>(null);
+  const openLibrary = useCallback((preset?: LibraryPreset) => {
+    setLibraryPreset(preset ?? null);
+    setLibraryNotice(null);
+    setLibraryOpen(true);
+  }, []);
+  // Native GitHub login returns through autofingering://auth/callback; reopen the library on return.
+  useEffect(() => {
+    if (!nativePlatform || !onlineLibraryEnabled) return;
+    let disposed = false;
+    let dispose: (() => void) | undefined;
+    // Bring back the saved GitHub session before the library dialog is opened.
+    void hydrateLibraryToken().catch(() => undefined);
+    void installNativeAuthListener((result) => {
+      if (disposed) return;
+      setLibraryPreset(null);
+      setLibraryNotice(result.ok ? null : "GitHub 登录未完成，请重试。");
+      setLibraryOpen(true);
+    })
+      .then((fn) => {
+        if (disposed) fn();
+        else dispose = fn;
+      })
+      .catch(() => undefined);
+    return () => {
+      disposed = true;
+      dispose?.();
+    };
+  }, [nativePlatform, onlineLibraryEnabled]);
+  // GitHub OAuth redirects back with ?library=1 (or ?auth_error=...); reopen the dialog and clean the URL.
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const wantsLibrary = params.get("library") === "1";
+    const authError = params.get("auth_error");
+    if (!wantsLibrary && !authError) return;
+    setLibraryPreset(null);
+    setLibraryNotice(authError ? "GitHub 登录未完成，请重试。" : null);
+    setLibraryOpen(true);
+    params.delete("library");
+    params.delete("auth_error");
+    const search = params.toString();
+    window.history.replaceState(null, "", `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`);
+  }, []);
   const [showStatusBar, setShowStatusBar] = useState<boolean>(true);
   const [showPianoOverhead, setShowPianoOverhead] = useState<boolean>(false);
   const [showFullPalm, setShowFullPalm] = useState(true);
@@ -133,6 +205,8 @@ export default function App({
   const selectedNoteUid = useStudioStore((s) => s.selectedNoteUid);
   const selectedSliceId = useStudioStore((s) => s.selectedSliceId);
   const selectedMeasureIndex = useStudioStore((s) => s.selectedMeasureIndex);
+  const explainMode = useStudioStore((s) => s.explainMode);
+  const setExplainMode = useStudioStore((s) => s.setExplainMode);
   const status = useStudioStore((s) => s.status);
   const errorMsg = useStudioStore((s) => s.errorMsg);
 
@@ -157,6 +231,125 @@ export default function App({
     };
   }, []);
 
+  // App-level settings are kept on this device and take effect on every launch.
+  // Restoring a score never overwrites them.
+  useEffect(() => {
+    const settings = readAppSettings();
+    const studio = useStudioStore.getState();
+    if (studio.priorMode !== settings.priorMode) studio.setPriorMode(settings.priorMode);
+    if (studio.priorLambda !== settings.priorLambda) studio.setPriorLambda(settings.priorLambda);
+    useGuidedSessionStore.getState().setEhsGhostOpacity(settings.ehsGhostOpacity);
+    // First launch of this version: explain the available fingering models once.
+    if (!hasPromptedModelChoice()) setModelChoiceOpen(true);
+  }, []);
+
+  // While the first-launch chooser is open, reflect the native ONNX warm-up
+  // state that MainActivity started in onCreate.
+  useEffect(() => {
+    if (!modelChoiceOpen || !nativeOnnx) return;
+    let cancelled = false;
+    const refresh = () => {
+      void nativeOnnxStatus().then((status) => {
+        if (!cancelled) setOnnxStatus(status);
+      });
+    };
+    refresh();
+    const timer = globalThis.setInterval(refresh, 700);
+    return () => {
+      cancelled = true;
+      globalThis.clearInterval(timer);
+    };
+  }, [modelChoiceOpen, nativeOnnx]);
+
+  // --- Last-opened-score persistence & restore prompt ---
+  const LAST_SCORE_KEY = "auto-fingering:last-score-info";
+  const LAST_XML_KEY = "auto-fingering:last-score-xml";
+
+  // Persist whenever score opens/closes
+  useEffect(() => {
+    try {
+      if (scoreDoc && scoreTitle && fileName) {
+        const info = JSON.stringify({ fileName, title: scoreTitle, measureCount: scoreDoc.measureCount });
+        localStorage.setItem(LAST_SCORE_KEY, info);
+        // rawXmlText lives in store; read it directly
+        const raw = useStudioStore.getState().rawXmlText;
+        if (raw) localStorage.setItem(LAST_XML_KEY, raw);
+      } else if (!scoreDoc) {
+        localStorage.removeItem(LAST_SCORE_KEY);
+        localStorage.removeItem(LAST_XML_KEY);
+      }
+    } catch { /* storage full / disabled — silently skip */ }
+  }, [scoreDoc, scoreTitle, fileName]);
+
+  // On cold start, check for last-opened score and prompt user
+  useEffect(() => {
+    if (scoreDoc) return; // already have a score open (e.g. auto-restored by IndexedDB)
+    if (modelChoiceOpen) return; // don't stack dialogs with model-choice onboarding
+    try {
+      const infoStr = localStorage.getItem(LAST_SCORE_KEY);
+      const xml = localStorage.getItem(LAST_XML_KEY);
+      if (!infoStr || !xml) return;
+      const info = JSON.parse(infoStr) as { fileName: string; title: string };
+      setRestoreInfo({ fileName: info.fileName, title: info.title, rawXmlText: xml });
+      // Wait a tick so ModelChoiceOnboarding is settled first
+      const t = globalThis.setTimeout(() => setRestorePromptOpen(true), 1200);
+      return () => globalThis.clearTimeout(t);
+    } catch { /* ignore */ }
+  }, [scoreDoc, modelChoiceOpen]);
+
+  const handleRestoreAccept = useCallback(async () => {
+    const info = restoreInfo;
+    setRestorePromptOpen(false);
+    if (!info) return;
+    localStorage.removeItem(LAST_SCORE_KEY);
+    localStorage.removeItem(LAST_XML_KEY);
+    try {
+      const store = useStudioStore.getState();
+      const parsed = parseMusicXml(info.rawXmlText);
+      // Hand the parsed score off to the existing re-solve effect chain.
+      // The onIndexEffect in App.tsx already re-solves whenever solveResult
+      // has no finger assignments, so we just need a stub result here.
+      store.setSolvedScore({
+        scoreDoc: parsed,
+        rawXmlText: info.rawXmlText,
+        fileName: info.fileName,
+        exportFormat: "musicxml",
+        solveResult: {
+          fingerByNoteUid: {},
+          handPositions: [],
+          transitionCues: [],
+          earlyReleasesByNoteUid: {},
+        } as unknown as SolveResult,
+        resetHistory: true,
+      });
+      store.setStatus("乐谱已恢复，正在重新计算指法...");
+    } catch (err) {
+      useStudioStore.getState().setStatus(err instanceof Error ? err.message : "恢复乐谱失败");
+    }
+  }, [restoreInfo]);
+
+  const handleRestoreDecline = useCallback(() => {
+    setRestorePromptOpen(false);
+    setRestoreInfo(null);
+    try {
+      localStorage.removeItem(LAST_SCORE_KEY);
+      localStorage.removeItem(LAST_XML_KEY);
+    } catch { /* ignore */ }
+  }, []);
+
+  const handleChangeGhostOpacity = useCallback((opacity: EhsGhostOpacity) => {
+    useGuidedSessionStore.getState().setEhsGhostOpacity(opacity);
+    writeAppSettings({ ehsGhostOpacity: opacity });
+  }, []);
+
+  // Opening a score from a scrolled welcome page must not leave the workspace shifted.
+  useEffect(() => {
+    if (!scoreDoc) return;
+    const scroller = document.scrollingElement as HTMLElement | null;
+    if (scroller && scroller.scrollTop) scroller.scrollTop = 0;
+    if (document.body.scrollTop) document.body.scrollTop = 0;
+  }, [scoreDoc]);
+
   useEffect(() => {
     if (lastDiff.length === 0) {
       setDiffDropdownOpen(false);
@@ -173,11 +366,23 @@ export default function App({
     closePopover,
   });
 
+  // Short "对比听一听" previews inside the embedded symbol cards.
+  const examplePlayer = useExamplePlayer(() => playback.audioEngineRef.current);
+  useEffect(() => {
+    if ((!explainMode || !popoverOpen) && !symbolTableOpen) examplePlayer.stop(true);
+  }, [explainMode, popoverOpen, symbolTableOpen, examplePlayer.stop]);
+
   const scoreCtrl = useStudioScoreController({
     solverClientFactory,
     playbackEngineRef: playback.playbackEngineRef,
     closePopover,
   });
+
+  const handleModelChoice = (nextMode?: PriorMode) => {
+    markModelChoicePrompted();
+    setModelChoiceOpen(false);
+    if (nextMode) scoreCtrl.handlePriorModeChange(nextMode);
+  };
 
   const waiting = useWaitingModePractice({
     scoreDoc,
@@ -256,6 +461,23 @@ export default function App({
     const selected = useStudioStore.getState().selectedMeasureIndex;
     if (selected !== null) resume.arm(selected, waiting.practiceSteps, waiting.effectivePracticeMode, playback.playbackSpeed, noteUid);
   };
+  const toggleExplainMode = useCallback(() => {
+    setExplainMode(!explainMode);
+    setPopoverOpen(false);
+  }, [explainMode, setExplainMode]);
+  const noteExplain = useMemo(() => {
+    if (!explainMode || !scoreCtrl.selectedNote) return null;
+    return buildNoteExplain({
+      note: scoreCtrl.selectedNote,
+      scoreDoc,
+      fingerByNoteUid,
+      solveResult,
+      anchors,
+      removedRawAnchorUids,
+      repairedAnchorUids: solveResult?.repairedAnchorUids ?? [],
+      ignoreExistingFingerings,
+    });
+  }, [explainMode, scoreCtrl.selectedNote, scoreDoc, fingerByNoteUid, solveResult, anchors, removedRawAnchorUids, ignoreExistingFingerings]);
   const suggestedStart = useMemo(
     () => resumeTarget(resume.state, waiting.effectivePracticeMode, playback.playbackSpeed, scoreDoc?.measureCount ?? 0, resume.measureBpms, resume.evidence),
     [resume.state, resume.evidence, resume.measureBpms, waiting.effectivePracticeMode, playback.playbackSpeed, scoreDoc?.measureCount],
@@ -378,9 +600,7 @@ export default function App({
       if (saved?.ehsLookaheadPreset !== undefined) {
         guidedStore.setEhsLookaheadPreset(saved.ehsLookaheadPreset);
       }
-      if (saved?.ehsGhostOpacity !== undefined) {
-        guidedStore.setEhsGhostOpacity(saved.ehsGhostOpacity);
-      }
+      // Passed-note ghost opacity is an app-level setting; score restore must not overwrite it.
       if (saved?.ehsAutoStallFlashEnabled !== undefined) {
         guidedStore.setEhsAutoStallFlashEnabled(saved.ehsAutoStallFlashEnabled);
       }
@@ -523,24 +743,36 @@ export default function App({
   const readingOnly = reading !== "normal" && scoreDoc !== null && guided.studioMode === "free";
   const hideFingers = readingOnly && reading === "unmarked";
   const closeAllModals = () => {
-    if (readingOnly && !popoverOpen && !settingsOpen && !studyOpen && !backupOpen) setReading("normal");
+    if (readingOnly && !popoverOpen && !settingsOpen && !studyOpen && !backupOpen && !symbolTableOpen) setReading("normal");
     setPopoverOpen(false);
     setDiffDropdownOpen(false);
     scoreCtrl.setRepairPanelOpen(false);
     waiting.setPracticeReportOpen(false);
     setSettingsOpen(false);
     setStudyOpen(false);
+    setSymbolTableOpen(false);
   };
+
+  // Android hardware back: dismiss the top-most layer instead of exiting.
+  const backOverlayOpen =
+    popoverOpen || settingsOpen || studyOpen || backupOpen || symbolTableOpen ||
+    diffDropdownOpen || waiting.practiceReportOpen;
+  useAndroidBack({
+    hasScore: scoreDoc !== null,
+    hasOverlay: backOverlayOpen,
+    readingOnly,
+    dismissOverlay: closeAllModals,
+    exitReading: () => setReading("normal"),
+    goHome: () => {
+      closeAllModals();
+      useStudioStore.getState().reset();
+      setReading("normal");
+    },
+  });
 
   const showStepGuide = guided.studioMode === "free" &&
     (waiting.waitingModeEnabled || playback.playbackState !== "playing");
   const activePracticeStep = showStepGuide && !waiting.completed ? waiting.currentStep : undefined;
-  const practiceWarnings = useMemo(() => {
-    if (!waiting.waitingModeEnabled || guided.studioMode !== "free") return scoreCtrl.sortedWarnings;
-    return warningsInPracticeRange(scoreCtrl.sortedWarnings, scoreCtrl.onsetSlices,
-      waiting.practiceSteps, waiting.firstStep, waiting.lastStep);
-  }, [waiting.waitingModeEnabled, guided.studioMode, scoreCtrl.sortedWarnings, scoreCtrl.onsetSlices,
-    waiting.practiceSteps, waiting.firstStep, waiting.lastStep]);
   const loopingMeasure = playback.abLoop.enabled &&
     playback.abLoop.startMeasureIndex === playback.abLoop.endMeasureIndex &&
     playback.abLoop.startMeasureIndex === waiting.currentStep?.measureIndex;
@@ -554,13 +786,36 @@ export default function App({
     routeGuidedKeyboardEvent: guided.routeGuidedKeyboardEvent,
     triggerCoachAction,
     togglePlayPause: waiting.togglePlayPause,
-    onStep: showStepGuide && !settingsOpen && !studyOpen && !backupOpen && !scoreCtrl.repairPanelOpen &&
+    onStep: showStepGuide && !settingsOpen && !studyOpen && !backupOpen &&
       playback.abPickStep === "idle" && scoreDoc ? waiting.movePracticeStep : undefined,
     handleMidiInputEventRef: playback.handleMidiInputEventRef,
   });
 
   const canUndo = history.past.length > 0;
   const canRedo = history.future.length > 0;
+
+  // Stable references so memoized/effect-driven children are not fed a new
+  // object or callback on every playback frame.
+  const abLoopRange = useMemo(
+    () =>
+      playback.abLoop.enabled
+        ? {
+            startMeasureIndex: playback.abLoop.startMeasureIndex,
+            endMeasureIndex: playback.abLoop.endMeasureIndex,
+          }
+        : null,
+    [
+      playback.abLoop.enabled,
+      playback.abLoop.startMeasureIndex,
+      playback.abLoop.endMeasureIndex,
+    ],
+  );
+  const handleReadingModeChange = useCallback((mode: ReadingMode) => {
+    setPopoverOpen(false);
+    setReading(mode);
+  }, []);
+  const openSymbolTable = useCallback(() => setSymbolTableOpen(true), []);
+  const closeExplainPopover = useCallback(() => setPopoverOpen(false), []);
 
   const practiceGuide = showStepGuide && solveResult && (
     <PracticeStepGuide
@@ -640,7 +895,15 @@ export default function App({
       <input
         type="file"
         ref={fileInput}
-        accept=".musicxml,.xml,.mxl"
+        accept={
+          nativePlatform
+            ? // Android's WebChromeClient resolves accept entries through
+              // MimeTypeMap, which has no mapping for "musicxml"/"mxl".
+              // Explicit MIME types + a */* fallback keep every score file
+              // selectable in the native file picker.
+              "application/vnd.recordare.musicxml+xml,application/vnd.recordare.musicxml,application/xml,text/xml,audio/midi,application/octet-stream,.musicxml,.xml,.mxl,.mid,.midi,*/*"
+            : ".musicxml,.xml,.mxl,.mid,.midi"
+        }
         className="hidden"
         onChange={fileActions.handleFileChange}
       />
@@ -687,6 +950,7 @@ export default function App({
           remainingMinutes={guided.remainingMinutes}
           hasPersistenceStorage={Boolean(persistence.storage)}
           library={fileActions.library}
+          localScores={fileActions.localLibrary}
           effectivePracticeMode={waiting.effectivePracticeMode}
           isSingleStaff={isSingleStaff}
           singleStaffHand={singleStaffHand}
@@ -707,7 +971,9 @@ export default function App({
             setBackupOpen(true);
             persistence.dismissReminder();
           }}
-          onLibrarySelect={(name) => void fileActions.handleLibrarySelect(name)}
+          onLibrarySelect={(id, name) => void fileActions.handleLibrarySelect(id, name)}
+          onLocalScoreSelect={(id) => void fileActions.openLocalScore(id)}
+          onOpenOnlineLibrary={onlineLibraryEnabled ? () => openLibrary() : undefined}
           onChangePracticeMode={waiting.handlePracticeModeChange}
           onSingleStaffHandToggle={(hand) => void scoreCtrl.handleSingleStaffHandToggle(hand)}
           onIgnoreExistingToggle={scoreCtrl.handleIgnoreExistingToggle}
@@ -716,6 +982,9 @@ export default function App({
           onChangeExportFormat={(fmt) => useStudioStore.getState().setExportFormat(fmt)}
           onDownload={() => void fileActions.handleDownload()}
           onOpenSettings={() => setSettingsOpen(true)}
+          explainMode={explainMode}
+          onToggleExplain={toggleExplainMode}
+          onOpenSymbolTable={() => setSymbolTableOpen(true)}
         >
           {!scoreDoc && transport}
         </FreeStudioHeader>
@@ -782,7 +1051,7 @@ export default function App({
               onToggleL3SilentBeat={guided.setL3SilentBeatEnabled}
               onToggleEhs={guided.setEhsEnabled}
               onChangePreset={guided.setEhsLookaheadPreset}
-              onChangeGhostOpacity={guided.setEhsGhostOpacity}
+              onChangeGhostOpacity={handleChangeGhostOpacity}
               onAcceptProgression={guided.acceptEhsProgressionPrompt}
               onDismissProgression={guided.dismissEhsProgressionPrompt}
               onSkipBridgeWindow={guided.handleSkipBridgeWindow}
@@ -793,7 +1062,9 @@ export default function App({
 
         {persistence.saveError && (
           <p role="status" className="shrink-0 rounded-md bg-amber-50 px-3 py-1 text-xs text-amber-900">
-            无法写入本地练习数据，请检查浏览器存储设置或备份已有记录。
+            {nativePlatform
+              ? "无法写入本地练习数据，请检查设备存储空间或先备份已有记录。"
+              : "无法写入本地练习数据，请检查浏览器存储设置或备份已有记录。"}
           </p>
         )}
         {backupOpen && persistence.storage && (
@@ -833,24 +1104,6 @@ export default function App({
               priorMode={priorMode}
               priorLambda={priorLambda}
               priorFallbackReason={scoreCtrl.priorFallbackReason}
-              sortedWarnings={practiceWarnings}
-              onSelectWarning={cue => {
-                const note = scoreCtrl.onsetSlices.find(s => s.sliceId === cue.sliceId)?.notes[0];
-                if (note && (waiting.waitingModeEnabled || playback.playbackState !== "stopped")) {
-                  selectPracticeNote(note.noteUid);
-                } else {
-                  scoreCtrl.handleSelectWarning(cue);
-                }
-              }}
-              visibleRepairSuggestions={scoreCtrl.visibleRepairSuggestions}
-              hasHighRiskRepair={scoreCtrl.hasHighRiskRepair}
-              repairPanelOpen={scoreCtrl.repairPanelOpen}
-              setRepairPanelOpen={scoreCtrl.setRepairPanelOpen}
-              isApplyingRepair={scoreCtrl.isApplyingRepair}
-              onLocateRepairSuggestion={scoreCtrl.handleLocateRepairSuggestion}
-              onApplyRepairOption={(s, opt) => void scoreCtrl.handleApplyRepairOption(s, opt)}
-              onApplyAllRepairs={(items) => void scoreCtrl.handleApplyAllRepairs(items)}
-              onDismissRepair={scoreCtrl.handleDismissRepair}
               isFreeMode={guided.studioMode === "free"}
               freeAcousticState={playback.freeAcousticState}
               freeAcousticOpen={playback.freeAcousticOpen}
@@ -905,6 +1158,11 @@ export default function App({
                 onUpload={fileActions.handleUpload}
                 onExample={fileActions.handleExample}
                 onOpenStudy={() => setStudyOpen(true)}
+                onOpenLibrary={onlineLibraryEnabled ? openLibrary : undefined}
+                localScores={fileActions.localLibrary}
+                onOpenLocalScore={(id) => void fileActions.openLocalScore(id)}
+                onExportLocalScore={(id) => void fileActions.exportLocalScore(id).catch(() => undefined)}
+                onDeleteLocalScore={(id) => void fileActions.removeLocalScore(id)}
               />
             }
             xmlString={renderedXml}
@@ -921,19 +1179,10 @@ export default function App({
             cursorTarget={playback.cursorTarget}
             playbackFrame={playback.playbackFrame}
             layoutMode={layoutMode}
+            singleSystemView
             readingMode={readingOnly ? reading : "normal"}
-            onReadingModeChange={guided.studioMode === "free" ? mode => {
-              setPopoverOpen(false);
-              setReading(mode);
-            } : undefined}
-            abLoopRange={
-              playback.abLoop.enabled
-                ? {
-                    startMeasureIndex: playback.abLoop.startMeasureIndex,
-                    endMeasureIndex: playback.abLoop.endMeasureIndex,
-                  }
-                : null
-            }
+            onReadingModeChange={guided.studioMode === "free" ? handleReadingModeChange : undefined}
+            abLoopRange={abLoopRange}
             abPickStep={playback.abPickStep}
             spotlightChunk={guided.spotlightChunk}
             fadingScaffolding={guided.fadingScaffoldingVisual}
@@ -955,7 +1204,6 @@ export default function App({
             blindPeeking={guided.blindPeeking}
             blindProbeLabel={guided.blindProbeLabel}
             onTriggerBlindPeek={guided.triggerBlindPeek}
-            onLayoutModeChange={setLayoutMode}
             onSelectMeasure={selectPracticeMeasure}
             onSelectNote={selectPracticeNote}
             onPickAbMeasure={playback.handlePickAbMeasure}
@@ -972,7 +1220,32 @@ export default function App({
             rendererFactory={scoreRendererFactory}
           />
 
-          {popoverOpen && scoreCtrl.selectedNote && (
+          {popoverOpen && scoreCtrl.selectedNote && explainMode && (
+            <NoteExplainPopover
+              explain={noteExplain}
+              anchorRect={popoverAnchorRect}
+              onClose={closeExplainPopover}
+              onPlayExample={examplePlayer.play}
+              playingExample={examplePlayer.playingKey}
+              onOpenSymbolTable={openSymbolTable}
+            />
+          )}
+
+          {explainMode && scoreDoc && (
+            <div className="explain-hint" data-testid="explain-hint">
+              <span className="explain-hint-text">解释模式：点击谱面上的符号查看说明</span>
+              <button
+                type="button"
+                className="explain-table-btn"
+                onClick={openSymbolTable}
+              >
+                <StudioIcon name="info" size={14} />
+                <span>符号表</span>
+              </button>
+            </div>
+          )}
+
+          {popoverOpen && scoreCtrl.selectedNote && !explainMode && (
             <NoteAnchorPopover
               note={scoreCtrl.selectedNote}
               fingerByNoteUid={fingerByNoteUid}
@@ -1110,7 +1383,11 @@ export default function App({
       {persistence.backupReminder && (
         <aside data-testid="practice-backup-reminder" className="backup-reminder">
           <StudioIcon name="info" size={15} />
-          <span>浏览器可能会清理本地数据，建议定期备份练习记录。</span>
+          <span>
+            {nativePlatform
+              ? "清除应用数据或卸载应用会丢失本地练习记录，建议定期备份。"
+              : "浏览器可能会清理本地数据，建议定期备份练习记录。"}
+          </span>
           <button
             type="button"
             className="font-medium text-teal-800 hover:underline"
@@ -1133,6 +1410,69 @@ export default function App({
           onOpen={fileActions.handleExample}
         />
       )}
+      {symbolTableOpen && (
+        <SymbolTableDialog
+          onClose={() => setSymbolTableOpen(false)}
+          onPlayExample={examplePlayer.play}
+          playingExample={examplePlayer.playingKey}
+        />
+      )}
+      {onlineLibraryEnabled && (
+        <ScoreLibraryDialog
+          open={libraryOpen}
+          preset={libraryPreset}
+          notice={libraryNotice}
+          onClose={() => setLibraryOpen(false)}
+          onOpenScore={fileActions.openLibraryScore}
+          onLibraryChanged={fileActions.refreshLibrary}
+        />
+      )}
+      <ModelChoiceOnboarding
+        open={modelChoiceOpen}
+        currentMode={priorMode}
+        nativeOnnx={nativeOnnx}
+        onnxStatus={onnxStatus}
+        onChoose={(mode) => handleModelChoice(mode)}
+        onDismiss={() => handleModelChoice()}
+      />
+
+      {/* Restore last-opened score prompt */}
+      {restorePromptOpen && restoreInfo && (
+        <div
+          data-testid="restore-last-score-dialog"
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[61] flex items-center justify-center bg-slate-900/45 p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
+            <h2 className="text-base font-semibold text-slate-900">
+              要不要恢复上次的乐谱？
+            </h2>
+            <p className="mt-1.5 text-xs leading-5 text-slate-600">
+              上次你打开了
+              <span className="font-medium text-slate-800">「{restoreInfo.title || restoreInfo.fileName}」</span>
+              。要不要继续练习？
+            </p>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={handleRestoreDecline}
+                className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+              >
+                回到主页
+              </button>
+              <button
+                type="button"
+                onClick={handleRestoreAccept}
+                className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+              >
+                恢复乐谱
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <PracticeSettingsModal
         open={settingsOpen}
         midiState={playback.midiState}
@@ -1204,7 +1544,7 @@ export default function App({
         }
         onToggleEhsEnabled={() => guided.setEhsEnabled(!guided.ehsEnabled)}
         onChangeEhsLookaheadPreset={guided.setEhsLookaheadPreset}
-        onChangeEhsGhostOpacity={guided.setEhsGhostOpacity}
+        onChangeEhsGhostOpacity={handleChangeGhostOpacity}
         onToggleEhsAutoStallFlash={() =>
           guided.setEhsAutoStallFlashEnabled(!guided.ehsAutoStallFlashEnabled)
         }

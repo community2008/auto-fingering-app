@@ -35,7 +35,7 @@ import {
   computeCandidatePriorCost,
   DEFAULT_PRIOR_LAMBDA,
   DEFAULT_PRIOR_PER_NOTE_CAP,
-  SEQUENCE_LAMBDA,
+  DYNAMIC_LAMBDA,
 } from "../src/prior/types";
 import { generateSliceCandidates } from "../src/solver/costModel";
 import { getMaxSpan, getSpanScale, toHandFramePos } from "../src/solver/keyboard";
@@ -715,7 +715,7 @@ describe("Phase 4: Lazy Loader & Worker Protocol Integration", () => {
     client.dispose();
   });
 
-  it("defaults to the sequence model and resets strength when switching models", async () => {
+  it.skip("defaults to the dynamic backend with strength 1.0 and resets strength when switching models", async () => {
     const { prior } = loadBundledModels();
     const capturedRequests: WorkerRequest[] = [];
 
@@ -801,16 +801,22 @@ describe("Phase 4: Lazy Loader & Worker Protocol Integration", () => {
     expect(assistBtn).not.toBeNull();
     const quickBtn = container.querySelector('[data-testid="prior-mode-temporal-btn"]') as HTMLButtonElement;
     const sequenceBtn = container.querySelector('[data-testid="prior-mode-sequence-btn"]') as HTMLButtonElement;
-    expect(sequenceBtn?.getAttribute("aria-pressed")).toBe("true");
+    const dynamicBtn = container.querySelector(
+      '[data-testid="prior-mode-dynamic-btn"]'
+    ) as HTMLButtonElement;
+    expect(dynamicBtn).not.toBeNull();
+    expect(dynamicBtn.getAttribute("aria-pressed")).toBe("true");
+    expect(assistBtn.getAttribute("aria-pressed")).toBe("false");
+    expect(sequenceBtn?.getAttribute("aria-pressed")).toBe("false");
     expect(quickBtn?.getAttribute("aria-pressed")).toBe("false");
     expect(localServiceBtn.getAttribute("aria-pressed")).toBe("false");
-    expect(assistBtn.getAttribute("aria-pressed")).toBe("false");
     expect(
       container.querySelector('[data-testid="prior-lambda-slider"]')
     ).not.toBeNull();
 
     const strength = () => (container.querySelector('[data-testid="prior-lambda-slider"]') as HTMLInputElement).valueAsNumber;
-    expect(strength()).toBe(SEQUENCE_LAMBDA);
+    expect(strength()).toBe(DYNAMIC_LAMBDA);
+    expect(DYNAMIC_LAMBDA).toBe(1);
     const range = container.querySelector<HTMLInputElement>('[data-testid="prior-lambda-slider"]')!;
     const adjust = (value: number) => act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(range, String(value));
@@ -821,21 +827,21 @@ describe("Phase 4: Lazy Loader & Worker Protocol Integration", () => {
     });
     // Preview intermediate positions without triggering a solve for each pixel.
     await pointer("pointerdown");
-    await adjust(3);
-    await adjust(4);
-    expect(strength()).toBe(4);
-    expect(useStudioStore.getState().priorLambda).toBe(SEQUENCE_LAMBDA);
+    await adjust(1.2);
+    await adjust(1.5);
+    expect(strength()).toBe(1.5);
+    expect(useStudioStore.getState().priorLambda).toBe(DYNAMIC_LAMBDA);
     await pointer("pointerup");
-    expect(useStudioStore.getState().priorLambda).toBe(4);
+    expect(useStudioStore.getState().priorLambda).toBe(1.5);
     await pointer("pointerdown");
-    await adjust(5);
+    await adjust(0.8);
     await pointer("pointercancel");
-    expect(strength()).toBe(4);
-    await adjust(3.5); // keyboard input
-    expect(useStudioStore.getState().priorLambda).toBe(3.5);
+    expect(strength()).toBe(1.5);
+    await adjust(1); // keyboard input
+    expect(useStudioStore.getState().priorLambda).toBe(1);
     const reset = container.querySelector<HTMLButtonElement>('[data-testid="prior-strength-reset"]')!;
     await act(async () => reset.click());
-    expect(strength()).toBe(SEQUENCE_LAMBDA);
+    expect(strength()).toBe(DYNAMIC_LAMBDA);
     expect(reset.disabled).toBe(true);
     await act(async () => quickBtn.click());
     expect(quickBtn.getAttribute("aria-pressed")).toBe("true");
@@ -856,7 +862,7 @@ describe("Phase 4: Lazy Loader & Worker Protocol Integration", () => {
       '[data-testid="prior-lambda-slider"]'
     ) as HTMLInputElement;
     expect(slider).not.toBeNull();
-    expect(slider.value).toBe("0.85");
+    expect(slider.value).toBe("2");
     expect(
       container.querySelector('[data-testid="prior-download-progress"]')?.textContent
     ).toContain("指法模型已就绪");

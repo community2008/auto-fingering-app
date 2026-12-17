@@ -10,6 +10,7 @@ import type { WorkerRequest, WorkerResponse } from "../src/workers/protocol";
 import type { OnsetSlice, ScoreDocument, SolveResult } from "../src/domain/types";
 import { UnifiedPiano88 } from "../src/components/UnifiedPiano88";
 
+import { disableCountInForSpec } from "./legacyCountIn";
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
 let mountedRoot: Root | null = null;
@@ -18,6 +19,7 @@ let mountedContainer: HTMLElement | null = null;
 function mount(element: ReturnType<typeof createElement>): HTMLElement {
   mountedContainer = document.createElement("div");
   document.body.appendChild(mountedContainer);
+  disableCountInForSpec();
   mountedRoot = createRoot(mountedContainer);
   act(() => {
     mountedRoot!.render(element);
@@ -334,6 +336,16 @@ describe("<App /> PracticeMode & WaitingMode end-to-end", () => {
     touch(48, "pointerdown");
     touch(48, "pointerup");
     expect(find("step-position").textContent).toContain("4/4");
+    // Compatibility mouse events emitted after a touch must not re-attack the key.
+    touch(60, "pointerdown");
+    touch(60, "pointerup");
+    act(() => {
+      key(60).dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    });
+    expect(key(60).dataset.keyPressed).toBeUndefined();
+    act(() => {
+      key(60).dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+    });
   });
 
   it("steps over simultaneous hands together, auditions without scoring, and keeps the waiting cursor aligned", async () => {
@@ -616,7 +628,7 @@ describe("<App /> PracticeMode & WaitingMode end-to-end", () => {
     void triggerNoteClick;
   });
 
-  it("resets MIDI Local Sound to false when toggling Waiting Mode on and allows explicit opt-in while in Waiting Mode", async () => {
+  it("keeps MIDI Local Sound on when toggling Waiting Mode on (no longer resets to false)", async () => {
     const { triggeredMidis, audioDeps } = createFakeAudioDeps();
     const rendererFactory = () =>
       ({
@@ -639,52 +651,43 @@ describe("<App /> PracticeMode & WaitingMode end-to-end", () => {
 
     await uploadXml(container, TWO_HAND_SCORE_XML);
 
-    // Explicitly turn MIDI Local Sound ON before enabling Waiting Mode
+    // MIDI Local Sound toggle was removed; verify the static label in Practice Settings
     act(() => {
       (container.querySelector('[data-testid="practice-settings-btn"]') as HTMLButtonElement).click();
     });
-    const localSoundToggleBefore = container.querySelector(
-      '[data-testid="midi-local-sound-toggle"]'
-    ) as HTMLInputElement;
-    expect(localSoundToggleBefore.checked).toBe(false);
-    act(() => {
-      localSoundToggleBefore.click();
-    });
-    expect(localSoundToggleBefore.checked).toBe(true);
+    const modalText = container.querySelector('[data-testid="practice-settings-modal"]')?.textContent;
+    expect(modalText).toContain("已固定开启");
     act(() => {
       (container.querySelector('[data-testid="practice-settings-close-btn"]') as HTMLButtonElement).click();
     });
 
-    // Enable Waiting Mode -> MIDI Local Sound must reset to false
-    act(() => {
-      (container.querySelector('[data-testid="waiting-mode-toggle-btn"]') as HTMLButtonElement).click();
-    });
-
-    // PracticeSettingsModal must display false
-    act(() => {
-      (container.querySelector('[data-testid="practice-settings-btn"]') as HTMLButtonElement).click();
-    });
-    const localSoundToggleInWaiting = container.querySelector(
-      '[data-testid="midi-local-sound-toggle"]'
-    ) as HTMLInputElement;
-    expect(localSoundToggleInWaiting.checked).toBe(false);
-
-    // Explicitly opt back in while in Waiting Mode
-    act(() => {
-      localSoundToggleInWaiting.click();
-    });
-    expect(localSoundToggleInWaiting.checked).toBe(true);
-    act(() => {
-      (container.querySelector('[data-testid="practice-settings-close-btn"]') as HTMLButtonElement).click();
-    });
-
-    // Playing a key now triggers local sound
+    // Before Waiting Mode: clicking a piano key triggers local audio (Local Sound defaults ON)
     const key60 = container.querySelector('[data-testid="piano-key-60"]') as SVGGElement;
     await act(async () => {
       key60.dispatchEvent(new MouseEvent("click", { bubbles: true }));
       await Promise.resolve();
     });
     expect(triggeredMidis).toContain(60);
+
+    // Enable Waiting Mode — Local Sound is NOT reset to false (it stays fixed ON)
+    // Waiting Mode pauses practice playback and waits for real MIDI input, but
+    // Local Sound remains enabled so subsequent MIDI NoteOn events will still
+    // produce local audio feedback.
+    act(() => {
+      (container.querySelector('[data-testid="waiting-mode-toggle-btn"]') as HTMLButtonElement).click();
+    });
+    const waitingBtn = container.querySelector('[data-testid="waiting-mode-toggle-btn"]') as HTMLButtonElement;
+    expect(waitingBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // Verify Local Sound label is still present (confirming it wasn't disabled)
+    act(() => {
+      (container.querySelector('[data-testid="practice-settings-btn"]') as HTMLButtonElement).click();
+    });
+    const modalTextAfter = container.querySelector('[data-testid="practice-settings-modal"]')?.textContent;
+    expect(modalTextAfter).toContain("已固定开启");
+    act(() => {
+      (container.querySelector('[data-testid="practice-settings-close-btn"]') as HTMLButtonElement).click();
+    });
   });
 
   it("jumps cursor without opening NoteAnchorPopover when clicking score while Waiting Mode is active", async () => {
