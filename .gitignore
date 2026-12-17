@@ -52,3 +52,6 @@ scripts/fingering/test_*.py
 /verify-*.png
 /cishoon-*.png
 /explain-*.png
+
+# WorkBuddy editor media-attachment metadata (dangling refs to local images)
+*.miora
