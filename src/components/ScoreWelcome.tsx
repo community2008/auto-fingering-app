@@ -1,5 +1,4 @@
 import { useState } from "react";
-import { exampleScores, type ExampleScore } from "../musicxml/exampleScores";
 import { StudioIcon } from "./StudioIcon";
 import { isNativeApp } from "../platform";
 import type { LibraryPreset } from "./ScoreLibraryDialog";
@@ -17,7 +16,6 @@ interface Props {
   error: string | null;
   onBrowse: () => void;
   onUpload: (file: File) => void;
-  onExample: (score: ExampleScore) => void;
   onOpenStudy: () => void;
   onOpenLibrary?: (preset?: LibraryPreset) => void;
   localScores?: LocalScoreMeta[];
@@ -26,61 +24,12 @@ interface Props {
   onDeleteLocalScore?: (id: string) => void;
 }
 
-// Miniature staff excerpts, kept as vectors so the notes stay crisp on small screens.
-function ScoreCover({ index }: { index: number }) {
-  const notes = [[12, 41], [25, 36], [38, 31], [51, 26]];
-  return (
-    <svg className="score-cover" width="68" height="64" viewBox="0 0 68 64" aria-hidden="true">
-      <g transform="rotate(-10 34 32)">
-        {[21, 26, 31, 36, 41].map(y => (
-          <path key={y} d={`M-5 ${y}H73`} stroke="currentColor" opacity=".38" strokeWidth=".8" />
-        ))}
-        {index === 0 ? (
-          <>
-            {notes.map(([x, y]) => (
-              <g key={x}>
-                <ellipse cx={x} cy={y} rx="4" ry="2.6" transform={`rotate(-20 ${x} ${y})`} />
-                <path d={`M${x + 3.4} ${y}v-18`} stroke="currentColor" strokeWidth="1.3" />
-              </g>
-            ))}
-            <path d="M15 22.5 55 7v4L15 26Z" />
-          </>
-        ) : index === 1 ? (
-          [15, 33, 51].map((x, i) => (
-            <g key={x} transform={`translate(${x} ${41 - i * 2.5})`}>
-              {[0, -5, -10].map(y => (
-                <ellipse key={y} cy={y} rx="4" ry="2.5" transform={`rotate(-18 0 ${y})`} />
-              ))}
-              <path d="M3.4 0v-26" stroke="currentColor" strokeWidth="1.3" />
-            </g>
-          ))
-        ) : (
-          <>
-            {[[12, 36], [25, 26], [38, 31], [51, 21]].map(([x, y]) => (
-              <g key={x}>
-                <ellipse cx={x} cy={y} rx="4" ry="2.6" transform={`rotate(-20 ${x} ${y})`} />
-                <path d={`M${x - 3.4} ${y}V${57 - x / 4}`} stroke="currentColor" strokeWidth="1.3" />
-              </g>
-            ))}
-            <path d="M8 50 48 40v4L8 54ZM8 44 48 34v3L8 47Z" />
-          </>
-        )}
-      </g>
-    </svg>
-  );
-}
-
-const QUICK_LIBRARY_CATEGORIES = SCORE_CATEGORIES.filter((category) =>
-  ["acg", "etude", "classical", "pop"].includes(category.id),
-);
-
 export function ScoreWelcome({
   optionsId,
   status,
   error,
   onBrowse,
   onUpload,
-  onExample,
   onOpenStudy,
   onOpenLibrary,
   localScores = [],
@@ -146,14 +95,14 @@ export function ScoreWelcome({
         <section aria-labelledby="online-library-heading" className="online-library">
           <div className="online-library-copy">
             <h2 id="online-library-heading" className="welcome-heading"><StudioIcon name="cloud" size={20} />在线曲谱库</h2>
-            <p>在线获取 MusicXML 乐谱，按分区与子分类检索，登录 GitHub 即可上传分享。</p>
+            <p>在线获取 MusicXML 乐谱，按分区与子分类检索；打开即自动留存到本地乐谱库，离线也能练。</p>
           </div>
           <div className="online-library-actions">
             <button type="button" className="online-library-open" onClick={() => onOpenLibrary()}>
               <StudioIcon name="search" size={17} />浏览与检索曲谱
             </button>
-            <div className="online-library-chips" aria-label="热门分类">
-              {QUICK_LIBRARY_CATEGORIES.map((category) => (
+            <div className="online-library-chips" aria-label="曲谱子分类">
+              {SCORE_CATEGORIES.map((category) => (
                 <button
                   key={category.id}
                   type="button"
@@ -170,14 +119,14 @@ export function ScoreWelcome({
         </section>
       )}
 
-      {localScores.length > 0 && (
-        <section aria-labelledby="local-scores-heading" className="local-library">
-          <div className="local-library-head">
-            <h2 id="local-scores-heading" className="welcome-heading">
-              <StudioIcon name="folder" size={20} />我的乐谱
-            </h2>
-            <p>从在线曲谱库下载的乐谱已保存在 App 内部存储区，离线也能打开，并可另存到其他位置。</p>
-          </div>
+      <section aria-labelledby="local-library-heading" className="local-library">
+        <div className="local-library-head">
+          <h2 id="local-library-heading" className="welcome-heading">
+            <StudioIcon name="folder" size={20} />本地乐谱库
+          </h2>
+          <p>在线打开的乐谱会自动留存到此处，离线可用；也可导入本地文件后另存到其他位置。</p>
+        </div>
+        {localScores.length > 0 ? (
           <ul className="local-score-list">
             {localScores.map((score) => {
               const meta = [
@@ -225,22 +174,14 @@ export function ScoreWelcome({
               );
             })}
           </ul>
-        </section>
-      )}
+        ) : (
+          <p className="library-state">还没有留存的乐谱。从上方在线曲谱库打开任意乐谱，它会自动保存到这里。</p>
+        )}
+      </section>
 
-      <section aria-labelledby="examples-heading" className="examples">
-        <h2 id="examples-heading" className="welcome-heading"><StudioIcon name="music" size={20} />示例乐谱</h2>
+      <section aria-labelledby="study-heading" className="examples">
+        <h2 id="study-heading" className="welcome-heading"><StudioIcon name="piano" size={20} />练习工具</h2>
         <div className="example-list">
-          {exampleScores.map((example, index) => (
-            <button key={example.title} type="button" className="example-score" onClick={() => onExample(example)}>
-              <ScoreCover index={index} />
-              <span>
-                <strong>{example.title}</strong>
-                <small>{example.detail}</small>
-              </span>
-              <StudioIcon name="right" size={18} />
-            </button>
-          ))}
           <button className="example-score study-picker" type="button" onClick={onOpenStudy} aria-haspopup="dialog">
             <span className="score-cover"><StudioIcon name="piano" size={30} /></span>
             <span><strong>基本功练习</strong><small>12 调 · 音阶与琶音</small></span>

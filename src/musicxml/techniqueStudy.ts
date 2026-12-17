@@ -63,5 +63,5 @@ export function buildTechniqueStudy(key: StudyKey, kind: StudyKind, octaves: 1 |
     <score-partwise version="4.0"><work><work-title>${title}</work-title></work>
       <part-list><score-part id="P1"><part-name>Piano</part-name></score-part></part-list>
       <part id="P1">${measures.join("")}</part></score-partwise>`;
-  return { title, detail: `双手 · ${measures.length} 小节`, xml };
+  return { title, detail: `双手 · ${measures.length} 小节`, xml, category: "etude" as const, section: "human" as const };
 }

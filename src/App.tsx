@@ -1156,7 +1156,6 @@ export default function App({
                 error={errorMsg}
                 onBrowse={browse}
                 onUpload={fileActions.handleUpload}
-                onExample={fileActions.handleExample}
                 onOpenStudy={() => setStudyOpen(true)}
                 onOpenLibrary={onlineLibraryEnabled ? openLibrary : undefined}
                 localScores={fileActions.localLibrary}
@@ -1424,6 +1423,10 @@ export default function App({
           notice={libraryNotice}
           onClose={() => setLibraryOpen(false)}
           onOpenScore={fileActions.openLibraryScore}
+          onOpenBuiltIn={(example) => {
+            fileActions.handleExample(example);
+            setLibraryPreset(null);
+          }}
           onLibraryChanged={fileActions.refreshLibrary}
         />
       )}
