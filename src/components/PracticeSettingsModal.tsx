@@ -160,6 +160,7 @@ export interface PracticeSettingsModalProps {
   showStatusBar?: boolean;
   showPianoOverhead?: boolean;
   showFullPalm?: boolean;
+  showVirtualHands?: boolean;
   handSpanProfile?: HandSpanProfile;
   priorMode?: PriorMode;
   priorLambda?: number;
@@ -192,6 +193,7 @@ export interface PracticeSettingsModalProps {
   onToggleShowStatusBar?: () => void;
   onToggleShowPianoOverhead?: () => void;
   onToggleShowFullPalm?: () => void;
+  onToggleShowVirtualHands?: () => void;
   onChangeHandSpanProfile?: (profile: HandSpanProfile) => void;
   onChangePriorMode?: (mode: PriorMode) => void;
   onChangePriorLambda?: (lambda: number) => void;
@@ -262,6 +264,7 @@ export function PracticeSettingsModal({
   showStatusBar = true,
   showPianoOverhead = true,
   showFullPalm = true,
+  showVirtualHands = false,
   handSpanProfile,
   priorMode = DEFAULT_PRIOR_MODE,
   priorLambda = defaultStrength(priorMode),
@@ -291,6 +294,7 @@ export function PracticeSettingsModal({
   onToggleShowStatusBar,
   onToggleShowPianoOverhead,
   onToggleShowFullPalm,
+  onToggleShowVirtualHands,
   onChangeHandSpanProfile,
   onChangePriorMode,
   onChangePriorLambda,
@@ -1084,6 +1088,22 @@ export function PracticeSettingsModal({
                 aria-label="显示键盘下方完整手掌"
                 checked={showFullPalm}
                 onChange={() => onToggleShowFullPalm?.()}
+                className="h-4 w-4 shrink-0 accent-blue-600"
+              />
+            </label>
+            <label className="flex cursor-pointer items-center justify-between gap-3 border-t border-slate-200/70 pt-2">
+              <div>
+                <div className="font-medium text-slate-900">显示虚拟手部剪影</div>
+                <div className="text-[11px] text-slate-500">
+                  开启后在琴键上方叠加左右手剪影；关闭时只显示按键按下颜色与指法数字（默认关闭）
+                </div>
+              </div>
+              <input
+                type="checkbox"
+                data-testid="show-virtual-hands-toggle"
+                aria-label="显示虚拟手部剪影"
+                checked={showVirtualHands}
+                onChange={() => onToggleShowVirtualHands?.()}
                 className="h-4 w-4 shrink-0 accent-blue-600"
               />
             </label>

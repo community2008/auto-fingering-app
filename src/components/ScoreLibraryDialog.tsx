@@ -14,7 +14,6 @@ import {
   guessScoreMetadata,
   isScoreCategory,
   isScoreSection,
-  matchesQuery,
   sectionLabel,
   stripExtension,
   type AuthMeResponse,
@@ -35,7 +34,6 @@ import {
 } from "../library/libraryClient";
 import { isNativeApp } from "../platform";
 import { StudioIcon } from "./StudioIcon";
-import { exampleScores, type ExampleScore } from "../musicxml/exampleScores";
 
 export interface LibraryPreset {
   section?: ScoreSectionId;
@@ -48,24 +46,8 @@ interface Props {
   notice?: string | null;
   onClose: () => void;
   onOpenScore: (score: LibraryScore) => void | Promise<void>;
-  onOpenBuiltIn?: (example: ExampleScore) => void;
   onLibraryChanged?: () => void;
 }
-
-/** Built-in example scores folded into the online library's 练习曲 category (offline-ready). */
-const BUILTIN_SCORES: LibraryScore[] = exampleScores.map((ex) => ({
-  id: `builtin:${ex.title}`,
-  title: ex.title,
-  composer: ex.detail,
-  section: ex.section,
-  category: ex.category,
-  tags: ["内置示例"],
-  fileName: `${ex.title}.musicxml`,
-  format: "musicxml" as const,
-  size: ex.xml.length,
-  uploader: { login: "内置", avatarUrl: "" },
-  createdAt: "2026-01-01T00:00:00Z",
-}));
 
 function currentLibraryNext(): string {
   const next = new URL(window.location.href);
@@ -74,7 +56,7 @@ function currentLibraryNext(): string {
   return `${next.pathname}?${next.searchParams.toString()}`;
 }
 
-export function ScoreLibraryDialog({ open, preset, notice, onClose, onOpenScore, onOpenBuiltIn, onLibraryChanged }: Props) {
+export function ScoreLibraryDialog({ open, preset, notice, onClose, onOpenScore, onLibraryChanged }: Props) {
   const [section, setSection] = useState<ScoreSectionId>(preset?.section ?? "human");
   const [category, setCategory] = useState<ScoreCategoryId | "all">(preset?.category ?? "all");
   const [query, setQuery] = useState("");
@@ -372,14 +354,6 @@ export function ScoreLibraryDialog({ open, preset, notice, onClose, onOpenScore,
   const handleOpenScore = async (score: LibraryScore) => {
     setActionError(null);
     try {
-      if (score.id.startsWith("builtin:") && onOpenBuiltIn) {
-        const example = exampleScores.find((ex) => `builtin:${ex.title}` === score.id);
-        if (example) {
-          onOpenBuiltIn(example);
-          onClose();
-          return;
-        }
-      }
       await onOpenScore(score);
       onClose();
     } catch (error) {
@@ -392,14 +366,7 @@ export function ScoreLibraryDialog({ open, preset, notice, onClose, onOpenScore,
     Boolean(user && score.uploader.login.toLowerCase() === user.login.toLowerCase());
   const hasMore = items.length < total;
 
-  // Built-in examples always appear under 乐谱 · 练习曲 (offline-ready), merged with online results.
-  const visibleBuiltIns = BUILTIN_SCORES.filter((score) => {
-    if (score.section !== section) return false;
-    if (category !== "all" && score.category !== category) return false;
-    if (debouncedQuery && !matchesQuery(score, debouncedQuery)) return false;
-    return true;
-  });
-  const displayItems = [...visibleBuiltIns, ...items];
+  const displayItems = items;
 
   return (
     <dialog
@@ -651,16 +618,14 @@ export function ScoreLibraryDialog({ open, preset, notice, onClose, onOpenScore,
             <>
               <p className="library-summary">
                 共 {total} 份在线曲谱
-                {visibleBuiltIns.length ? `，含 ${visibleBuiltIns.length} 份内置示例` : ""}
                 {debouncedQuery ? `，匹配“${debouncedQuery}”` : ""}
               </p>
               <ul className="library-list">
                 {displayItems.map((score) => {
-                  const isBuiltIn = score.id.startsWith("builtin:");
                   return (
                   <li key={score.id} className="library-card">
                     <button type="button" className="library-card-main" onClick={() => void handleOpenScore(score)}>
-                      <span className="library-card-badge">{isBuiltIn ? `内置 · ${categoryLabel(score.category)}` : categoryLabel(score.category)}</span>
+                      <span className="library-card-badge">{categoryLabel(score.category)}</span>
                       <span className="library-card-body">
                         <strong>{score.title}</strong>
                         <small>

@@ -188,7 +188,7 @@ export function StudioStatusBar({
                     data-testid="free-acoustic-coach-tip"
                     className="mt-2 rounded-lg border border-teal-200 bg-teal-50/70 px-2.5 py-1.5 text-[11px] text-teal-950"
                   >
-                    <span className="font-semibold">外部注意提示（0 ms）：</span>
+                    <span className="font-semibold">点评提示（0 ms）：</span>
                     <span>{freeAcousticCoachTip}</span>
                   </div>
                 )}

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import type { HandSpanProfile, ScoreDocument, SolveResult } from "../domain/types";
 import { parseMusicXml } from "../musicxml/parser";
 import { loadScoreInput, type LoadedScoreSession } from "../musicxml/scoreSession";
@@ -144,27 +144,6 @@ export function useWorkspaceScoreLifecycle({
     }
     return false;
   };
-
-  const restoreLastScore = async (generation: number) => {
-    const { storage } = persistence;
-    if (storage) await restoreSavedScore(generation, await readLastOpenedPrefs(storage));
-  };
-  const restoreRef = useRef(restoreLastScore);
-  restoreRef.current = restoreLastScore;
-  useEffect(() => {
-    if (!persistence.storage) return;
-    const generation = ++openSequence.current;
-    void restoreRef.current(generation).catch((error) => {
-      if (generation === openSequence.current && !(error instanceof SolverCancelledError)) {
-        useStudioStore.getState().setStatus("暂时无法恢复缓存乐谱，请重新导入乐谱");
-      }
-    });
-    return () => {
-      ++openSequence.current;
-      decision.current?.(undefined);
-      decision.current = null;
-    };
-  }, [persistence.storage]);
 
   const handleBackupImport = async (json: string, resolutions?: BackupImportResolutions) => {
     const { storage } = persistence;

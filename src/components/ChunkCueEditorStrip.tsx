@@ -396,7 +396,7 @@ export function ChunkCueEditorTrigger({
                           data-testid={`cue-polish-btn-${cue.cueId}`}
                           disabled={polishingCueId === cue.cueId}
                           onClick={() => onPolishCueLabel(cue)}
-                          title="生成外部注意听觉意象口诀"
+                          title="生成听觉意象口诀"
                           className="rounded border border-teal-200 bg-teal-50 px-1 text-[10px] font-medium text-teal-800 hover:bg-teal-100 disabled:opacity-50"
                         >
                           {polishingCueId === cue.cueId ? "润色中..." : "润色口诀"}

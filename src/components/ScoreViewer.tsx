@@ -38,8 +38,10 @@ import type { PopoverAnchorRect } from "./NoteAnchorPopover";
 export type ScoreLayoutMode = "horizontal" | "page";
 export type ReadingMode = "normal" | "focused" | "unmarked";
 
-/** Vertical breathing room around the single visible system row. */
-const SINGLE_SYSTEM_VIEW_PADDING = 12;
+/** Vertical breathing room around the single visible system row.
+ *  Increased from 12 → 28 so fingerings (which sit above/below the staff)
+ *  are never clipped by the single-row viewport, even with larger fonts. */
+const SINGLE_SYSTEM_VIEW_PADDING = 28;
 
 export interface SystemRowBand {
   systemIndex: number;
@@ -1595,24 +1597,18 @@ export function ScoreViewer({
     return () => observer.disconnect();
   }, [singleSystemViewEnabled, xmlString]);
   const singleSystemSpacer = singleSystemViewportHeight ?? 0;
-  // Clip the engraved page to this row (ink bounds plus breathing room,
-  // bounded by the midpoint to neighbouring rows) so no other line peeks in.
+  // Clip the engraved page to this row with generous breathing room so
+  // fingerings above/below the staff are never cut off. The previous
+  // midpoint clamp against neighbouring rows was too aggressive when rows
+  // sat close together — it would clip the current row's own fingerings.
   const singleSystemMask = useMemo(() => {
     if (!singleSystemViewEnabled) return null;
     const band = singleSystemBands[activeSystemIndex];
     if (!band) return null;
-    const prev = singleSystemBands[activeSystemIndex - 1];
-    const next = singleSystemBands[activeSystemIndex + 1];
     const bandBottom = band.top + band.height;
-    const prevBottom = prev ? prev.top + prev.height : null;
     const pad = SINGLE_SYSTEM_VIEW_PADDING;
-    const top = Math.max(
-      0,
-      prevBottom !== null ? Math.max(band.top - pad, (prevBottom + band.top) / 2) : band.top - pad,
-    );
-    const bottom = next
-      ? Math.min(bandBottom + pad, (bandBottom + next.top) / 2)
-      : bandBottom + pad;
+    const top = Math.max(0, band.top - pad);
+    const bottom = bandBottom + pad;
     return { top: Math.floor(top), bottom: Math.ceil(bottom) };
   }, [singleSystemViewEnabled, singleSystemBands, activeSystemIndex]);
   // Only the active row is visible in the single-system viewport, so its
@@ -2213,14 +2209,6 @@ export function ScoreViewer({
             onPolishCueLabel={onPolishCueLabel}
             polishingCueId={polishingCueId}
           />
-          <span className="hidden shrink-0 items-center gap-1 px-1 py-0.5 text-[11px] text-amber-800 xl:inline-flex">
-            <span className="h-2 w-2 rounded-full bg-amber-400" />
-            警告
-          </span>
-          <span className="hidden shrink-0 items-center gap-1 px-1 py-0.5 text-[11px] text-red-700 xl:inline-flex">
-            <span className="h-2 w-2 rounded-full bg-red-500" />
-            高风险
-          </span>
           <span className="hidden shrink-0 items-center gap-1 px-1 py-0.5 text-[11px] text-violet-700 xl:inline-flex">
             <span className="h-2 w-2 rounded-full bg-violet-600" />
             变更

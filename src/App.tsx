@@ -5,6 +5,7 @@ import { ResumePracticeCard } from "./components/ResumePracticeCard";
 import { resumeTarget } from "./practice/resumePractice";
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { parseMusicXml } from "./musicxml/parser";
+import { exampleScores } from "./musicxml/exampleScores";
 import {
   createDefaultAbLoopBounds,
   normalizeAbLoopBounds,
@@ -181,6 +182,7 @@ export default function App({
   const [showStatusBar, setShowStatusBar] = useState<boolean>(true);
   const [showPianoOverhead, setShowPianoOverhead] = useState<boolean>(false);
   const [showFullPalm, setShowFullPalm] = useState(true);
+  const [showVirtualHands, setShowVirtualHands] = useState(false);
 
   const fileName = useStudioStore((s) => s.fileName);
   const scoreTitle = useStudioStore((s) => s.scoreTitle);
@@ -1162,6 +1164,8 @@ export default function App({
                 onOpenLocalScore={(id) => void fileActions.openLocalScore(id)}
                 onExportLocalScore={(id) => void fileActions.exportLocalScore(id).catch(() => undefined)}
                 onDeleteLocalScore={(id) => void fileActions.removeLocalScore(id)}
+                exampleScores={exampleScores}
+                onOpenExample={fileActions.handleExample}
               />
             }
             xmlString={renderedXml}
@@ -1329,6 +1333,7 @@ export default function App({
               ? () => playback.setMidiLocalSound(enabled => !enabled) : undefined}
             showOverhead={showPianoOverhead}
             showFullPalm={showFullPalm}
+            showVirtualHands={showVirtualHands}
             scaffoldingHideTargets={guided.hideKeyboardTargets}
             wrongMidis={
               guided.studioMode === "guided" && guided.sessionPhase === "playing"
@@ -1423,10 +1428,6 @@ export default function App({
           notice={libraryNotice}
           onClose={() => setLibraryOpen(false)}
           onOpenScore={fileActions.openLibraryScore}
-          onOpenBuiltIn={(example) => {
-            fileActions.handleExample(example);
-            setLibraryPreset(null);
-          }}
           onLibraryChanged={fileActions.refreshLibrary}
         />
       )}
@@ -1515,6 +1516,7 @@ export default function App({
         showStatusBar={showStatusBar}
         showPianoOverhead={showPianoOverhead}
         showFullPalm={showFullPalm}
+        showVirtualHands={showVirtualHands}
         handSpanProfile={handSpanProfile}
         priorMode={priorMode}
         priorLambda={priorLambda}
@@ -1555,6 +1557,7 @@ export default function App({
         onToggleShowStatusBar={() => setShowStatusBar((v) => !v)}
         onToggleShowPianoOverhead={() => setShowPianoOverhead((v) => !v)}
         onToggleShowFullPalm={() => setShowFullPalm((v) => !v)}
+        onToggleShowVirtualHands={() => setShowVirtualHands((v) => !v)}
         onChangeHandSpanProfile={scoreCtrl.handleProfileChange}
         onChangePriorMode={scoreCtrl.handlePriorModeChange}
         onChangePriorLambda={scoreCtrl.handlePriorLambdaChange}

@@ -100,7 +100,7 @@ export function diagnoseCoachError(input: DiagnoseCoachErrorInput): CoachDiagnos
     return {
       code: "timeout",
       title: "请求超时（8 s）",
-      message: "教练接口超过 8 秒未返回，已静默回退至 0 ms 本地外部注意模板。",
+      message: "教练接口超过 8 秒未返回，已静默回退至本地模板。",
     };
   }
 
@@ -139,7 +139,7 @@ export function diagnoseCoachError(input: DiagnoseCoachErrorInput): CoachDiagnos
     return {
       code: "http-error",
       title: `接口返回 HTTP ${statusCode}`,
-      message: `请求返回状态码 ${statusCode}，已静默回退至本地外部注意模板。`,
+      message: `请求返回状态码 ${statusCode}，已静默回退至本地模板。`,
     };
   }
 

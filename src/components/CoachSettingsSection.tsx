@@ -31,7 +31,7 @@ const PROVIDERS: CoachProviderId[] = [
 ];
 
 /**
- * BYOK / Ollama External-Focus Coach settings & connectivity diagnostics wizard
+ * 智能点评教练（本地模板 + 可选远程模型）设置与连通性检测向导
  * mounted inside PracticeSettingsModal.
  */
 export function CoachSettingsSection({
@@ -69,7 +69,7 @@ export function CoachSettingsSection({
       <div className="flex items-center justify-between gap-2">
         <div>
           <div className="font-semibold text-teal-950">
-            External-Focus Coach（外部注意 AI 教练）
+            智能点评教练
           </div>
           <div className="text-[11px] text-slate-600">
             离线 0 ms 本地模板永久可用；开启后仅发送 ~300 tokens 封闭世界声学摘要，绝不发送原始 MIDI。
@@ -78,7 +78,7 @@ export function CoachSettingsSection({
         <input
           type="checkbox"
           data-testid="coach-enabled-toggle"
-          aria-label="启用外部注意 AI 教练"
+          aria-label="启用智能点评教练"
           checked={settings.enabled}
           onChange={(e) => onChangeSettings({ ...settings, enabled: e.target.checked })}
           className="h-4 w-4 shrink-0 accent-teal-600"
@@ -88,7 +88,7 @@ export function CoachSettingsSection({
       <div className="grid grid-cols-2 gap-2 border-t border-teal-200/60 pt-2">
         <div>
           <label htmlFor="coach-provider-select" className="block font-medium text-slate-900">
-            模型服务商（BYOK / 本地）
+            点评模型来源
           </label>
           <select
             id="coach-provider-select"
@@ -143,7 +143,7 @@ export function CoachSettingsSection({
         <div className="space-y-1.5">
           <div className="flex items-center justify-between gap-2">
             <label htmlFor="coach-apikey-input" className="font-medium text-slate-900">
-              API Key（仅存当前会话，绝不进备份）
+              访问密钥（仅存当前会话，绝不进备份）
             </label>
             {apiKey && (
               <button
@@ -162,7 +162,7 @@ export function CoachSettingsSection({
             type="password"
             autoComplete="off"
             value={apiKey}
-            placeholder="输入您的 BYOK API Key（通过请求头传输，绝不走 URL 参数）"
+            placeholder="输入访问密钥（安全传输，绝不暴露在 URL 中）"
             onChange={(e) => onChangeApiKey(e.target.value)}
             className="w-full rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-800"
           />
@@ -189,7 +189,7 @@ export function CoachSettingsSection({
 
       <div>
         <label htmlFor="coach-cadence-select" className="block font-medium text-slate-900">
-          AI 点评触发节奏（绝不每遍自动打扰）
+          点评触发节奏（绝不每遍自动打扰）
         </label>
         <select
           id="coach-cadence-select"
@@ -241,7 +241,7 @@ export function CoachSettingsSection({
             onClick={onTestConnection}
             className="rounded border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-800 hover:bg-slate-100 disabled:opacity-60"
           >
-            {testingConnection ? "正在检测连通性..." : "检测教练连通性与 CORS"}
+            {testingConnection ? "正在检测连接..." : "检测教练连接"}
           </button>
         )}
       </div>

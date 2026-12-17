@@ -23,10 +23,10 @@ export function ExternalFocusCoachCard({
   const { response, source, diagnostic } = coachResult;
   const sourceBadge =
     source === "llm"
-      ? "BYOK / Ollama 外部注意教练"
+      ? "远程点评模型"
       : source === "fallback"
         ? "本地模板（已静默回退）"
-        : "0 ms 本地外部注意模板";
+        : "本地模板（0 ms）";
 
   return (
     <div
@@ -35,7 +35,7 @@ export function ExternalFocusCoachCard({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="font-semibold text-teal-950">外部注意教练</span>
+          <span className="font-semibold text-teal-950">智能点评教练</span>
           <span
             data-testid="coach-source-badge"
             className="rounded-full border border-teal-200 bg-white px-2 py-0.5 text-[10px] font-medium text-teal-800"
@@ -55,8 +55,8 @@ export function ExternalFocusCoachCard({
             {loading
               ? "生成点评中（可按 C8 直接继续）..."
               : remoteConfigured
-                ? "获取 AI 外部注意点评"
-                : "刷新外部注意提示"}
+                ? "获取点评"
+                : "刷新点评提示"}
           </button>
         )}
       </div>

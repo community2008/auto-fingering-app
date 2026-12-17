@@ -3,6 +3,7 @@ import { StudioIcon } from "./StudioIcon";
 import { isNativeApp } from "../platform";
 import type { LibraryPreset } from "./ScoreLibraryDialog";
 import type { LocalScoreMeta } from "../library/localScoreStore";
+import type { ExampleScore } from "../musicxml/exampleScores";
 import {
   SCORE_CATEGORIES,
   categoryLabel,
@@ -22,6 +23,8 @@ interface Props {
   onOpenLocalScore?: (id: string) => void;
   onExportLocalScore?: (id: string) => void;
   onDeleteLocalScore?: (id: string) => void;
+  exampleScores?: ExampleScore[];
+  onOpenExample?: (score: ExampleScore) => void;
 }
 
 export function ScoreWelcome({
@@ -36,6 +39,8 @@ export function ScoreWelcome({
   onOpenLocalScore,
   onExportLocalScore,
   onDeleteLocalScore,
+  exampleScores = [],
+  onOpenExample,
 }: Props) {
   const [dragging, setDragging] = useState(false);
   const nativeApp = isNativeApp();
@@ -126,8 +131,27 @@ export function ScoreWelcome({
           </h2>
           <p>在线打开的乐谱会自动留存到此处，离线可用；也可导入本地文件后另存到其他位置。</p>
         </div>
-        {localScores.length > 0 ? (
+        {exampleScores.length > 0 || localScores.length > 0 ? (
           <ul className="local-score-list">
+            {exampleScores.map((score) => (
+              <li key={`example-${score.title}`} className="local-score-item">
+                <button
+                  type="button"
+                  className="local-score-open"
+                  onClick={() => onOpenExample?.(score)}
+                  aria-label={`打开内置示例 ${score.title}`}
+                >
+                  <span className="local-score-icon"><StudioIcon name="music" size={18} /></span>
+                  <span className="local-score-copy">
+                    <span className="flex items-center gap-1.5">
+                      <strong>{score.title}</strong>
+                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">示例</span>
+                    </span>
+                    <small>{score.detail}</small>
+                  </span>
+                </button>
+              </li>
+            ))}
             {localScores.map((score) => {
               const meta = [
                 score.composer || "佚名",

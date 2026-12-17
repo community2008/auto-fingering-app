@@ -63,6 +63,8 @@ export interface UnifiedPiano88Props {
   onToggleWaitingSound?: () => void;
   showOverhead?: boolean;
   showFullPalm?: boolean;
+  /** When true, renders the virtual hand silhouette overlay above the keys. Defaults off. */
+  showVirtualHands?: boolean;
   /** When true (L2/L3 or hide-keyboard-early), hides target highlights, hand skeleton, and overhead lanes, keeping calm key-press echo only. */
   scaffoldingHideTargets?: boolean;
   wrongMidis?: ReadonlySet<number>;
@@ -300,6 +302,7 @@ export function UnifiedPiano88({
   onToggleWaitingSound,
   showOverhead = true,
   showFullPalm = true,
+  showVirtualHands = false,
   scaffoldingHideTargets = false,
   wrongMidis,
   hitMidis,
@@ -1013,7 +1016,7 @@ export function UnifiedPiano88({
               })}
             </g>
 
-            {!scaffoldingHideTargets && (
+            {showVirtualHands && !scaffoldingHideTargets && (
               <g data-layer="hand-posture-simulation" opacity={0.46} pointerEvents="none">
                 {physical &&
                   [displayFrame.lh, displayFrame.rh]

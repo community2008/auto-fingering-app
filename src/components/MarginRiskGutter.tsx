@@ -143,72 +143,12 @@ const BAR_STYLE: Record<RiskSeverity, string> = {
  * across all RH and LH slices and warnings.
  */
 export function buildMeasureRiskSummaries(
-  measureCount: number,
-  onsetSlices: OnsetSlice[],
-  warnings: TransitionCue[]
+  _measureCount: number,
+  _onsetSlices: OnsetSlice[],
+  _warnings: TransitionCue[]
 ): MeasureRiskSummary[] {
-  const maxMeasureFromSlices = onsetSlices.reduce(
-    (max, slice) => Math.max(max, slice.measureIndex),
-    -1
-  );
-  const totalMeasures = Math.max(measureCount, maxMeasureFromSlices + 1);
-  if (totalMeasures <= 0) return [];
-
-  const firstSliceByMeasure = new Map<number, { sliceId: string; onsetTick: number }>();
-  for (const slice of onsetSlices) {
-    const existing = firstSliceByMeasure.get(slice.measureIndex);
-    if (!existing || slice.onsetTick < existing.onsetTick) {
-      firstSliceByMeasure.set(slice.measureIndex, {
-        sliceId: slice.sliceId,
-        onsetTick: slice.onsetTick,
-      });
-    }
-  }
-
-  const onsetBySliceId = new Map<string, number>();
-  for (const slice of onsetSlices) {
-    onsetBySliceId.set(slice.sliceId, slice.onsetTick);
-  }
-
-  const warningsByMeasure = new Map<
-    number,
-    Array<TransitionCue & { severity: "warn" | "danger" }>
-  >();
-  for (const cue of warnings) {
-    if (cue.severity !== "warn" && cue.severity !== "danger") continue;
-    const narrowedCue: TransitionCue & { severity: "warn" | "danger" } = {
-      ...cue,
-      severity: cue.severity,
-    };
-    const list = warningsByMeasure.get(cue.measureIndex) ?? [];
-    list.push(narrowedCue);
-    warningsByMeasure.set(cue.measureIndex, list);
-  }
-
-  const summaries: MeasureRiskSummary[] = [];
-  for (let m = 0; m < totalMeasures; m++) {
-    const measureWarnings = [...(warningsByMeasure.get(m) ?? [])].sort((a, b) => {
-      const sevDiff = SEVERITY_RANK[b.severity] - SEVERITY_RANK[a.severity];
-      if (sevDiff !== 0) return sevDiff;
-      const tickA = onsetBySliceId.get(a.sliceId) ?? 0;
-      const tickB = onsetBySliceId.get(b.sliceId) ?? 0;
-      return tickA - tickB;
-    });
-
-    const highestSeverity: RiskSeverity =
-      measureWarnings.length > 0 ? measureWarnings[0].severity : "none";
-
-    summaries.push({
-      measureIndex: m,
-      highestSeverity,
-      warningCount: measureWarnings.length,
-      firstWarningSliceId: measureWarnings[0]?.sliceId ?? null,
-      firstSliceId: firstSliceByMeasure.get(m)?.sliceId ?? null,
-      labels: measureWarnings.map((w) => w.label),
-    });
-  }
-
-  return summaries;
+  // 已移除乐谱小节的风险/警告颜色标识，不再产出小节风险汇总。
+  return [];
 }
 
 interface PositionedSystemBar {
