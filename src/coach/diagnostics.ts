@@ -112,8 +112,8 @@ export function diagnoseCoachError(input: DiagnoseCoachErrorInput): CoachDiagnos
       code: "openai-401-or-cors",
       title: "OpenAI 请求被拦截（可能是 401 缺失 CORS 头）",
       message:
-        "浏览器抛出 TypeError: Failed to fetch 或 HTTP 401：OpenAI 官方在 401（Key 无效或额度不足）时省略了 CORS 响应头（Access-Control-Allow-Origin），导致浏览器吞掉原始报错。请核对 API Key、改用 OpenRouter / Gemini，或配置自定义兼容 Base URL。",
-      hint: "推荐使用原生全CORS放行且支持 PKCE 的 OpenRouter。",
+        "浏览器抛出 TypeError: Failed to fetch 或 HTTP 401：OpenAI 官方在 401（Key 无效或额度不足）时省略了 CORS 响应头（Access-Control-Allow-Origin），导致浏览器吞掉原始报错。请核对 API Key，或改用自定义兼容 Base URL / 本地 Ollama。",
+      hint: "推荐使用本地 Ollama 或自建 OpenAI 兼容网关。",
     };
   }
 
@@ -132,15 +132,6 @@ export function diagnoseCoachError(input: DiagnoseCoachErrorInput): CoachDiagnos
           : `请确认本地 Ollama 已运行并设置精确源 ${setup.envVarLine}（禁止 *），然后重启 Ollama。`,
       command: setup.envVarLine,
       hint: envNotice?.code === "chrome-lna-permission" ? envNotice.message : setup.macCommand,
-    };
-  }
-
-  if (provider === "anthropic" && (statusCode === 401 || statusCode === 403 || isOpaqueFetchFailure)) {
-    return {
-      code: "anthropic-cors-or-key",
-      title: "Anthropic 直连校验失败",
-      message:
-        "请确认 API Key 有效；浏览器直连依赖请求头 anthropic-dangerous-direct-browser-access: true（内置适配器已自动附带）。",
     };
   }
 

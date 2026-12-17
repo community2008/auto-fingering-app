@@ -92,10 +92,7 @@ export interface CoachVerificationResult {
 }
 
 export type CoachProviderId =
-  | "openrouter"
-  | "gemini"
   | "openai"
-  | "anthropic"
   | "ollama"
   | "custom";
 

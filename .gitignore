@@ -36,3 +36,14 @@ android/*.p12
 # Rust Android experiment (local-only)
 rust-android/target/
 rust-android/target-aarch64/
+
+# Test code & fixtures (kept local only, not published)
+tests/
+test-corpus/
+**/*.test.ts
+**/*.test.tsx
+**/*.test.mjs
+**/*.test.js
+**/src/test/
+**/src/androidTest/
+scripts/fingering/test_*.py

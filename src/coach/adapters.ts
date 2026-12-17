@@ -6,11 +6,8 @@ export const PROVIDER_DEFAULTS: Record<
   CoachProviderId,
   { label: string; endpoint: string; defaultModel: string; requiresKey: boolean }
 > = {
-  openrouter: { label: "OpenRouter（首推 · 支持 PKCE）", endpoint: "https://openrouter.ai/api/v1/chat/completions", defaultModel: "openai/gpt-4o-mini", requiresKey: true },
-  gemini: { label: "Google Gemini（OpenAI 兼容）", endpoint: "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", defaultModel: "gemini-2.5-flash", requiresKey: true },
-  openai: { label: "OpenAI", endpoint: "https://api.openai.com/v1/chat/completions", defaultModel: "gpt-4o-mini", requiresKey: true },
-  anthropic: { label: "Anthropic Claude", endpoint: "https://api.anthropic.com/v1/messages", defaultModel: "claude-sonnet-4-20250514", requiresKey: true },
-  ollama: { label: "本地 Ollama（零费用隐私）", endpoint: "http://localhost:11434/v1/chat/completions", defaultModel: "qwen2.5:7b", requiresKey: false },
+  openai: { label: "OpenAI（OpenAI 兼容 API）", endpoint: "https://api.openai.com/v1/chat/completions", defaultModel: "gpt-4o-mini", requiresKey: true },
+  ollama: { label: "本地 Ollama / llama.cpp", endpoint: "http://localhost:11434/v1/chat/completions", defaultModel: "qwen2.5:7b", requiresKey: false },
   custom: { label: "自定义兼容 Base URL", endpoint: "", defaultModel: "gpt-4o-mini", requiresKey: false },
 };
 
@@ -77,16 +74,12 @@ async function fetchWithTimeout(
   }
 }
 
-/** Thin native-fetch adapter for OpenRouter, Gemini OpenAI-compat, OpenAI, Ollama, and custom Base URLs. */
+/** Thin native-fetch adapter for OpenAI-compatible, Ollama, and custom Base URLs. */
 export const OpenAICompatibleAdapter = {
   async completeJson<T = Record<string, unknown>>(req: CoachAdapterRequest): Promise<T> {
     const url = resolveOpenAICompatEndpoint(req.settings.provider, req.settings.baseUrl);
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (req.apiKey?.trim()) headers.Authorization = `Bearer ${req.apiKey.trim()}`;
-    if (req.settings.provider === "openrouter") {
-      headers["HTTP-Referer"] = req.refererOrigin ?? globalThis.location?.origin ?? "https://piano.local";
-      headers["X-Title"] = "Piano Auto-Fingering Studio";
-    }
     const resp = await fetchWithTimeout(
       url,
       {
@@ -112,88 +105,3 @@ export const OpenAICompatibleAdapter = {
     return parseJsonPayload<T>(content);
   },
 };
-
-/** Thin native-fetch adapter for Anthropic Messages API with browser direct-access & version headers. */
-export const AnthropicMessagesAdapter = {
-  async completeJson<T = Record<string, unknown>>(req: CoachAdapterRequest): Promise<T> {
-    const url = req.settings.baseUrl.trim()
-      ? stripKeyQueryParams(req.settings.baseUrl.trim())
-      : PROVIDER_DEFAULTS.anthropic.endpoint;
-    const resp = await fetchWithTimeout(
-      url,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-api-key": (req.apiKey ?? "").trim(),
-          "anthropic-version": "2023-06-01",
-          "anthropic-dangerous-direct-browser-access": "true",
-        },
-        body: JSON.stringify({
-          model: req.settings.model || PROVIDER_DEFAULTS.anthropic.defaultModel,
-          max_tokens: 400,
-          system: req.systemPrompt,
-          messages: [{ role: "user", content: req.userPrompt }],
-          output_config: { format: { type: "json_schema", schema: req.schema } },
-        }),
-      },
-      req.coachFetch ?? globalThis.fetch,
-      req.timeoutMs ?? DEFAULT_COACH_TIMEOUT_MS,
-    );
-    if (!resp.ok) throw new CoachHttpError(resp.status, `HTTP ${resp.status}`);
-    const data = (await resp.json()) as { content?: Array<{ type?: string; text?: string }> };
-    const textBlock = data.content?.find((b) => b.type === "text" && typeof b.text === "string");
-    if (!textBlock?.text) throw new Error("Empty Anthropic response");
-    return parseJsonPayload<T>(textBlock.text);
-  },
-};
-
-function toBase64Url(bytes: Uint8Array): string {
-  let raw = "";
-  for (const b of bytes) raw += String.fromCharCode(b);
-  return btoa(raw).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-export async function buildOpenRouterPkceChallenge(verifier?: string): Promise<{
-  codeVerifier: string;
-  codeChallenge: string;
-  codeChallengeMethod: "S256";
-}> {
-  const codeVerifier = verifier ?? toBase64Url(globalThis.crypto.getRandomValues(new Uint8Array(32)));
-  const digest = await globalThis.crypto.subtle.digest("SHA-256", new TextEncoder().encode(codeVerifier));
-  return { codeVerifier, codeChallenge: toBase64Url(new Uint8Array(digest)), codeChallengeMethod: "S256" };
-}
-
-export function createOpenRouterPkceAuthUrl(params: {
-  callbackUrl: string;
-  codeChallenge: string;
-  codeChallengeMethod?: "S256";
-}): string {
-  const url = new URL("https://openrouter.ai/auth");
-  url.searchParams.set("callback_url", params.callbackUrl);
-  url.searchParams.set("code_challenge", params.codeChallenge);
-  url.searchParams.set("code_challenge_method", params.codeChallengeMethod ?? "S256");
-  return url.toString();
-}
-
-export async function exchangeOpenRouterPkceCode(params: {
-  code: string;
-  codeVerifier: string;
-  coachFetch?: typeof fetch;
-  timeoutMs?: number;
-}): Promise<{ key: string }> {
-  const resp = await fetchWithTimeout(
-    "https://openrouter.ai/api/v1/auth/keys",
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ code: params.code, code_verifier: params.codeVerifier, code_challenge_method: "S256" }),
-    },
-    params.coachFetch ?? globalThis.fetch,
-    params.timeoutMs ?? DEFAULT_COACH_TIMEOUT_MS,
-  );
-  if (!resp.ok) throw new CoachHttpError(resp.status, `PKCE exchange HTTP ${resp.status}`);
-  const data = (await resp.json()) as { key?: string };
-  if (!data.key) throw new Error("OpenRouter PKCE response missing key");
-  return { key: data.key };
-}

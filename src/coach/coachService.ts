@@ -1,6 +1,5 @@
 import type { PerformanceCueKind } from "../chunking/types";
 import {
-  AnthropicMessagesAdapter,
   CoachHttpError,
   DEFAULT_COACH_TIMEOUT_MS,
   OpenAICompatibleAdapter,
@@ -98,11 +97,7 @@ function callConfiguredAdapter<T>(params: {
   timeoutMs?: number;
   currentOrigin?: string;
 }): Promise<T> {
-  const adapter =
-    params.settings.provider === "anthropic"
-      ? AnthropicMessagesAdapter
-      : OpenAICompatibleAdapter;
-  return adapter.completeJson<T>({
+  return OpenAICompatibleAdapter.completeJson<T>({
     settings: params.settings,
     apiKey: params.apiKey,
     systemPrompt: params.systemPrompt,

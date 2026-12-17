@@ -7,7 +7,6 @@ import type {
 
 export const COACH_SECRET_STORAGE_KEY = "auto_fingering_coach_secret_v1";
 export const COACH_SETTINGS_STORAGE_KEY = "auto_fingering_coach_settings_v1";
-export const COACH_PKCE_VERIFIER_KEY = "auto_fingering_openrouter_pkce_verifier_v1";
 
 export const SHARED_DEVICE_SECRET_WARNING =
   "密钥仅保存在当前设备本地，绝不会写入练习备份；请勿在公共/共享电脑勾选「在本设备记住密钥」。";
@@ -25,8 +24,8 @@ export interface SecretStorageDeps {
 
 export const DEFAULT_COACH_SETTINGS: CoachSettings = {
   enabled: false,
-  provider: "openrouter",
-  model: "openai/gpt-4o-mini",
+  provider: "openai",
+  model: "gpt-4o-mini",
   baseUrl: "",
   cadence: "on-demand",
   keyStorageMode: "session",
@@ -108,31 +107,8 @@ export function clearCoachSecret(deps?: SecretStorageDeps): void {
   }
 }
 
-export function writePkceVerifier(verifier: string, deps?: SecretStorageDeps): void {
-  try {
-    if (!verifier) {
-      getSession(deps)?.removeItem(COACH_PKCE_VERIFIER_KEY);
-    } else {
-      getSession(deps)?.setItem(COACH_PKCE_VERIFIER_KEY, verifier);
-    }
-  } catch {
-    // ignore
-  }
-}
-
-export function readPkceVerifier(deps?: SecretStorageDeps): string {
-  try {
-    return getSession(deps)?.getItem(COACH_PKCE_VERIFIER_KEY) ?? "";
-  } catch {
-    return "";
-  }
-}
-
 const VALID_PROVIDERS: ReadonlySet<CoachProviderId> = new Set([
-  "openrouter",
-  "gemini",
   "openai",
-  "anthropic",
   "ollama",
   "custom",
 ]);

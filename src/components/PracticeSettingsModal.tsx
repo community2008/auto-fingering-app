@@ -374,16 +374,6 @@ export function PracticeSettingsModal({
             </select>
           </div>
 
-          {/* MIDI Local Sound: always on (removed toggle & timbre selector); default sample is Splendid Grand */}
-          <div className="rounded-lg border border-teal-200 bg-teal-50 p-2.5">
-            <label className="flex cursor-default items-start gap-2.5">
-              <div className="font-semibold text-slate-800">MIDI 本地发声（已固定开启）</div>
-            </label>
-            <p className="mt-0.5 text-[11px] text-slate-500">
-              使用应用内置的 Splendid Grand 钢琴采样播放 MIDI 输入。
-            </p>
-          </div>
-
           {/* Unsupported / Denied / USB Connection Guide */}
           <div
             data-testid="midi-usb-guide"

@@ -1,10 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  buildOpenRouterPkceChallenge,
-  createOpenRouterPkceAuthUrl,
-  exchangeOpenRouterPkceCode,
-} from "../coach/adapters";
-import {
   canUseRemoteCoach,
   polishPerformanceCueLabel,
   requestCoachFeedback,
@@ -14,10 +9,8 @@ import {
   clearCoachSecret,
   readCoachSecret,
   readCoachSettings,
-  readPkceVerifier,
   writeCoachSecret,
   writeCoachSettings,
-  writePkceVerifier,
 } from "../coach/secretStorage";
 import {
   buildFreeStudioOfflineTip,
@@ -77,7 +70,6 @@ export function useExternalFocusCoach({
   const [coachResult, setCoachResult] = useState<CoachResult | null>(null);
   const [coachLoading, setCoachLoading] = useState(false);
   const [diagnostic, setDiagnostic] = useState<CoachDiagnostic | null>(null);
-  const [pkceStatus, setPkceStatus] = useState<string | null>(null);
   const [testingConnection, setTestingConnection] = useState(false);
   const [polishingCueId, setPolishingCueId] = useState<string | null>(null);
 
@@ -309,45 +301,6 @@ export function useExternalFocusCoach({
     setDiagnostic(null);
   }, []);
 
-  const handleStartOpenRouterPkce = useCallback(async () => {
-    try {
-      const pkce = await buildOpenRouterPkceChallenge();
-      writePkceVerifier(pkce.codeVerifier);
-      const callbackUrl = currentOrigin || "https://localhost";
-      const authUrl = createOpenRouterPkceAuthUrl({
-        callbackUrl,
-        codeChallenge: pkce.codeChallenge,
-      });
-      setPkceStatus(`已生成 PKCE 授权链接（S256）：${authUrl}`);
-      globalThis.open?.(authUrl, "_blank", "noopener,noreferrer");
-    } catch {
-      setPkceStatus("当前环境不支持 Web Crypto SHA-256，请直接粘贴 OpenRouter Key。");
-    }
-  }, [currentOrigin]);
-
-  const handleExchangeOpenRouterPkceCode = useCallback(
-    async (code: string) => {
-      const verifier = readPkceVerifier();
-      if (!verifier) {
-        setPkceStatus("未找到 PKCE code_verifier，请先点击「发起 OpenRouter PKCE 授权」。");
-        return;
-      }
-      try {
-        const { key } = await exchangeOpenRouterPkceCode({
-          code,
-          codeVerifier: verifier,
-          coachFetch,
-        });
-        writePkceVerifier("");
-        handleChangeApiKey(key);
-        setPkceStatus("OpenRouter PKCE 授权成功，Key 已安全存入当前会话。");
-      } catch {
-        setPkceStatus("OpenRouter PKCE 换取 Key 失败，请核对授权 code 后重试。");
-      }
-    },
-    [coachFetch, handleChangeApiKey],
-  );
-
   const handleTestConnection = useCallback(async () => {
     setTestingConnection(true);
     setDiagnostic(null);
@@ -387,7 +340,6 @@ export function useExternalFocusCoach({
         });
       } else {
         setDiagnostic(null);
-        setPkceStatus("连通性检测通过：模型响应已通过封闭世界校验。");
       }
     } finally {
       setTestingConnection(false);
@@ -449,7 +401,6 @@ export function useExternalFocusCoach({
     coachLoading,
     remoteConfigured,
     diagnostic,
-    pkceStatus,
     testingConnection,
     polishingCueId,
     triggerCoach,
@@ -461,13 +412,10 @@ export function useExternalFocusCoach({
       currentOrigin,
       userAgent,
       diagnostic,
-      pkceStatus,
       testingConnection,
       onChangeSettings: handleChangeSettings,
       onChangeApiKey: handleChangeApiKey,
       onClearApiKey: handleClearApiKey,
-      onStartOpenRouterPkce: handleStartOpenRouterPkce,
-      onExchangeOpenRouterPkceCode: handleExchangeOpenRouterPkceCode,
       onTestConnection: handleTestConnection,
     },
   };

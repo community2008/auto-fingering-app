@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { PROVIDER_DEFAULTS } from "../coach/adapters";
 import {
   buildOllamaOriginSetup,
@@ -18,21 +17,15 @@ export interface CoachSettingsSectionProps {
   currentOrigin?: string;
   userAgent?: string;
   diagnostic?: CoachDiagnostic | null;
-  pkceStatus?: string | null;
   testingConnection?: boolean;
   onChangeSettings: (next: CoachSettings) => void;
   onChangeApiKey: (key: string) => void;
   onClearApiKey: () => void;
-  onStartOpenRouterPkce?: () => void;
-  onExchangeOpenRouterPkceCode?: (code: string) => void;
   onTestConnection?: () => void;
 }
 
 const PROVIDERS: CoachProviderId[] = [
-  "openrouter",
-  "gemini",
   "openai",
-  "anthropic",
   "ollama",
   "custom",
 ];
@@ -47,16 +40,12 @@ export function CoachSettingsSection({
   currentOrigin,
   userAgent,
   diagnostic = null,
-  pkceStatus = null,
   testingConnection = false,
   onChangeSettings,
   onChangeApiKey,
   onClearApiKey,
-  onStartOpenRouterPkce,
-  onExchangeOpenRouterPkceCode,
   onTestConnection,
 }: CoachSettingsSectionProps) {
-  const [pkceCodeDraft, setPkceCodeDraft] = useState("");
   const providerMeta = PROVIDER_DEFAULTS[settings.provider];
   const ollamaSetup = buildOllamaOriginSetup(currentOrigin);
   const ollamaEnvNotice = detectOllamaEnvironmentNotice({ currentOrigin, userAgent });
@@ -195,52 +184,6 @@ export function CoachSettingsSection({
               <strong className="text-slate-800">在本设备记住密钥</strong>：默认仅在本次使用期间有效，关闭应用或页面后清除。{SHARED_DEVICE_SECRET_WARNING}
             </span>
           </label>
-        </div>
-      )}
-
-      {settings.provider === "openrouter" && (
-        <div
-          data-testid="coach-pkce-section"
-          className="space-y-1.5 rounded border border-slate-200 bg-white p-2 text-[11px]"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium text-slate-800">OpenRouter OAuth PKCE 免手抄登录</span>
-            {onStartOpenRouterPkce && (
-              <button
-                type="button"
-                data-testid="coach-pkce-start-btn"
-                onClick={onStartOpenRouterPkce}
-                className="rounded border border-teal-400 bg-teal-50 px-2 py-1 text-[11px] font-semibold text-teal-900 hover:bg-teal-100"
-              >
-                发起 OpenRouter PKCE 授权
-              </button>
-            )}
-          </div>
-          {onExchangeOpenRouterPkceCode && (
-            <div className="flex items-center gap-1.5">
-              <input
-                type="text"
-                data-testid="coach-pkce-code-input"
-                value={pkceCodeDraft}
-                onChange={(e) => setPkceCodeDraft(e.target.value)}
-                placeholder="粘贴回调 code 换取会话 Key"
-                className="min-w-0 flex-1 rounded border border-slate-300 px-2 py-1 text-[11px]"
-              />
-              <button
-                type="button"
-                data-testid="coach-pkce-exchange-btn"
-                disabled={!pkceCodeDraft.trim()}
-                onClick={() => {
-                  onExchangeOpenRouterPkceCode(pkceCodeDraft.trim());
-                  setPkceCodeDraft("");
-                }}
-                className="rounded bg-slate-800 px-2 py-1 text-[11px] font-medium text-white disabled:opacity-40"
-              >
-                换取 Key
-              </button>
-            </div>
-          )}
-          {pkceStatus && <div className="text-[10px] text-teal-800">{pkceStatus}</div>}
         </div>
       )}
 
