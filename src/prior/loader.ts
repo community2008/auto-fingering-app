@@ -119,7 +119,7 @@ export async function loadPrior(
   }
 
   const fetchFn = options?.fetchFn ?? globalThis.fetch?.bind(globalThis);
-  if (!fetchFn) throw new Error("当前浏览器无法加载指法模型");
+  if (!fetchFn) throw new Error("当前环境无法加载指法模型");
   let loadedBytes = 0;
   const fileBytes = local?.bytes ?? EXPECTED_WEIGHT_BIN_BYTES;
   const read = (file: string) => fetchBinaryWithProgress(`${baseUrl}/${file}`, fetchFn, fileBytes, delta => {

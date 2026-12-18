@@ -28,7 +28,7 @@ export interface NoteExplain {
   cueSeverity: "info" | "warn" | "danger" | null;
   handPosition: string | null;
   reasoning: string[];
-  // --- embedded cishoon symbol intro layer ---
+  // --- 内置符号卡片说明层 ---
   /** Symbol cards describing this note; the first one is shown by default. */
   symbolCards: SymbolCardRef[];
   /** "在这首曲子里" context lines per symbol card id. */

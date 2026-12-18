@@ -1,4 +1,5 @@
 import { getAudioBus } from "./audioBus";
+import { createMetronomeAudio, type MetronomeAudio } from "./metronome";
 
 export type AudioEngineStatus = "idle" | "loading" | "samples" | "synth";
 
@@ -26,8 +27,8 @@ export const DEFAULT_PIANO_TIMBRE: PianoTimbreId = "grand-splendid";
 export const PIANO_TIMBRE_PRESETS: readonly PianoTimbrePreset[] = [
   {
     id: "grand-splendid",
-    label: "原声三角钢琴 (Splendid Grand)",
-    shortLabel: "Splendid 三角钢",
+    label: "原声三角钢琴",
+    shortLabel: "原声三角钢琴",
     kind: "acoustic",
     source: "splendid-grand",
   },
@@ -116,6 +117,8 @@ export interface PianoAudioEngine {
   prepare(): Promise<"samples" | "synth">;
   triggerNote(params: TriggerNoteParams): void;
   stopAll(): void;
+  /** 与该音频后端共享时钟和输出总线的节拍器。 */
+  createMetronome(): MetronomeAudio;
   dispose(): void;
 }
 
@@ -449,7 +452,7 @@ function createBrowserAudioContext(): AudioContext {
  * `prepare()` is invoked and seamlessly falls back to a built-in Web Audio harmonic
  * synthesizer if sample loading fails or the browser is offline.
  */
-export function createPianoAudioEngine(deps?: PianoAudioDeps): PianoAudioEngine {
+export function createWebPianoAudioEngine(deps?: PianoAudioDeps): PianoAudioEngine {
   let status: AudioEngineStatus = "idle";
   let currentTimbre: PianoTimbreId =
     deps?.timbre && isValidPianoTimbreId(deps.timbre) ? deps.timbre : DEFAULT_PIANO_TIMBRE;
@@ -611,6 +614,8 @@ export function createPianoAudioEngine(deps?: PianoAudioDeps): PianoAudioEngine 
     getAudioContext: () => ensureAudioContext(),
 
     prepare,
+
+    createMetronome: () => createMetronomeAudio(() => ensureAudioContext()),
 
     triggerNote(params: TriggerNoteParams) {
       if (status === "samples" && smplrPiano) {

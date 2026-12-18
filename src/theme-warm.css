@@ -1,5 +1,5 @@
 /* ==========================================================================
-   Cishoon-inspired warm theme (piano.cishoon.top).
+   暖色界面主题：暖米白背景、圆角卡片与柔和阴影。
 
    This file is intentionally placed AFTER all @layer rules and Tailwind
    imports so these un-layered declarations win over layered utilities.
@@ -16,7 +16,7 @@
   --cs-border: #e9e6dc;      /* warm hairline */
   --cs-ink: #3a3f47;         /* primary neutral text (#50565e family) */
   --cs-ink-soft: #7b7f86;    /* secondary text */
-  --cs-accent: #4f46e5;      /* indigo accent, matches cishoon #6366f1 */
+  --cs-accent: #4f46e5;      /* indigo accent */
   --cs-shadow: 0 2px 14px rgba(60, 50, 30, 0.06), 0 1px 3px rgba(60, 50, 30, 0.05);
   --cs-shadow-lg: 0 10px 30px rgba(60, 50, 30, 0.12), 0 2px 8px rgba(60, 50, 30, 0.06);
 }
@@ -118,7 +118,7 @@ body {
 }
 
 /* ==========================================================================
-   Explain mode popover — cishoon-style warm card
+   Explain mode popover — warm card
    ========================================================================== */
 .explain-popover {
   box-sizing: border-box;
@@ -281,7 +281,7 @@ body {
 }
 
 /* ==========================================================================
-   Explain-mode side panel (cishoon-style symbol card, docked left)
+   Explain-mode side panel (symbol card, docked left)
    ========================================================================== */
 .explain-popover.explain-drawer {
   position: absolute;
@@ -347,7 +347,7 @@ body {
 }
 .explain-foot-link:hover { background: #e3e8ff; }
 
-/* ---- Symbol card (embedded cishoon intro text) ---- */
+/* ---- Symbol card (offline intro text) ---- */
 .symcard { display: flex; flex-direction: column; gap: 10px; }
 .symcard-title {
   margin: 0;

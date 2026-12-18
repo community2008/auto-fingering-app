@@ -104,3 +104,22 @@ corpus incorporates public note-level and fingered editions from:
    restricted to nonprofit/academic research use. Only trained PyTorch ensemble weights
    and `manifest.json` are hosted in `strike333/auto-fingering-v2`; no raw score
    files, PIG data files, audio, or video are bundled or redistributed.
+
+---
+
+Native Android piano samples (public/sounds/piano-native/*.wav)
+
+Source: Splendid Grand Piano — https://github.com/sfzinstruments/SplendidGrandPiano
+        (also the original WebAudio local OGG set in public/samples/splendid-grand)
+
+Original samples by AKAI, released into the public domain in the early 2000s;
+SFZ conversion by kinwie. The same 226 local OGG files are used by the Web
+Audio / smplr backend and as the source for the Android native PCM mixer.
+
+For the Android native AudioTrack mixer, 60 PCM files were decoded from the
+original Web OGG samples: 15 target anchors across MIDI 24..108 for each of
+the four Splendid velocity layers used by smplr (PP, MP, MF, FF; PPP shares the
+PP samples). Each anchor uses the nearest original sample root in its layer
+and the files are named {P,M,F,L}_{actual-root-note}.wav. Decoding is 48 kHz /
+mono / 16-bit PCM with the original duration and relative dynamics preserved.
+The original OGG files remain untouched for the Web Audio backend.

@@ -1110,9 +1110,7 @@ export default function App({
 
         {persistence.saveError && (
           <p role="status" className="shrink-0 rounded-md bg-amber-50 px-3 py-1 text-xs text-amber-900">
-            {nativePlatform
-              ? "无法写入本地练习数据，请检查设备存储空间或先备份已有记录。"
-              : "无法写入本地练习数据，请检查浏览器存储设置或备份已有记录。"}
+            无法写入本地练习数据，请检查设备存储空间或先备份已有记录。
           </p>
         )}
         {backupOpen && persistence.storage && (
@@ -1436,7 +1434,7 @@ export default function App({
           <span>
             {nativePlatform
               ? "清除应用数据或卸载应用会丢失本地练习记录，建议定期备份。"
-              : "浏览器可能会清理本地数据，建议定期备份练习记录。"}
+              : "清理应用数据可能导致本地练习记录丢失，建议定期备份。"}
           </span>
           <button
             type="button"

@@ -1,9 +1,9 @@
-import { getSymbolCard, type CishoonSymbolCard } from "../content/cishoonSymbols";
+import { getSymbolCard, type SymbolCard } from "../content/symbolCards";
 import type { SymbolCardRef } from "../explain/symbolCards";
 import { StudioIcon } from "./StudioIcon";
 
 export interface SymbolCardViewProps {
-  card: CishoonSymbolCard;
+  card: SymbolCard;
   /** "在这首曲子里" lines for the current score (empty when browsing standalone). */
   context?: string[];
   /** Cards reachable from the tapped spot ("点到的附近还有"). */
@@ -19,9 +19,8 @@ export interface SymbolCardViewProps {
 }
 
 /**
- * Warm "symbol card" reproduced from cishoon's explain panel: title,
- * nearby-symbol chips, in-this-piece context, intro paragraphs,
- * listen-and-compare examples and related symbols.
+ * 乐谱符号卡片：标题、附近符号标签、「在这首曲子里」上下文、
+ * 讲解正文、「对比听一听」试听例子和相关符号。
  */
 export function SymbolCardView({
   card,
@@ -36,7 +35,7 @@ export function SymbolCardView({
   const nearRefs = (near ?? []).filter((ref, index, arr) => arr.findIndex((r) => r.cardId === ref.cardId) === index);
   const related = (card.seeAlso ?? [])
     .map((id) => getSymbolCard(id))
-    .filter((c): c is CishoonSymbolCard => c !== null);
+    .filter((c): c is SymbolCard => c !== null);
 
   return (
     <div className="symcard" data-testid="symbol-card" data-card-id={card.id}>

@@ -16,10 +16,15 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(FingeringOnnxPlugin.class);
+        registerPlugin(PianoAudioPlugin.class);
+        registerPlugin(MidiInputPlugin.class);
         super.onCreate(savedInstanceState);
         // Start loading the bundled ONNX fingering ensemble as soon as the app
         // process starts, before the WebView finishes booting.
         FingeringOnnxPlugin.warmUp(getApplicationContext());
+        // Preload the native piano anchors and metronome clicks while the
+        // WebView is still booting, so the first tap is ready without WebAudio.
+        NativePianoAudio.warmUp(getApplicationContext());
         applyFullscreen();
     }
 

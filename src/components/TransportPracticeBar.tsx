@@ -722,7 +722,7 @@ export function TransportPracticeBar({
 
           <span
             data-testid="audio-engine-status"
-            title={`当前音色: ${timbrePreset.label}（可在练习设置中切换）`}
+            title={`当前音色: ${timbrePreset.label}`}
             className={`${
               audioStatus === "loading" || audioStatus === "synth"
                 ? "inline-flex"

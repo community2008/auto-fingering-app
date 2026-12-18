@@ -150,7 +150,7 @@ The regression corpus lives in [`test-corpus/`](test-corpus/) and enforces the a
 
 - hard constraints: existing anchors honored (when physically possible), no fingering on tie continuations, no illegal same-hand duplicate fingers;
 - The 73-measure “Wuchang” score has 1,290 note events, including 1,224 attacks that need fingering. The classic solver has a 200 ms full-score budget. Classic, the loaded sequence model and the loaded TCN have a 20 ms local edit budget.
-- export compatibility: written-back `.musicxml` / `.mxl` files load in OSMD and piano.cishoon.top, preserving `<lyric>`, `<direction>`, `<slur>` and original fingering nodes;
+- export compatibility: written-back `.musicxml` / `.mxl` files load in OSMD and other standard MusicXML readers, preserving `<lyric>`, `<direction>`, `<slur>` and original fingering nodes;
 - practice & guided behavior: metronome/count-in, proportional tempo scaling, Web MIDI parsing, waiting-mode state machine, A-B looping, symbolic chunking, Motor-FSRS, acoustic profiling, EHS overlay and fading scaffolding all have dedicated suites.
 - Run `npm test` locally to measure the original timing budgets. V8 coverage collection affects timings. Run `PERF_BUDGET_SCALE=3 npm test -- --coverage` separately to reproduce the default CI multiplier.
 

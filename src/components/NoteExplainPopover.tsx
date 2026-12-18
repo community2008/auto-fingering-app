@@ -1,13 +1,13 @@
 import { useState } from "react";
 import type { PopoverAnchorRect } from "./NoteAnchorPopover";
 import type { NoteExplain } from "../explain/noteExplain";
-import { getSymbolCard, SYMBOL_SOURCE } from "../content/cishoonSymbols";
+import { getSymbolCard } from "../content/symbolCards";
 import { SymbolCardView } from "./SymbolCardView";
 import { StudioIcon } from "./StudioIcon";
 
 export interface NoteExplainPopoverProps {
   explain: NoteExplain | null;
-  /** Kept for API compatibility; the panel is docked to the left like cishoon. */
+  /** Kept for API compatibility; the panel is docked to the side. */
   anchorRect?: PopoverAnchorRect | null;
   onClose: () => void;
   onPlayExample?: (key: string, music: string) => void;
@@ -24,9 +24,8 @@ const FINGER_CN: Record<number, string> = {
 };
 
 /**
- * Explain-mode side panel (warm card style, mirroring cishoon):
- * the embedded symbol introduction card for the tapped note, followed by
- * this app's fingering reasoning layer.
+ * 解释模式侧边面板：先显示被点击音符对应的符号卡片，
+ * 再显示本应用给出的指法推导与手位信息。
  */
 export function NoteExplainPopover({
   explain,
@@ -163,7 +162,7 @@ export function NoteExplainPopover({
           )}
         </section>
 
-        <p className="symcard-source">符号介绍整理自 {SYMBOL_SOURCE}</p>
+        <p className="symcard-source">本内容随应用离线内置</p>
       </div>
 
       <div className="explain-foot">

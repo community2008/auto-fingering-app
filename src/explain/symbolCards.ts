@@ -1,5 +1,5 @@
 import type { Finger, NoteEvent, ScoreDocument } from "../domain/types";
-import { getSymbolCard, type CishoonSymbolCard } from "../content/cishoonSymbols";
+import { getSymbolCard, type SymbolCard } from "../content/symbolCards";
 import { midiToPitchLabel } from "../solver/keyboard";
 
 /** A symbol card that can be shown for a tapped note ("点到的附近还有"). */
@@ -95,7 +95,7 @@ function chordNotesFor(note: NoteEvent, scoreDoc: ScoreDocument | null): NoteEve
 }
 
 /**
- * Resolve which cishoon symbol cards describe a tapped note.
+ * 解析被点击音符对应的符号卡片。
  * The first entry is the default card; the rest power the
  * "点到的附近还有" chips.
  */
@@ -260,7 +260,7 @@ export interface SymbolContextInput {
 
 /**
  * Build the "在这首曲子里" lines (contextual explanation of this symbol
- * inside the current score) for a symbol card. Wording mirrors cishoon.
+ * inside the current score) for a symbol card. 文案贴合本界面的术语。
  */
 export function buildSymbolContext(cardId: string, input: SymbolContextInput): string[] {
   const { note, scoreDoc, finger } = input;
@@ -346,6 +346,6 @@ export function buildSymbolContext(cardId: string, input: SymbolContextInput): s
 }
 
 /** Convenience helper used by UI: card lookup by id. */
-export function symbolCardById(id: string): CishoonSymbolCard | null {
+export function symbolCardById(id: string): SymbolCard | null {
   return getSymbolCard(id);
 }

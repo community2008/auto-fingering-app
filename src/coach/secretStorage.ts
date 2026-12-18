@@ -9,7 +9,7 @@ export const COACH_SECRET_STORAGE_KEY = "auto_fingering_coach_secret_v1";
 export const COACH_SETTINGS_STORAGE_KEY = "auto_fingering_coach_settings_v1";
 
 export const SHARED_DEVICE_SECRET_WARNING =
-  "密钥仅保存在当前设备本地，绝不会写入练习备份；请勿在公共/共享电脑勾选「在本设备记住密钥」。";
+  "密钥仅保存在当前设备本地，绝不会写入练习备份；请勿在公共或共享设备上勾选「在本设备记住密钥」。";
 
 export interface StorageLike {
   getItem(key: string): string | null;

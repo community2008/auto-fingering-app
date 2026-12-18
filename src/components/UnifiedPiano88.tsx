@@ -347,8 +347,8 @@ export function UnifiedPiano88({
   const typingToggle = {
     "data-testid": "typing-labels",
     "aria-pressed": showTypingKeys,
-    "aria-label": "显示电脑键位",
-    title: "在琴键上显示对应的电脑键位",
+    "aria-label": "显示键盘键位",
+    title: "在琴键上显示对应的键盘键位",
     onClick: () => setShowTypingKeys(value => !value),
   };
   const enlarged = zoom && scoreDoc !== null && !scaffoldingHideTargets;
@@ -562,14 +562,14 @@ export function UnifiedPiano88({
                       : "休止"}
                   </span>
                   {typingRange && practiceGuide && (
-                    <div className="typing-range" title="电脑键盘 Z–M / Q–I 弹奏，按 [ 或 ] 切换八度">
-                      <button type="button" aria-label="电脑键盘降低八度" aria-keyshortcuts="[" data-testid="typing-down"
+                    <div className="typing-range" title="键盘 Z–M / Q–I 弹奏，按 [ 或 ] 切换八度">
+                      <button type="button" aria-label="键盘降低八度" aria-keyshortcuts="[" data-testid="typing-down"
                         disabled={typingRange.lowMidi === PIANO_MIN_MIDI} onClick={() => typingRange.shift(-1)}>−</button>
                       <button className="typing-labels" type="button" {...typingToggle}>
-                        电脑键位<br/>
+                        键盘键位<br/>
                         <span aria-live="polite">{midiToPitchLabel(typingRange.lowMidi)}–{midiToPitchLabel(typingRange.highMidi)}</span>
                       </button>
-                      <button type="button" aria-label="电脑键盘升高八度" aria-keyshortcuts="]" data-testid="typing-up"
+                      <button type="button" aria-label="键盘升高八度" aria-keyshortcuts="]" data-testid="typing-up"
                         disabled={typingRange.highMidi === PIANO_MAX_MIDI} onClick={() => typingRange.shift(1)}>+</button>
                     </div>
                   )}

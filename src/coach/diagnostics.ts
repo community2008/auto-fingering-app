@@ -38,13 +38,12 @@ export function buildOllamaOriginSetup(currentOrigin?: string): OllamaOriginSetu
     envVarLine: `OLLAMA_ORIGINS="${origin}"`,
     macCommand: `launchctl setenv OLLAMA_ORIGINS "${origin}"`,
     linuxCommand: `OLLAMA_ORIGINS="${origin}" ollama serve`,
-    warning: "请务必仅放行当前精确域名，严禁设为 *（防止其他任意网页静默盗用本机算力）。",
+    warning: "请务必仅放行当前精确来源，严禁设为 *（防止其他来源静默盗用本机算力）。",
   };
 }
 
 /**
- * Returns browser-specific Local Network Access (Chrome 142+) or Safari Mixed Content notices
- * when connecting from an HTTPS static SPA to local http://localhost:11434 Ollama.
+ * 返回从安全来源连接本机 Ollama 时可能遇到的本地网络访问或混合内容提示。
  */
 export function detectOllamaEnvironmentNotice(params?: {
   currentOrigin?: string;
@@ -59,9 +58,9 @@ export function detectOllamaEnvironmentNotice(params?: {
   if (isHttps && isSafari) {
     return {
       code: "safari-mixed-content",
-      title: "Safari 不支持 HTTPS 直连本地 Ollama",
+      title: "当前环境无法安全直连本地 Ollama",
       message:
-        "Safari 会严格拦截 https:// 页面请求 http://localhost（Mixed Content），且不支持 Web MIDI API。请改用 Chrome 或 Edge，或使用 OpenRouter / Gemini。",
+        "当前环境会拦截安全来源向 http://localhost 发起的本地请求（混合内容限制）。请改用兼容的网络配置，或使用 OpenRouter / Gemini。",
     };
   }
 
@@ -70,9 +69,9 @@ export function detectOllamaEnvironmentNotice(params?: {
   if (isHttps && (chromeMajor >= 142 || chromeMajor === 0)) {
     return {
       code: "chrome-lna-permission",
-      title: "Chrome 142+ Local Network Access（loopback-network）权限指引",
+      title: "本地网络访问（loopback-network）权限指引",
       message:
-        "Chrome 142+ 首次从 HTTPS 站点连接本机 Ollama 时，会弹出「允许连接本机上的应用 (loopback-network)」权限提示，请点击「允许」并确保已配置 OLLAMA_ORIGINS。",
+        "首次从安全来源连接本机 Ollama 时，可能弹出「允许连接本机上的应用 (loopback-network)」权限提示，请选择允许，并确保已配置 OLLAMA_ORIGINS。",
     };
   }
 
@@ -88,8 +87,7 @@ export interface DiagnoseCoachErrorInput {
 }
 
 /**
- * Produces actionable browser-direct diagnostics for OpenAI 401 missing-CORS opaque failures,
- * Ollama origin/LNA/Safari blocks, Anthropic browser headers, and 8 s timeouts.
+ * 为 OpenAI 401 跨域失败、Ollama 来源/本地网络限制以及 8 秒超时生成可操作的诊断提示。
  */
 export function diagnoseCoachError(input: DiagnoseCoachErrorInput): CoachDiagnostic {
   const { provider, error, statusCode, currentOrigin, userAgent } = input;
@@ -110,9 +108,9 @@ export function diagnoseCoachError(input: DiagnoseCoachErrorInput): CoachDiagnos
   if (provider === "openai" && (statusCode === 401 || isOpaqueFetchFailure)) {
     return {
       code: "openai-401-or-cors",
-      title: "OpenAI 请求被拦截（可能是 401 缺失 CORS 头）",
+      title: "OpenAI 请求被拦截（可能是 401 缺少跨域响应头）",
       message:
-        "浏览器抛出 TypeError: Failed to fetch 或 HTTP 401：OpenAI 官方在 401（Key 无效或额度不足）时省略了 CORS 响应头（Access-Control-Allow-Origin），导致浏览器吞掉原始报错。请核对 API Key，或改用自定义兼容 Base URL / 本地 Ollama。",
+        "请求返回 HTTP 401 或跨域响应被拦截：OpenAI 官方在 401（Key 无效或额度不足）时省略了 CORS 响应头（Access-Control-Allow-Origin），导致读不到原始报错。请核对 API Key，或改用自定义兼容 Base URL / 本地 Ollama。",
       hint: "推荐使用本地 Ollama 或自建 OpenAI 兼容网关。",
     };
   }

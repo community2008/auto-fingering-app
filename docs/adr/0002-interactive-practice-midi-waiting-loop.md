@@ -8,7 +8,7 @@ status: accepted
 
 Following [ADR 0001](./0001-dual-hand-88key-timeline-studio.md), the application provides a top-bottom scrolling score, an 88-key physical keyboard, and continuous dual-hand posture simulation, alongside basic audition playback at discrete speeds (`0.5x`, `0.75x`, `1.0x`, `1.25x`). However, `SPEC.md` originally excluded real-instrument practice workflows (`Waiting Mode`, `A-B Loop`, `Web MIDI`), `ScoreDocument` discarded parsed time signatures, measure boundaries, and tempo change points, and `OnsetSlice` remained strictly single-handed—making cross-hand chord waiting impossible without a dedicated rehearsal step model.
 
-Inspired by the rehearsal ergonomics of `https://piano.cishoon.top` while preserving lossless MusicXML fingering editing and solver determinism, we expand the tool from a pure fingering editor into an interactive fingering and piano practice studio.
+To improve rehearsal ergonomics while preserving lossless MusicXML fingering editing and solver determinism, we expand the tool from a pure fingering editor into an interactive fingering and piano practice studio.
 
 ## Decision
 

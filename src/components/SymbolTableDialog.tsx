@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import {
-  CISHOON_SYMBOLS,
+  SYMBOL_CARDS,
   SYMBOL_CATEGORIES,
-  SYMBOL_SOURCE,
   getSymbolCard,
-} from "../content/cishoonSymbols";
-import { CISHOON_HELP_SECTIONS, HELP_SOURCE } from "../content/cishoonHelp";
+} from "../content/symbolCards";
+import { HELP_SECTIONS } from "../content/helpSections";
 import { SymbolCardView } from "./SymbolCardView";
 import { StudioIcon } from "./StudioIcon";
 
@@ -18,9 +17,8 @@ export interface SymbolTableDialogProps {
 type SymbolTab = "symbols" | "help";
 
 /**
- * Offline library of the crawled cishoon intro texts: all music-symbol cards
- * (符号表) plus the usage guide (使用帮助). Clicking a symbol opens its full
- * card; related chips navigate between cards.
+ * 离线乐理库：全部乐谱符号卡片（符号表）与本应用使用帮助。
+ * 点击符号会打开完整卡片，相关符号标签可以在卡片之间切换。
  */
 export function SymbolTableDialog({ onClose, onPlayExample, playingExample }: SymbolTableDialogProps) {
   const dialog = useRef<HTMLDialogElement>(null);
@@ -64,10 +62,10 @@ export function SymbolTableDialog({ onClose, onPlayExample, playingExample }: Sy
             setCardId(null);
           }}
         >
-          符号表 <small>{CISHOON_SYMBOLS.length}</small>
+          符号表 <small>{SYMBOL_CARDS.length}</small>
         </button>
         <button type="button" aria-pressed={tab === "help"} onClick={() => setTab("help")}>
-          使用帮助 <small>{CISHOON_HELP_SECTIONS.length}</small>
+          使用帮助 <small>{HELP_SECTIONS.length}</small>
         </button>
       </nav>
 
@@ -85,12 +83,12 @@ export function SymbolTableDialog({ onClose, onPlayExample, playingExample }: Sy
             playingExample={playingExample}
             onPlayExample={onPlayExample}
           />
-          <p className="symcard-source">符号介绍整理自 {SYMBOL_SOURCE}</p>
+          <p className="symcard-source">本内容随应用离线内置</p>
         </div>
       ) : tab === "symbols" ? (
         <div className="symtable-scroll">
           {SYMBOL_CATEGORIES.map((category) => {
-            const cards = CISHOON_SYMBOLS.filter((c) => c.category === category.id);
+            const cards = SYMBOL_CARDS.filter((c) => c.category === category.id);
             if (cards.length === 0) return null;
             return (
               <section key={category.id} className="symtable-section">
@@ -117,13 +115,12 @@ export function SymbolTableDialog({ onClose, onPlayExample, playingExample }: Sy
             );
           })}
           <p className="help-foot-note">
-            符号介绍原文来自 {SYMBOL_SOURCE}，已随应用离线内置；点击任意符号查看完整说明，可在卡片内「对比听一听」试听。
+            符号卡片已随应用离线内置，内容与应用内的解释模式、符号表和对比试听一致；点击任意符号查看完整说明。
           </p>
         </div>
       ) : (
         <div className="symtable-scroll help-body" role="region" aria-label="使用帮助正文">
-          <p className="help-source">内容整理自 {HELP_SOURCE}</p>
-          {CISHOON_HELP_SECTIONS.map((section) => (
+          {HELP_SECTIONS.map((section) => (
             <section key={section.title} className="help-section">
               <h3>{section.title}</h3>
               {section.paragraphs.map((p, i) => (

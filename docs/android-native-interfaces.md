@@ -1,0 +1,35 @@
+# Android 原生接口现状
+
+Android 安装包采用 Capacitor WebView 作为界面层，但凡是能在 WebView 之外独立运行的模块，都优先接入原生接口；Web 能力只作为浏览器/兼容回退。
+
+## 已接入原生接口的模块
+
+| 模块 | Android 原生实现 | JS 接口 | 说明 |
+| --- | --- | --- | --- |
+| 指法推理（ONNX 四模型集成） | `FingeringOnnxPlugin` / `OnnxFingeringEngine` / `FingeringFeatureEncoder` / `CrfMath` | `src/prior/nativeOnnx.ts` | 进程启动预热；特征编码、CRF 与人体工学解码都在原生侧完成 |
+| 钢琴音频后端、节拍器 | `PianoAudioPlugin` / `NativePianoAudio` | `src/audio/nativePianoAudio.ts`、`src/audio/audioBackend.ts` | 单 `AudioTrack` PCM 混音器；含主总线、限幅、Voice 池与专用音频线程 |
+| MIDI 输入（USB / 蓝牙） | `MidiInputPlugin`（Android `MidiManager`） | `src/midi/nativeMidi.ts` | 硬指令/控制变更事件、热插拔、设备选择过滤；无需 Web MIDI |
+| 应用内文件读写 / 分享 | Capacitor Filesystem / Share 插件 | `src/library/localScoreStore.ts`、`src/library/fileExport.ts` | 乐谱保存在应用私有目录 |
+| 登录令牌与偏好存储 | Capacitor Preferences 插件 | `src/library/libraryClient.ts` | 原生登录令牌的持久化备份 |
+| 返回键、状态栏、OAuth 回调深链 | Capacitor App / Browser / StatusBar 插件 | `src/hooks/useAndroidBack.ts`、`src/library/nativeAuth.ts` | 系统级交互 |
+
+## 音频后端总线与线程
+
+`NativePianoAudio` 的结构：
+
+1. **音频线程**：单个名为 `native-piano-audio` 的守护线程，在 `loadAndStart()` 中加载 PCM 后调用 `Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)`，独占一个 `AudioTrack`。
+2. **输出**：48 kHz / 单声道 / 16-bit PCM，256 帧为一块（约 5.33 ms），`PERFORMANCE_MODE_LOW_LATENCY`，`WRITE_BLOCKING` 阻塞写保证由硬件时钟驱动。
+3. **无分配混音**：固定 48 个可复用 `Voice` 对象；事件队列用原始类型固定数组，避免渲染循环内产生对象、迭代器或 `PriorityQueue` 操作。
+4. **Voice 调度**：`dueNanos` 直接映射到 256 帧块内的准确起始帧；线性插值完成音高移调；起音 2 ms，自然余弦释音 0.10–0.35 s。
+5. **快速停止**：`stopAllNotes()` / `stopAllClicks()` 通过 epoch 标记 Voice 进入 8 ms 余弦淡出，不再瞬删导致爆音；`cancelPendingClicks()` 只丢弃未开始的点击。
+6. **主总线**：voice 求和 × 0.60 → 一阶 DC 阻断（R=0.9985）→ 峰值包络限幅（0.8 ms attack / 120 ms release，阈值 0.92）→ 最终软限幅（0.97）。
+7. **采样资源**：与 Web 端相同的 Splendid Grand 本地 OGG 采样集（`public/samples/splendid-grand/*.ogg`，226 个文件，AKAI 公共领域采样）。原生端把同一套原始 OGG 预解码为 60 个 48 kHz 单声道 16-bit PCM 文件（`public/sounds/piano-native/{P,M,F,L}_*.wav`，约 38 MB）：按 smplr 的 PP / MP / MF / FF 四个力度层（阈值 68 / 85 / 101，PPP 共用 PP 采样），每层 15 个最近采样根音锚点，覆盖 MIDI 24–108，保留原始时长与相对动态；按最近锚点内插移调。Web 端仍直接加载原始 OGG，两侧同源。
+
+## 仍依赖 WebView / Web 运行的部分
+
+- React 界面与乐谱渲染（OpenSheetMusicDisplay）
+- 指法求解器本体（A* / DP / 动态优化 TS）与静态组块分析 Web Worker
+- MusicXML / MXL 解析与导出
+- 练习状态机、科学练琴计划与指导逻辑
+
+这些模块需要 DOM/Canvas、OSMD 或大量 Worker 端 TS 代码，当前仍在 WebView 内运行；若以后继续原生化，可按「求解器 → 解析器 → 状态机」的顺序迁移，并保持现有 `PianoAudioEngine` / `WebMidiController` / `NativeOnnx` 的接口边界不变。

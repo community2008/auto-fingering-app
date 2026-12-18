@@ -259,7 +259,7 @@ export function createWebMidiController(deps: WebMidiControllerDeps): WebMidiCon
           status: "unsupported",
           devices: [],
           selectedDeviceId: null,
-          errorMessage: "Web MIDI API is not available in this browser or context.",
+          errorMessage: "当前环境不支持 MIDI 输入。",
         });
         return;
       }

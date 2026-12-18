@@ -11,7 +11,6 @@ import {
 import {
   buildCountInBeats,
   buildMetronomeBeats,
-  createMetronomeAudio,
   type MetronomeBeatEvent,
   type ScheduledMetronomeBeat,
 } from "./metronome";
@@ -366,7 +365,7 @@ export function createPlaybackEngine(deps: PlaybackEngineDeps): PlaybackEngine {
   const scheduleAheadRealSec = deps.scheduleAheadRealSec ?? DEFAULT_SCHEDULE_AHEAD_REAL_SEC;
   const backgroundTickIntervalMs = deps.backgroundTickIntervalMs ?? DEFAULT_BACKGROUND_TICK_MS;
   const backgroundTicker = (deps.createBackgroundTicker ?? createDefaultBackgroundTicker)();
-  const metronomeAudio = createMetronomeAudio(() => deps.audioEngine.getAudioContext());
+  const metronomeAudio = deps.audioEngine.createMetronome();
 
   let state: PlaybackState = "stopped";
   let speed: PlaybackSpeed = 1.0;

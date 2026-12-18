@@ -18,10 +18,10 @@ export function modelChoiceOptions(nativeOnnx: boolean): ModelChoiceOption[] {
       badge: nativeOnnx ? "四模型集成 · 离线" : "需本机服务",
       description: nativeOnnx
         ? "应用启动时即把 4 个指法模型权重载入本机 ONNX Runtime，结合 CRF 与人体工学联合解码，准确度最高。"
-        : "连接电脑端高精度指法服务（FastAPI + 四模型集成），需要另一台电脑或本机后台保持运行。",
+        : "连接高精度指法服务（FastAPI + 四模型集成），需要该服务在可访问的后台保持运行。",
       detail: nativeOnnx
         ? "模型权重已随安装包内置，无需联网；首次进入后完成加载即可使用。"
-        : "适合电脑端搭配后台服务使用；手机未启动服务时会自动回退到基础算法。",
+        : "适合搭配独立指法服务使用；服务未启动时会自动回退到基础算法。",
     },
     {
       mode: "dynamic",
@@ -29,7 +29,7 @@ export function modelChoiceOptions(nativeOnnx: boolean): ModelChoiceOption[] {
       badge: "离线 · 推荐",
       description:
         "完整迁移 pianoplayer 的手型档位、速度成本、skip 规则与和弦一致性搜索，再由现有 A* 求解器与人体工学模型联合解码。",
-      detail: "无需下载模型，手机上速度最快，适合大多数曲目。",
+      detail: "无需下载模型，本机计算速度最快，适合大多数曲目。",
     },
     {
       mode: "model-assist",

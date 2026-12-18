@@ -19,7 +19,7 @@
 4. **无损导出**：在主线程精准回写 `<notations><technical><fingering>`，完整保留原谱排版与记谱信息，默认按原输入格式（支持互切 `.musicxml` / `.mxl`）下载。
 
 ### 1.2 明确不纳入范围（Out of Scope）
-- 复刻 `piano.cishoon.top` 其余周边生态（ChordPro 和弦谱编辑与伴奏、简谱切换、歌词卡拉 OK、符号解释模式、循环每遍自动加速、Web MIDI Out 自动演奏回传、云端账号与曲库同步）。
+- 不纳入同类其它钢琴练习生态的扩展功能（ChordPro 和弦谱编辑与伴奏、简谱切换、歌词卡拉 OK、符号解释模式、循环每遍自动加速、Web MIDI Out 自动演奏回传、云端账号与曲库同步）。
 - 三行及以上复杂总谱、四手联弹、非钢琴乐器指法、巴赫 3–4 声部严格赋格独立声部指法优化，以及 `<score-timewise>` 格式自动双向转写。
 - 依赖 Python 或远端服务器的后端指法推理。
 
@@ -374,8 +374,8 @@ export interface ScoreTimelineMetadata {
 4. **跨度缩放响应**：样本 `05` 中的 15–16 半音十度跨度在 `S`/`M` 下稳定触发 `wide-stretch` / `unreachable-span` 预警，切至 `L` 后高危预警数量显著下降。
 5. **跨谱表连贯性**：样本 `04` `voice 2` 跨入 `staff 1` 的音型由 `Left Hand` 连续分配指法。
 
-### 7.2 导出与 `piano.cishoon.top` 兼容验收门禁
-1. 导出的 `wuchang-fingered.musicxml` 与样本 `04` `.mxl` 在 `piano.cishoon.top` 与 OSMD 中均无报错正常加载。
+### 7.2 导出兼容验收门禁
+1. 导出的 `wuchang-fingered.musicxml` 与样本 `04` `.mxl` 在 OSMD 与常见 MusicXML 阅读器中均无报错正常加载。
 2. 所有击键音符与和弦分音在谱面一一对应正确显示 `1–5` 指法，无串位或遗漏。
 3. 样本 `03` 原有 `<fingering>` 与 `<lyric>`、样本 `05` 原始 `<direction>`（速度/力度记号）与 `<tied>`/`<slur>` 100% 无损保留。
 4. `Tie Continuation` 音符处不出现重复冗余指法。

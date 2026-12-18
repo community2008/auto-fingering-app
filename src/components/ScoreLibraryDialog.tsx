@@ -217,7 +217,7 @@ export function ScoreLibraryDialog({ open, preset, notice, onClose, onOpenScore,
   const handleLogin = () => {
     setActionError(null);
     if (isNativeApp()) {
-      setMessage("正在打开浏览器进行 GitHub 授权，完成后会自动返回应用。");
+      setMessage("正在打开系统授权页面进行 GitHub 登录，完成后会自动返回应用。");
       void startNativeLibraryLogin(currentLibraryNext()).catch((error: unknown) => {
         setMessage(null);
         setActionError(error instanceof Error ? error.message : "无法打开 GitHub 登录页面");

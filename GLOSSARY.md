@@ -1,6 +1,6 @@
 # MusicXML Auto-Fingering Tool
 
-Domain glossary for a browser-based tool that automatically deduces piano `1–5` fingerings for MusicXML scores, previews hand positions, supports manual overrides, and exports standard `<fingering>` annotations compatible with `piano.cishoon.top`.
+Domain glossary for a piano fingering and practice tool that automatically deduces `1–5` fingerings for MusicXML scores, previews hand positions, supports manual overrides, and exports standard `<fingering>` annotations compatible with common MusicXML readers.
 
 ## Language
 

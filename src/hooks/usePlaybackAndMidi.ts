@@ -6,7 +6,6 @@ import {
   type MetronomeBeatEvent,
 } from "../audio/metronome";
 import {
-  createPianoAudioEngine,
   DEFAULT_PIANO_TIMBRE,
   isValidPianoTimbreId,
   type AudioEngineStatus,
@@ -14,6 +13,7 @@ import {
   type PianoAudioEngine,
   type PianoTimbreId,
 } from "../audio/pianoAudio";
+import { createPianoAudioEngine } from "../audio/audioBackend";
 import {
   createPlaybackEngine,
   type CursorSyncTarget,
@@ -37,6 +37,7 @@ import {
 } from "../guided/acousticProfile";
 import { createMidiSessionCapture } from "../midi/midiSessionCapture";
 import { createSimulatedMidiHarness } from "../midi/simulatedMidiHarness";
+import { createNativeMidiController, isNativeMidiAvailable } from "../midi/nativeMidi";
 import {
   createWebMidiController,
   getDefaultRequestMIDIAccess,
@@ -407,11 +408,18 @@ export function usePlaybackAndMidi({
       simulatedMidi?.requestMIDIAccess ??
       (midiDeps ? midiDeps.requestMIDIAccess : getDefaultRequestMIDIAccess());
 
-    const controller = createWebMidiController({
-      requestMIDIAccess,
-      onStateChange: setMidiState,
-      onMidiEvent: (event) => handleMidiInputEventRef.current(event),
-    });
+    const controller =
+      !simulatedMidi && !midiDeps && isNativeMidiAvailable()
+        ? createNativeMidiController({
+            requestMIDIAccess,
+            onStateChange: setMidiState,
+            onMidiEvent: (event) => handleMidiInputEventRef.current(event),
+          })
+        : createWebMidiController({
+            requestMIDIAccess,
+            onStateChange: setMidiState,
+            onMidiEvent: (event) => handleMidiInputEventRef.current(event),
+          });
     midiControllerRef.current = controller;
     void controller.connect();
 
