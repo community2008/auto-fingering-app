@@ -11,7 +11,6 @@ import {
   saveLocalScore,
   type LocalScoreMeta,
 } from "../library/localScoreStore";
-import { isMidiBytes, midiToMusicXml } from "../musicxml/midiFileImport";
 import { isNativeApp } from "../platform";
 import type { MxlContainer } from "../musicxml/mxl";
 import type { ExampleScore } from "../musicxml/exampleScores";
@@ -29,7 +28,6 @@ import { SolverCancelledError, type SolverClient } from "../workers/solverClient
  * So the extension alone is not a reliable gate — sniff the bytes instead.
  */
 function looksLikeScoreFile(bytes: Uint8Array): boolean {
-  if (isMidiBytes(bytes)) return true; // .mid / .midi follow-along import
   if (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b &&
       (bytes[2] === 0x03 || bytes[2] === 0x05 || bytes[2] === 0x07)) {
     return true; // zip container (.mxl)
@@ -179,18 +177,11 @@ export function useScoreFileActions({
     store.setStatus("正在解析 MusicXML...");
 
     try {
-      // Always hand over the raw bytes: loadScoreInput detects .mxl (zip)
-      // by its magic bytes, so Android content:// URIs whose display name has
-      // no usable extension still import correctly.
       const bytes = preloadedBytes ?? await fileBytes(file);
       if (!looksLikeScoreFile(new Uint8Array(bytes))) {
-        throw new Error("无法识别的乐谱文件，请选择 .musicxml、.xml、.mxl 或 .mid 格式的文件。");
+        throw new Error("无法识别的乐谱文件，请选择 .musicxml、.xml 或 .mxl 格式的文件。");
       }
-      // MIDI files are converted to MusicXML in memory, then follow the exact
-      // same render/solve/follow-along path as any other imported score.
-      const session = isMidiBytes(new Uint8Array(bytes))
-        ? await loadScoreInput({ fileName: `${file.name.replace(/\.(mid|midi)$/i, "")}.musicxml`, text: midiToMusicXml(bytes, file.name) })
-        : await loadScoreInput({ fileName: file.name, bytes });
+      const session = await loadScoreInput({ fileName: file.name, bytes });
       await openScoreSession(session, file.name, generation);
     } catch (err) {
       if (err instanceof SolverCancelledError || !isCurrent(generation)) {
@@ -288,7 +279,7 @@ export function useScoreFileActions({
     // of its name or declared MIME type.
     const bytes = await fileBytes(file);
     if (!looksLikeScoreFile(new Uint8Array(bytes))) {
-      useStudioStore.getState().setErrorMsg("无法识别的乐谱文件，请选择 .musicxml、.xml、.mxl 或 .mid 格式的文件。");
+      useStudioStore.getState().setErrorMsg("无法识别的乐谱文件，请选择 .musicxml、.xml 或 .mxl 格式的文件。");
       return;
     }
     return loadFile(file, true, bytes);

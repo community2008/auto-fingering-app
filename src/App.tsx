@@ -179,10 +179,56 @@ export default function App({
     const search = params.toString();
     window.history.replaceState(null, "", `${window.location.pathname}${search ? `?${search}` : ""}${window.location.hash}`);
   }, []);
-  const [showStatusBar, setShowStatusBar] = useState<boolean>(true);
-  const [showPianoOverhead, setShowPianoOverhead] = useState<boolean>(false);
-  const [showFullPalm, setShowFullPalm] = useState(true);
-  const [showVirtualHands, setShowVirtualHands] = useState(false);
+
+  // ---- Persistent view settings (survive app restart, restored from
+  // a dedicated localStorage key, separate from the existing AppSettings). ----
+  const VIEW_SETTINGS_STORAGE_KEY = "auto-fingering:view-settings:v1";
+  type ViewSettings = {
+    showStatusBar: boolean;
+    showPianoOverhead: boolean;
+    showFullPalm: boolean;
+    showVirtualHands: boolean;
+  };
+  const defaultViewSettings: ViewSettings = {
+    showStatusBar: true,
+    showPianoOverhead: false,
+    showFullPalm: true,
+    showVirtualHands: false,
+  };
+  const readViewSettings = (): ViewSettings => {
+    try {
+      const text = globalThis.localStorage?.getItem(VIEW_SETTINGS_STORAGE_KEY);
+      if (!text) return defaultViewSettings;
+      const raw = JSON.parse(text) as Partial<ViewSettings>;
+      return {
+        showStatusBar: typeof raw.showStatusBar === "boolean" ? raw.showStatusBar : defaultViewSettings.showStatusBar,
+        showPianoOverhead: typeof raw.showPianoOverhead === "boolean" ? raw.showPianoOverhead : defaultViewSettings.showPianoOverhead,
+        showFullPalm: typeof raw.showFullPalm === "boolean" ? raw.showFullPalm : defaultViewSettings.showFullPalm,
+        showVirtualHands: typeof raw.showVirtualHands === "boolean" ? raw.showVirtualHands : defaultViewSettings.showVirtualHands,
+      };
+    } catch {
+      return defaultViewSettings;
+    }
+  };
+  const persistViewSettings = (patch: Partial<ViewSettings>): void => {
+    try {
+      const next = { ...readViewSettings(), ...patch };
+      globalThis.localStorage?.setItem(VIEW_SETTINGS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Storage unavailable (private mode / quota): keep in-memory values only.
+    }
+  };
+  const initialView = readViewSettings();
+  const [showStatusBar, setShowStatusBar] = useState<boolean>(initialView.showStatusBar);
+  const [showPianoOverhead, setShowPianoOverhead] = useState<boolean>(initialView.showPianoOverhead);
+  const [showFullPalm, setShowFullPalm] = useState(initialView.showFullPalm);
+  const [showVirtualHands, setShowVirtualHands] = useState(initialView.showVirtualHands);
+
+  // Persist on every toggle so the user's choice survives restart.
+  useEffect(() => { persistViewSettings({ showStatusBar }); }, [showStatusBar]);
+  useEffect(() => { persistViewSettings({ showPianoOverhead }); }, [showPianoOverhead]);
+  useEffect(() => { persistViewSettings({ showFullPalm }); }, [showFullPalm]);
+  useEffect(() => { persistViewSettings({ showVirtualHands }); }, [showVirtualHands]);
 
   const fileName = useStudioStore((s) => s.fileName);
   const scoreTitle = useStudioStore((s) => s.scoreTitle);

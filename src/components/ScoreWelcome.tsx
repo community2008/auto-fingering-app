@@ -79,7 +79,7 @@ export function ScoreWelcome({
             {!nativeApp && <span className="drag-hint">或拖放文件到这里</span>}
           </div>
           <div className="import-hints">
-            <span>支持 .musicxml、.xml、.mxl、.mid（MIDI 文件可直接跟弹）</span>
+            <span>支持 .musicxml、.xml、.mxl</span>
             <button type="button" popoverTarget={optionsId}>
               <StudioIcon name="sliders" size={15} />导入选项
             </button>

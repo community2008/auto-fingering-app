@@ -614,7 +614,7 @@ export function TransportPracticeBar({
               }`}
             >
               <StudioIcon name={playbackState === "playing" ? "pause" : "play"} size={14} />
-              {playbackState === "playing" ? "暂停" : waitingModeEnabled ? "跟弹" : playbackState === "paused" ? "继续" : "播放"}
+              {playbackState === "playing" ? "暂停" : waitingModeEnabled ? "等待模式" : playbackState === "paused" ? "继续" : "播放"}
             </button>
 
             <button
