@@ -1,0 +1,19 @@
+# Copy to `.dev.vars` (git-ignored) for local Cloudflare Pages development.
+# NEVER commit real secrets or personal deployment details.
+
+# GitHub OAuth App (Settings > Developer settings > OAuth Apps)
+# Authorization callback URL: http://localhost:8788/api/auth/callback (wrangler pages dev)
+# For production use your Pages domain + /api/auth/callback
+GITHUB_CLIENT_ID=replace-with-your-github-oauth-client-id
+GITHUB_CLIENT_SECRET=replace-with-your-github-oauth-client-secret
+
+# Random 32+ byte string used to sign session cookies, e.g. `openssl rand -hex 32`
+SESSION_SECRET=replace-with-a-long-random-session-secret
+
+# Local-only shortcut: makes the login button sign in as this username without GitHub.
+# Leave unset for production.
+# DEV_AUTH_USER=local-dev
+
+# Optional native app settings (defaults usually suffice)
+# NATIVE_AUTH_REDIRECT=autofingering://auth/callback
+# NATIVE_APP_ORIGINS=https://localhost,http://localhost,capacitor://localhost

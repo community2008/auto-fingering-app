@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Generated from public/piano.svg (brand mark, 40x40 viewBox) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="40dp"
+    android:height="40dp"
+    android:viewportWidth="40"
+    android:viewportHeight="40">
+    <path
+        android:fillColor="#FF11675F"
+        android:pathData="M11,0 h18 a11,11 0 0 1 11,11 v18 a11,11 0 0 1 -11,11 h-18 a11,11 0 0 1 -11,-11 v-18 a11,11 0 0 1 11,-11 z" />
+    <path
+        android:fillColor="#FFFFFDF3"
+        android:pathData="M8,14 a4,4 0 0 1 4,-4 h16 a4,4 0 0 1 4,4 v13 a3,3 0 0 1 -3,3 h-18 a3,3 0 0 1 -3,-3 z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M16,10 v20 M24,10 v20"
+        android:strokeColor="#FF11675F"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="1.5" />
+    <path
+        android:fillColor="#FF11675F"
+        android:pathData="M13.4,9 h5.2 v12.5 a1,1 0 0 1 -1,1 h-3.2 a1,1 0 0 1 -1,-1 z M21.4,9 h5.2 v12.5 a1,1 0 0 1 -1,1 h-3.2 a1,1 0 0 1 -1,-1 z" />
+</vector>

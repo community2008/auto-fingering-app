@@ -1,0 +1,553 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>指尖与琴键 · 钢琴指法对照</title>
+<style>
+*{box-sizing:border-box}
+:root{--ink:#192f36;--sub:#53686d;--edge:#dce4e2;--accent:#006858;--paper:#f6f8f6;--mint:#e1f4ed}
+body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.65 system-ui,"PingFang SC","Microsoft Yahei",sans-serif}
+main{width:min(1280px,94%);margin:0 auto;padding:28px 0}
+button{font:inherit;line-height:1.4;font-weight:550;cursor:pointer;color:inherit;border:1px solid transparent;background:none;border-radius:9px;padding:9px 15px;transition:box-shadow .15s}
+button:hover{background:#e6efec}
+button:focus-visible{outline:3px solid #008b78;outline-offset:3px}
+header,nav,.row,.group,.legend,.brand,.note,.controls{display:flex;align-items:center;gap:10px}
+header,.row{justify-content:space-between}
+header{padding-bottom:18px;border-bottom:1px solid var(--edge)}
+.brand{font-size:18px;font-weight:700;letter-spacing:.035em}
+.brand svg{width:36px}
+small,.legend,footer,.controls,.label{font-size:13px;color:var(--sub)}
+header small{letter-spacing:.05em}
+nav{gap:6px;flex-wrap:wrap;padding:23px 0 20px}
+nav button{color:var(--sub);padding:9px 18px}
+nav span{font:italic 16px Georgia,serif;margin-right:10px}
+nav [aria-pressed=true]{background:var(--ink);color:white}
+article{border:1px solid var(--edge);background:#fff;border-radius:19px;overflow:hidden;box-shadow:0 8px 28px #22383107}
+.top{padding:26px 30px 20px;align-items:flex-start;gap:18px}
+h1{margin:0;font:700 clamp(22px,2.4vw,30px)/1.4 "Songti SC","Noto Serif CJK SC",serif;letter-spacing:.025em}
+p{margin:7px 0 0;color:var(--sub)}
+.group{background:#eff3f2;border-radius:11px;padding:4px;gap:2px;flex:none}
+.group button{font-size:14px;padding:8px 17px;color:var(--sub)}
+.group [aria-pressed=true]{background:white;color:var(--accent);box-shadow:0 2px 5px #183a3421}
+.legend{gap:17px;flex-wrap:wrap}
+.legend span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.dot{display:inline-block;width:10px;height:10px;background:var(--ink);border-radius:50%}
+.l{background:#5c57c5}.r{background:#008672}
+.hold{background:white;box-shadow:0 0 0 1.6px var(--ink),inset 0 0 0 1.5px white;border:1.5px solid var(--ink)}
+.next{border-radius:1px;width:11px;height:2px}
+.stage{background:linear-gradient(180deg,#f8fbfa,#e8efed);margin:0 16px;border-radius:14px;border:1px solid #e2eae7}
+.stage>.row{padding:13px 16px 7px;flex-wrap:wrap}
+.tools{display:flex;flex-wrap:wrap;gap:6px}
+.tools button,dialog button{color:#2d5052;background:white;border-color:var(--edge);padding:7px 12px;font-size:13px}
+.tools button:hover,dialog button:hover{border-color:#84a8a4}
+.tools #compare{background:#e0f2ec;color:var(--accent)}
+dialog{width:min(1040px,96vw);border:none;border-radius:18px;padding:22px;color:var(--ink)}
+dialog::backdrop{background:#09232999}
+dialog h2{margin:0;font-size:21px}
+dialog p{font-size:14px;margin:12px 0 0}
+dialog a{color:var(--accent);text-underline-offset:3px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:16px}
+.pair figure{margin:0;min-width:0}
+.pair figcaption{font-size:14px;margin-bottom:6px;font-weight:600}
+.pair svg,.photo{display:grid;place-items:center;width:100%;height:min(46vh,370px);border-radius:10px;background:#edf3f1;overflow:hidden}
+.photo img{display:block;width:100%;height:100%;min-height:0;object-fit:contain}
+.photo span{padding:12px;text-align:center;font-size:14px}
+#scroll{overflow-x:auto;scrollbar-width:thin;scrollbar-color:#8ba69f transparent}
+#keys{display:block;width:100%;min-width:980px}
+#keys.detail{width:min(100%,1010px);min-width:670px;margin:auto}
+#pan{margin:0 auto 6px;text-align:center;font-size:12px;color:var(--sub)}
+text{font-family:system-ui,sans-serif;font-variant-numeric:tabular-nums}
+.controls{padding:17px 24px;border-top:1px solid #d4dfdc;gap:14px;justify-content:center;flex-wrap:wrap}
+#play{background:var(--accent);color:white;padding:10px 16px}
+#play:hover{background:#00584c}
+#steps{display:flex;align-items:center;gap:8px}
+#steps button{color:var(--ink);border:1px solid #cfddda;background:#fff}
+#steps button[aria-pressed=true]{background:var(--mint);border-color:#299681;color:var(--accent)}
+#steps button:hover{border-color:var(--accent)}
+.note{padding:20px 30px 23px;align-items:baseline;gap:22px}
+.label{font-weight:650;flex:none;color:var(--accent)}
+#reading{font-weight:650;font-variant-numeric:tabular-nums}
+#detail{margin-top:3px;font-size:14px}
+footer{display:flex;gap:12px;justify-content:space-between;padding:14px 4px}
+@media(max-width:780px){
+ dialog{padding:15px}.pair{grid-template-columns:1fr;gap:10px}.pair svg,.photo{height:29vh}
+ .tools button{font-size:12px;padding:7px 9px}
+ main{padding-top:15px}header{padding-bottom:12px}header small{font-size:11px}.brand{font-size:16px}
+ nav{padding:14px 0;gap:2px}nav button{font-size:14px;padding:10px}nav span{display:none}
+ .top{padding:17px;flex-wrap:wrap;gap:12px}.top p{font-size:14px}.group{width:100%}.group button{flex:1}
+ .stage{margin:0 7px}.stage>.row{padding:10px;gap:10px}.legend{gap:11px;font-size:12px}
+ .controls{padding:12px 5px;gap:9px}.controls button{padding:9px}
+ #steps{gap:5px}#steps button{font-size:12px}#play{padding:10px}
+ .note{padding:15px;gap:6px;flex-direction:column}.note div{font-size:14px}
+ footer{display:block}footer span{display:block}#scroll{scrollbar-width:auto}
+}
+@media(prefers-reduced-motion:reduce){button{transition:none}}
+</style>
+<main>
+  <header>
+    <div class="brand"><svg viewBox="0 0 36 36" aria-hidden="true"><rect width="36" height="36" fill="#0d6356" rx="10"/><path stroke="white" stroke-width="3.7" stroke-linecap="round" d="M9 12v13m6-17v17m6-15v15m6-10v10"/></svg>指尖与琴键</div>
+    <small>钢琴指法研究　/　交互原型</small>
+  </header>
+  <nav aria-label="片段">
+    <button><span>01</span>双手黑键</button>
+    <button><span>02</span>和弦接音</button>
+    <button><span>03</span>保持长音</button>
+  </nav>
+  <article>
+    <div class="row top">
+      <div><h1 id="title"></h1><p id="intro"></p></div>
+      <div class="group" role="group" aria-label="对比方案">
+        <button id="before">当前方案</button><button id="after">建议方案</button>
+      </div>
+    </div>
+    <div class="stage">
+      <div class="row">
+        <div class="legend"><span><i class="dot l"></i>左手</span><span><i class="dot r"></i>右手</span>
+          <span><i class="dot"></i><b id="strike" style="font-weight:400">新按</b></span><span id="held"><i class="dot hold"></i>保持</span>
+          <span id="future"><i class="dot next"></i>下一步</span></div>
+        <div class="tools">
+          <button id="color"></button>
+          <button id="zoom"></button>
+          <button id="compare" aria-haspopup="dialog">实拍对照</button>
+        </div>
+      </div>
+      <div id="scroll" tabindex="0" aria-label="可左右滚动查看键盘">
+        <svg id="keys" role="img" aria-labelledby="reading"></svg>
+      </div>
+      <div id="pan" hidden></div>
+      <div class="controls">
+        <button id="play"></button>
+        <div id="steps" role="group" aria-label="选择落键">
+          <button></button><span>→</span><button></button>
+        </div>
+      </div>
+    </div>
+    <div class="note">
+      <div class="label" id="label"></div>
+      <div role="status"><div id="reading"></div><p id="detail"></p></div>
+    </div>
+  </article>
+  <footer><span>示意手型 M · 指号 1 至 5 分别对应拇指至小指 · 窄屏可左右滑动</span>
+    <span>两种方案均为离线示意图 · 逐步慢放，无声 · ← → 切换步骤</span></footer>
+</main>
+<dialog id="study" aria-labelledby="study-title">
+  <div class="row"><h2 id="study-title">右手实拍对照</h2><button id="close">返回键盘</button></div>
+  <div class="pair">
+    <figure>
+      <figcaption>真人实拍　<a id="source" target="_blank" rel="noreferrer"></a></figcaption>
+      <div class="photo" id="photo"></div>
+    </figure>
+    <figure>
+      <figcaption>原型局部　<span id="pose-name"></span></figcaption>
+      <svg id="study-pose" role="img" aria-label="去掉指号后的右手姿态"></svg>
+    </figure>
+  </div>
+  <p id="study-note"></p>
+  <p><small>对比手掌朝向和手指弯曲程度。参考照片与示意图的琴键、曲目和拍摄角度不同。</small></p>
+</dialog>
+<script>
+const $ = id => document.getElementById(id);
+const tabs = [...document.querySelectorAll('nav button')];
+const steps = [...document.querySelectorAll('#steps button')];
+// M preset. Contacts sampled 40 ms after each onset and snapped to key centres.
+// Knuckles and hovering fingers are posed for this illustration in both variants.
+const specs = [
+  {title:'同一颗黑键，下次用几指？',
+    intro:'《武昌》第 1 小节末至第 2 小节开头 · 两种方案的右手都在 B♭5 上换指。',
+    steps:['第 1 小节末','第 2 小节初'],focus:690,
+    explanation:[
+      '右手 5 指还在按 B♭5，预览的 2 指也标在同一处。两个圆圈的边缘相交。',
+      '实按指号置顶，悬空手指不标号。下一次用 2 指弹 B♭5，预览移到琴键上沿。'],
+    reading:['左手 2 指保持 G♭4　·　右手 1、5 指新按 B♭4、B♭5','左手 5 指新按 D♭3　·　右手 1、2、5 指新按 F5、B♭5、F6']},
+  {title:'和弦之后，给小指留一个位置',
+    intro:'右手 C4、E4、G4 同时落键，125 毫秒后接 A4。切换方案，观察 G4 上的手指。',
+    steps:['和弦 · 0 ms','接音 · 125 ms'],focus:624,
+    explanation:[
+      '小指刚弹完 G4 就要移到 A4。当前求解只保留一个和弦指法，无法比较其他接法。',
+      '用 4 指弹 G4，5 指可以提前靠近 A4。这个备选方案在原有评分中代价更低，实际手感仍需试弹。'],
+    reading:['右手新按 C4、E4、G4','右手 5 指新按 A4']},
+  {title:'让 4 指把 A4 按满半秒',
+    intro:'右手 4 指先按 A4，250 毫秒后同时加入 C4、E4、G4。谱面没有踏板。',
+    steps:['长音 · 0 ms','和弦 · 250 ms'],focus:624,
+    explanation:[
+      'A4 提前 250 毫秒松开。虚线表示当前界面推断的踏板余音，但谱面没有踏板标记。',
+      '和弦交给 1、2、3 指。4 指保持在 A4，双圈表示这根手指一直按着，不用再次击键。'],
+    reading:['右手 4 指新按 A4','右手新按 C4、E4、G4']},
+];
+const pos=[.5,.928,1.5,2.072,2.5,3.5,3.916,4.5,5,5.5,6.084,6.5];
+const x=m=>24*((Math.floor(m/12)-1)*7+pos[m%12]-5);
+const black=m=>[1,3,6,8,10].includes(m%12);
+const colors={L:'#554ec3',R:'#007968'};
+let scene=0, step=0, proposed=true, zoom=false, timer=null;
+// The outer contacts of the octave stay fixed. Hovering fingertips and the
+// projected joints are drawn for this view, not measured poses of a player.
+function hands(){
+  // [local origin x, y, finger points, upcoming contacts, pose].
+  // A note number pins x to the key centre. The last flag means continued contact.
+  if(scene===0) return step===0 ? {
+    L:[620,144,[[674,150],[646,98,66,true],[624,94],[602,103],[578,117]],[[49,5]],'relaxed'],
+    R:[787,116,[[698,110,70],[779,44],[822,42],[844,64],[866,104,82]],[[77,1],[82,2],[89,5]],'octave'],
+  }:{
+    L:[453,141,[[504,147],[479,93],[456,88],[432,94],[406,107,49]],[[58,3]],'relaxed'],
+    R:[893,144,[[804,145,77],[866,98,82],[904,86],[935,102],[972,138,89]],[],'open'],
+  };
+  if(scene===1 && step===1) return {R:[637,171,[[583,172],[607,128],[632,120],[656,128],[684,145,69]],[],'relaxed']};
+  if(scene===2 && step===0) return {R:[660,169,[[605,170],[630,127],[654,120],[684,129,69],[705,145]],
+    [[60,1],[64,proposed?2:3],[67,proposed?3:5]],'relaxed']};
+  if(!proposed) return {R:[615,165,[[564,152,60],[591,123],[612,120,64],[637,126],[660,145,67]],[],'relaxed']};
+  return scene===1 ?
+    {R:[637,168,[[564,153,60],[612,131,64],[638,120],[660,129,67],[684,146]],[[69,5]],'chord']} :
+    {R:[642,163,[[564,152,60],[612,130,64],[660,120,67],[684,129,69,true],[710,147]],[],'held']};
+}
+function defs(){
+  const gradient=(id,a,b)=>`<linearGradient id="${id}" x2="0" y2="1">
+    <stop stop-color="${a}"/><stop offset="1" stop-color="${b}"/></linearGradient>`;
+  return '<defs>'+gradient('white','#e4ecef','#fff')+gradient('black','#1b2833','#394652')+
+    gradient('L','#a7afff','#d1d3ff')+gradient('R','#6cd9c2','#c0eddf')+
+    '<filter id="shade" x="-30%" y="-25%" width="160%" height="160%"><feDropShadow dx="1" dy="2" stdDeviation="2" flood-color="#121a24" flood-opacity=".18"/></filter></defs>';
+}
+function keyboardWithHands(frames){
+  const down=new Map();
+  for(const [side,[,,tips]] of Object.entries(frames))
+    for(const [,,m,hold] of tips) if(m)down.set(m,[side,hold]);
+  let result='<rect width="1248" y="14" height="153" fill="#34434e" rx="4"/>',names='';
+  for(const dark of [false,true])for(let m=21;m<=108;m++){
+    if(black(m)!==dark)continue;
+    const [side,hold]=down.get(m)||[], w=dark?14.5:23.45, h=dark?99:141;
+    const c=colors[side], left=x(m)-w/2;
+    const fill=side?(hold&&proposed?'url(#'+side+')':proposed&&!dark?(side==='L'?'#aaa6eb':'#86d9c7'):c):dark?'url(#black)':'url(#white)';
+    result+=`<rect x="${left}" y="21" width="${w}" height="${h+2}" rx="2.3" fill="${dark?'#121c27':'#bcc9ca'}"/>
+      <rect x="${left}" y="20" width="${w}" height="${h}" rx="2" fill="${fill}" stroke="${side?c:dark?'#111b25':'#acbbbf'}" stroke-width=".6"/>`;
+    if(dark) result+=`<path d="M${left+2} 24v89h10" fill="none" stroke="white" opacity=".19"/>`;
+    if(!side&&(m%12===0||m===21))names+=`<text x="${x(m)}" y="155">${m===21?'A0':'C'+(Math.floor(m/12)-1)}</text>`;
+  }
+  return result+handLayer(frames)+`<g class="key-names" fill="#384e5b" font-size="8.2" text-anchor="middle" pointer-events="none">${names}</g>`;
+}
+// Projected joints in the palm frame. For the thumb use CMC, MCP and IP.
+// For fingers 2–5 use MCP, PIP and DIP. Distal ends are always supplied by hands().
+// These are authored illustrations of the example phrases. No pose inference.
+const rigs={
+  octave:{wrist:-12, joints:[
+    [-36,52,-73,17,-82,2],[-19,-7,-16,-42,-12,-60],
+    [8,-3,22,-40,30,-62],[30,8,44,-22,52,-42],[42,22,69,9,77,0]]},
+  open:{wrist:-6, joints:[
+    [-27,47,-57,26,-78,15],[-22,0,-27,-29,-27,-41],
+    [0,0,6,-33,10,-50],[22,6,36,-19,41,-34],[39,19,62,12,74,3]]},
+  relaxed:{wrist:9, joints:[
+    [-20,46,-39,32,-48,12],[-24,0,-29,-24,-28,-37],
+    [-3,-3,-6,-30,-6,-43],[17,1,19,-22,19,-34],[33,10,41,-9,42,-20]]},
+  chord:{wrist:6, joints:[
+    [-21,49,-46,25,-64,5],[-24,0,-25,-23,-26,-34],
+    [-3,-3,1,-30,2,-42],[17,1,25,-24,25,-35],[34,11,44,-5,47,-15]]},
+  held:{wrist:-6, joints:[
+    [-25,46,-49,27,-67,7],[-22,0,-29,-21,-31,-29],
+    [0,-2,13,-26,18,-40],[21,3,37,-15,42,-27],[36,16,55,3,64,-9]]},
+};
+const clamp=n=>Math.min(1,Math.max(0,n));
+const blend=(a,b,t)=>a+(b-a)*t;
+const cache=new Map();
+let natural=false;
+
+// Build a dorsal surface in key units. Tapered segments carry a radius and
+// elevation at each joint. Blend their heights at the knuckles, then light
+// the resulting relief from above left. Cache one transparent tile per pose.
+function handTile(side,row){
+  const [cx,cy,tips,,pose]=row, dir=side==='R'?1:-1;
+  const key=JSON.stringify([side,cx,cy,tips,pose,natural]);
+  if(cache.has(key))return cache.get(key);
+  const {wrist,joints}=rigs[pose];
+  const scale=2, W=216*scale, H=216*scale, ox=110,oy=90;
+  const canvas=document.createElement('canvas');
+  canvas.width=W; canvas.height=H;
+  const ctx=canvas.getContext('2d'),pixels=ctx.createImageData(W,H);
+  const count=W*H, height=new Float32Array(count), edge=new Float32Array(count).fill(-16);
+  const folds=[],nails=[],bumps=[];
+  function segment([ax,ay,ar,az],[bx,by,br,bz]){
+    const r=Math.max(ar,br)+5, dx=bx-ax, dy=by-ay, len2=dx*dx+dy*dy||1;
+    const left=Math.max(0,Math.floor((ox+Math.min(ax,bx)-r)*scale));
+    const right=Math.min(W,Math.ceil((ox+Math.max(ax,bx)+r)*scale));
+    const top=Math.max(0,Math.floor((oy+Math.min(ay,by)-r)*scale));
+    const bottom=Math.min(H,Math.ceil((oy+Math.max(ay,by)+r)*scale));
+    for(let j=top;j<bottom;j++)for(let i=left;i<right;i++){
+      const u=i/scale-ox-ax, v=j/scale-oy-ay;
+      const t=clamp((u*dx+v*dy)/len2), rad=blend(ar,br,t);
+      const dist=Math.sqrt((u-dx*t)**2+(v-dy*t)**2);
+      const k=j*W+i,d=rad-dist;
+      if(d<-4)continue;
+      edge[k]=Math.max(edge[k],d);
+      const z=blend(az,bz,t)+Math.sqrt(Math.max(0,rad*rad-dist*dist))*.82+Math.min(0,d)*1.4;
+      height[k]=Math.max(height[k],z);
+    }
+  }
+  // The back of the hand narrows to the wrist. Its crown is sloped towards the little finger.
+  const palm=pose==='octave'||pose==='open';
+  for(let j=0;j<H;j++){
+    const v=j/scale-oy;
+    if(v < -20)continue;
+    const t=clamp((v-18)/64), curve=t*t*(3-2*t);
+    const centre=blend(palm?5:3,wrist,curve)+(v>76?(v-76)*wrist*.014:0);
+    const r=blend(palm?43:39,32,curve)+Math.max(0,v-78)*.10;
+    for(let i=0;i<W;i++){
+      const u=i/scale-ox, q=(u-centre)/r;
+      const front=(palm?-1:0)+q*(palm?9:5)+q*q*8+Math.max(0,-q-.66)*42;
+      const d=Math.min(r-Math.abs(u-centre),v-front+4);
+      if(d<-6)continue;
+      const k=j*W+i;
+      edge[k]=d;
+      height[k]=16+14*Math.sqrt(Math.max(0,1-q*q))-2*q+Math.min(0,d)*1.3;
+    }
+  }
+  // Fill the first web down to the thumb metacarpal, keeping the saddle
+  // between the thumb and index lower than the raised knuckle ridge.
+  if(palm){
+    segment([wrist-11,67,23,10],[-39,39,23,12]);
+    segment([wrist-11,75,22,11],[-34,48,21,12]);
+    segment([-46,41,17,9],[-66,27,12,8]);
+    segment([-38,40,22,10],[-63,27,14,11]);
+    segment([-43,29,15,11],[-23,8,12,11]);
+  } else segment([wrist-12,58,16,11],[-30,30,16,11]);
+  segment([-26,29,16,10],palm?[-49,28,10,9]:[-31,22,12,11]);
+  if(palm)segment([-44,27,10,10],[-24,9,11,11]);
+  else segment([-30,19,12,11],[-22,0,10,13]);
+  joints.forEach(([ax,ay,bx,by,dx,dy],f)=>{
+    const [px,py,m]=tips[f], ex=((m?x(m):px)-cx)*dir,ey=py-cy;
+    const r=(palm?[12.3,10.6,10.5,9.6,8.5]:[11.6,9.7,9.8,9,7.9])[f];
+    const a=[ax,ay,r*1.19,[15,21,23,20,16][f]];
+    const b=[bx,by,r,[12,19,20,18,15][f]+(!m?2:0)];
+    const d=[dx,dy,r*.88,[10,13,14,12,10][f]+(!m?3:0)];
+    const tip=[ex,ey,r*.8,m?8:11];
+    const back=[wrist+(f-2.5)*9,62,11,15];
+    if(f){
+      segment(back,a);
+      bumps.push([ax,ay,8,5.5],[bx,by,6,2.8],[dx,dy,4,1.1]);
+      // Low ridges converge towards the wrist.
+      for(let q=1;q<15;q++){
+        const t=q/15;
+        bumps.push([blend(ax,back[0],t),blend(ay,back[1],t),4,.57*Math.sin(Math.PI*t)]);
+      }
+    }
+
+    segment(a,b);segment(b,d);segment(d,tip);
+    // At a curled fingertip the last joint can project onto the tip itself.
+    const angle=Math.hypot(ex-dx,ey-dy)<5 ? Math.atan2(dx-bx,by-dy) : Math.atan2(ex-dx,dy-ey);
+    if(f){
+      const bend=Math.atan2(dx-ax,ay-dy);
+      folds.push([bx,by,bend,r],[ax,ay,bend,r*.77,true]);
+    }
+    if(Math.hypot(dx-bx,dy-by)>12 && Math.hypot(ex-dx,ey-dy)>7)folds.push([dx,dy,angle,r*.7]);
+    // Even a contact needs a foreshortened nail when labels are hidden.
+    nails.push([ex,ey,angle,r,Math.max(m?6:5,Math.hypot(ex-dx,ey-dy))]);
+  });
+  // Gaussian-like separable smoothing puts a continuous surface over the joints.
+  const scratch=new Float32Array(count);
+  function soften(field,r){
+    for(const step of [1,W]){
+      const n=step===1?W:H;
+      for(let start=0;start<(step===1?H:W);start++){
+        const base=step===1?start*W:start;
+        let sum=0;
+        for(let p=-r;p<=r;p++)sum+=field[base+Math.max(0,p)*step];
+        for(let p=0;p<n;p++){
+          scratch[base+p*step]=sum/(2*r+1);
+          sum+=field[base+Math.min(n-1,p+r+1)*step]-field[base+Math.max(0,p-r)*step];
+        }
+      }
+      field.set(scratch);
+    }
+  }
+  // Broad blend at the thumb web and wrist. Keep narrow spaces between the fingers.
+  const contour=edge.slice();
+  soften(contour,9);soften(contour,8);
+  soften(edge,3);soften(edge,3);soften(edge,2);
+  for(let j=0;j<H;j++)for(let i=0;i<W;i++){
+    const u=i/scale-ox,v=j/scale-oy;
+    const mix=clamp(Math.max((v-21)/18,Math.min((-u-24)/13,(v+1)/11)));
+    edge[j*W+i]=blend(edge[j*W+i],contour[j*W+i],mix);
+  }
+  soften(height,4);soften(height,4);
+  // Round the joint heads independently from the tapered phalanges.
+  for(const [u,v,r,amount] of bumps){
+    const i0=Math.round((u+ox)*scale), j0=Math.round((v+oy)*scale);
+    for(let j=j0-r*scale*2;j<=j0+r*scale*2;j++)for(let i=i0-r*scale*2;i<=i0+r*scale*2;i++){
+      const k=j*W+i;
+      height[k]+=amount*Math.exp(-((i-i0)**2+(j-j0)**2)/(r*scale)**2);
+    }
+  }
+  const tone=natural?[207,150,126]:side==='R'?[69,189,167]:[126,129,222];
+  const blush=[4,-10,-7],warmth=[6,-6,-4];
+  for(let j=1;j<H-1;j++)for(let i=1;i<W-1;i++){
+    const k=j*W+i,dist=edge[k];
+    if(dist<-.5)continue;
+    const dx=(height[k+1]-height[k-1])*scale*.5*dir;
+    const dy=(height[k+W]-height[k-W])*scale*.5;
+    const length=Math.sqrt(1+dx*dx+dy*dy);
+    const diffuse=(.55*dx+.35*dy+.76)/length;
+    const shine=Math.pow(clamp((.25*dx+.2*dy+.947)/length),17);
+    const light=diffuse-.58, shade=clamp((4-dist)/5);
+    const y=j/scale-oy;
+    const rgb=pixels.data;
+    const pink=clamp((10-dist)/9)*clamp((39-y)/46);
+    const warm=clamp((height[k]-28)/8)*clamp((26-y)/25);
+    const grain=(((i*719+j*13)^(i*j*17))%17-8)*.77;
+    for(let c=0;c<3;c++){
+      const tint=natural?pink*blush[c]+warm*warmth[c]:0;
+      rgb[4*k+c]=tone[c]+light*95+shine*16-shade*27+tint+grain;
+    }
+    rgb[4*k+3]=255*clamp(dist*scale+.5)*clamp((117-y)/38);
+  }
+  ctx.putImageData(pixels,0,0);
+  ctx.setTransform(scale,0,0,scale,ox*scale,oy*scale);
+  ctx.globalCompositeOperation='source-atop';
+  for(const [u,v,a,r,base] of folds){
+    ctx.save();ctx.translate(u,v);ctx.rotate(a);ctx.scale(r/10,r/10);
+    ctx.lineWidth=.54;ctx.strokeStyle=natural?'#71302567':'#22436050';
+    if(base)ctx.globalAlpha=.5;
+    for(const p of ['M-5 -.9 Q-2 -1.7 4 -1.5','M-3 .7 Q0 .5 6 -.1','M-5 1.9 Q-2 2.8 3 2.1','M-2 3.2 L-.5 1.4 M-2.6 .5 L-3.5 -2.2 M1 -1.7 L1.6 -3.1'])ctx.stroke(new Path2D(p));
+    ctx.restore();
+  }
+  nails.forEach(([u,v,a,r,gap],f)=>{
+    ctx.save();ctx.translate(u,v);ctx.rotate(a);
+    // A pianist usually touches with the side of the thumb. Its nail turns away.
+    if(f===0)ctx.translate(-r*.43,0);
+    ctx.scale((f===0 ? .47:1)*r/10,clamp(gap/17)*r/10);
+    const nail=new Path2D('M-5.6 3Q-6 -4 -4.5 -5 Q0 -7 4.6 -5 Q6 -3 5.6 3 Q4 6 0 6 Q-4 6 -5.6 3');
+    const tint=ctx.createLinearGradient(-5,0,5,0);
+    tint.addColorStop(0,natural?'#bd7e6c':'#ffffff26');
+    tint.addColorStop(.4,natural?'#eeb1ab':'#ffffffa1');
+    tint.addColorStop(1,natural?'#bd7973':'#ffffff27');
+    ctx.fillStyle=tint;ctx.fill(nail);
+    ctx.strokeStyle='#fff9';ctx.lineWidth=.7;ctx.stroke(new Path2D('M-4.6 -5 Q0 -7 4.6 -5'));ctx.restore();
+  });
+  const url=canvas.toDataURL();cache.set(key,url);return url;
+}
+function handLayer(frames){
+  // Composite both hands once so crossing fingers cannot obscure the keyboard.
+  const images=Object.entries(frames).map(([side,row])=>{
+    const [cx,cy]=row;
+    return `<image data-side="${side}" transform="translate(${cx} ${cy}) scale(${side==='R'?1:-1} 1)"
+      x="-110" y="-90" width="216" height="216" href="${handTile(side,row)}"/>`;
+  });
+  return `<g class="hands" opacity=".46" pointer-events="none" filter="url(#shade)">${images.join('')}</g>`;
+}
+function badge(cx,cy,side,f,down,hold,preview=false){
+  const c=colors[side], r=proposed?8.4:preview?5.6:down?6.4:4.8;
+  const solid=down&&!(hold&&proposed);
+  return `<g transform="translate(${cx} ${cy})">
+    ${down?`<circle r="${r+1.7}" fill="white" stroke="${hold&&proposed?c:'white'}" stroke-width="1.3"/>`:''}
+    <circle r="${r}" fill="${solid?c:'white'}" stroke="${c}" stroke-width="${proposed?1.6:.9}" ${preview?'stroke-dasharray="2 1.5"':''}/>
+    <text y=".35em" text-anchor="middle" font-size="${proposed?11.5:down?8.6:7}" font-weight="700" fill="${solid?'white':c}">${f}</text></g>`;
+}
+function render(reset=false){
+  const data=specs[scene], frames=hands(), idx=Number(proposed);
+  const pressed=(button,on)=>button.setAttribute('aria-pressed',String(on));
+  tabs.forEach((b,i)=>pressed(b,i===scene));
+  steps.forEach((b,i)=>{pressed(b,i===step);b.textContent=data.steps[i]});
+  pressed($('before'),!proposed);pressed($('after'),proposed);
+  $('title').textContent=data.title;
+  $('intro').textContent=data.intro;
+  $('color').textContent=natural?'切换双色':'切换肤色';
+  $('zoom').textContent=zoom?'返回 88 键全景':'放大当前区域';
+  $('play').textContent=timer?'Ⅱ　暂停':'▶　慢放';
+  $('label').textContent=step?'第二次落键':'第一次落键';
+  let reading=data.reading[step];
+  if(scene===1 && !step)reading+='　·　'+(proposed?'1–2–4':'1–3–5');
+  if(scene===2 && step)reading+='　·　'+(proposed?'1–2–3，4 指保持 A4':'1–3–5，A4 提前松开');
+  $('reading').textContent=reading;
+  $('detail').textContent=scene===0&&step===1
+    ?'右手 2 指已接替 5 指，重新按下 B♭5。5 指现在弹 F6。'
+    :data.explanation[idx];
+  $('held').style.display=proposed?'':'none';
+  $('strike').textContent=proposed?'新按':'按键';
+  $('future').style.display=Object.values(frames).some(f=>f[3].length)?'':'none';
+  $('future').innerHTML=proposed?'<i class="dot next"></i>下一步':'◌　预览';
+  let svg=defs()+keyboardWithHands(frames),digits='',ahead='';
+  if(scene===2 && step===1 && !proposed){
+    svg+='<rect class="pedal" x="673" y="21" width="22" height="139" rx="2" stroke="#007968" stroke-dasharray="3 2" fill="#99f6e4" fill-opacity=".4"/>';
+  }
+  for(const [side,row] of Object.entries(frames)){
+    row[2].forEach(([tx,ty,m,hold],i)=>{
+      if(m||!proposed)digits+=badge(m?x(m):tx,ty,side,i+1,!!m,hold);
+    });
+    for(const [m,f] of row[3]||[]){
+      if(proposed)ahead+=`<g transform="translate(${x(m)} 3)" fill="${colors[side]}">
+        <text y="1" font-size="11" font-weight="700" text-anchor="middle">${f}</text>
+        <path d="M-5 6H5" stroke="${colors[side]}" stroke-width="2.5" stroke-linecap="round"/></g>`;
+      else ahead+=badge(x(m),black(m)?[0,108,96,90,95,105][f]:[0,148,126,116,124,141][f],side,f,false,false,true);
+    }
+  }
+  const board=$('keys');
+  const art=svg+(proposed?ahead+digits:digits+ahead);
+  board.innerHTML=art;
+  board.setAttribute('viewBox',zoom?`${data.focus-336} -20 672 314`:'-4 -20 1256 314');
+  board.classList.toggle('detail',zoom);
+  const pan=$('pan');
+  pan.hidden=$('scroll').clientWidth>=board.clientWidth;
+  pan.textContent='左右滑动查看键盘 · 放大可查看完整动作区域';
+  if(reset){
+    const box=$('scroll');
+    box.scrollLeft=board.clientWidth*(zoom ? .5 : data.focus/1248)-box.clientWidth/2;
+  }
+}
+function pause(){ clearInterval(timer);timer=null }
+function select(i){pause();step=i;render()}
+tabs.forEach((b,i)=>b.onclick=()=>{pause();scene=i;step=0;render(true)});
+steps.forEach((b,i)=>b.onclick=()=>select(i));
+$('before').onclick=()=>{proposed=false;render()};
+$('after').onclick=()=>{proposed=true;render()};
+$('zoom').onclick=()=>{zoom=!zoom;render(true)};
+$('color').onclick=()=>{natural=!natural;render()};
+const photos=[
+  {name:'Greene Music',page:'https://greenemusic.com/blog/how-many-octaves-are-piano/',
+    image:'https://greenemusic.com/app/uploads/2023/12/what-is-an-octave.webp',
+    alt:'右手拇指和小指在白键上张开八度',
+    note:'先看拇指根部和小指。外侧两指从掌侧向两边打开，小指在指节处转向琴键。中间三指斜向高音区，指根形成一条倾斜的弧线。'},
+  {name:'西野智也',page:'https://www.nishino-tomoya.com/post/iroha-no2',
+    image:'https://static.wixstatic.com/media/b3ebea_06391f2d73d941eb8095a07bcae58d48~mv2.jpg/v1/fill/w_980%2Ch_653%2Cal_c%2Cq_85%2Cusm_0.66_1.00_0.01%2Cenc_avif%2Cquality_auto/b3ebea_06391f2d73d941eb8095a07bcae58d48~mv2.jpg',
+    alt:'钢琴键盘上的双手，手指自然弯曲',
+    note:'看照片右侧的手。手指向键面弯下去时，俯视只能看见部分长度。注意拇指贴近白键前端，小指比中指更靠近手腕。'},
+  {name:'PiaDOOR',page:'https://piadoor.com/jp/piece/5/basic/',
+    image:'https://piadoor.com/content/piece/000/05/11_basic/image_octave_fingering_jp.jpg',
+    alt:'两种八度换指示范中右手在不同击键时刻的形状',
+    note:'参考照片记录了八度换指时的不同姿态。观察 4 指、5 指与掌背的夹角怎样随落键改变。此处只比较张开程度，原型演示的是保持长音。'},
+];
+$('compare').onclick=()=>{
+  pause();render();
+  const ref=photos[scene],right=hands().R;
+  $('source').href=ref.page;
+  $('source').textContent=ref.name+' ↗';
+  $('pose-name').textContent=specs[scene].steps[step];
+  $('study-note').textContent=ref.note;
+  const top=scene===0?right[1]-99:right[1]-81;
+  $('study-pose').setAttribute('viewBox',(right[0]-128)+' '+top+' 256 196');
+  $('study-pose').innerHTML=keyboardWithHands({R:right});
+  const box=$('photo'), load=document.createElement('button');
+  load.textContent='联网载入照片 · '+ref.name;
+  box.replaceChildren(load);
+  load.onclick=()=>{
+    const img=new Image(),message=document.createElement('span');
+    img.alt=ref.alt;
+    img.referrerPolicy='no-referrer';
+    message.textContent='正在载入实拍照片…';
+    box.replaceChildren(message);
+    const failed=()=>{message.textContent='未能载入照片。可点击上方来源查看原图。'};
+    const timeout=setTimeout(failed,15000);
+    img.onload=()=>{clearTimeout(timeout);message.replaceWith(img)};
+    img.onerror=()=>{clearTimeout(timeout);failed()};
+    img.src=ref.image;
+  };
+  $('study').showModal();
+};
+$('close').onclick=()=>$('study').close();
+$('play').onclick=()=>{
+  if(timer)pause();
+  else {step=0;timer=setInterval(()=>{step=1-step;render()},1450)}
+  render();
+};
+document.addEventListener('keydown',e=>{
+  if($('study').open||e.altKey||e.ctrlKey||e.metaKey||e.target===$('scroll'))return;
+  if(['ArrowLeft','ArrowRight'].includes(e.key)){e.preventDefault();select(e.key==='ArrowLeft'?0:1)}
+});
+window.addEventListener('resize',()=>render(true));
+render(true);
+</script>
+</html>

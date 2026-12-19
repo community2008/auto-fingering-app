@@ -1,0 +1,84 @@
+file	split	right	left
+BachJS/BWV926/bach-praeludium-02/bach-praeludium-02.ly	train	voiceone	voicetwo
+BachJS/BWV928/prelude_9/prelude_9.ly	dev	upper	lower
+BeethovenLv/O13/pathetique-2/pathetique-2.ly	train	topmain topsecondary	bottom
+ChopinFF/B130/TroisNouvellesEtudes_Chopin_n1/TroisNouvellesEtudes_Chopin_n1.ly	train	right	left
+ChopinFF/O10/10-02-i/10-02-i.ly	train	rechts rechtsUnten	links
+ChopinFF/O10/chp-10-05/chp-10-05-lys/chp-10-05-a4.ly	train	rechtsHAUPT	linksHAUPT
+ChopinFF/O25/chopin-op-25-01/chopin-op-25-01.ly	train	rechts	links
+ChopinFF/O45/chopin_prelude_op45/chopin_prelude_op45.ly	train	rhCadenza	lhCadenza
+CzernyC/Op_821/Czerny_Op_821_No_001/Czerny_Op_821_No_001.ly	train	upperStaff	lowerStaff
+CzernyC/Op_821/Czerny_Op_821_No_002/Czerny_Op_821_No_002.ly	train	upperStaff	lowerStaff
+CzernyC/Op_821/Czerny_Op_821_No_003/Czerny_Op_821_No_003.ly	train	upperStaff	lowerStaff
+CzernyC/Op_821/Czerny_Op_821_No_004/Czerny_Op_821_No_004.ly	dev	upperStaff	lowerStaff
+CzernyC/Op_821/Czerny_Op_821_No_005/Czerny_Op_821_No_005.ly	train	pianoUpper	bassPiano tenorPiano
+CzernyC/Op_821/Czerny_Op_821_No_006/Czerny_Op_821_No_006.ly	train	upperStaff	lowerStaff
+CzernyC/Op_821/Czerny_Op_821_No_007/Czerny_Op_821_No_007.ly	dev	pianoUpper	bassPiano tenorPiano
+CzernyC/Op_821/Czerny_Op_821_No_008/Czerny_Op_821_No_008.ly	train	upperStaff	lowerStaff
+CzernyC/Op_821/Czerny_Op_821_No_009/Czerny_Op_821_No_009.ly	train	pianoUpper	bassPiano tenorPiano
+CzernyC/Op_821/Czerny_Op_821_No_010/Czerny_Op_821_No_010.ly	train	upperStaff	lowerStaff
+CzernyC/Op_821/Czerny_Op_821_No_012/Czerny_Op_821_No_012.ly	train	pianoUpper	bassPiano tenorPiano
+CzernyC/Op_821/Czerny_Op_821_No_013/Czerny_Op_821_No_013.ly	dev	upperStaff	lowerStaff
+CzernyC/Op_821/Czerny_Op_821_No_014/Czerny_Op_821_No_014.ly	train	upperStaff	lowerStaff
+CzernyC/Op_821/Czerny_Op_821_No_015/Czerny_Op_821_No_015.ly	train	upperStaff	lowerStaff
+CzernyC/Op_821/Czerny_Op_821_No_016/Czerny_Op_821_No_016.ly	train	pianoUpper	bassPiano tenorPiano
+CzernyC/Op_821/Czerny_Op_821_No_017/Czerny_Op_821_No_017.ly	train	pianoUpper	bassPiano tenorPiano
+CzernyC/Op_821/Czerny_Op_821_No_018/Czerny_Op_821_No_018.ly	train	upperStaff	lowerStaff
+CzernyC/Op_821/Czerny_Op_821_No_019/Czerny_Op_821_No_019.ly	train	upperStaff	lowerStaff
+GriegE/O65/troldhaugen/troldhaugen.ly	train	upper	lower
+KuhlauF/O20/sonatine-1-allegro/sonatine-1-allegro.ly	train	VoiceI	VoiceII
+LisztF/ballade/ballade.ly	train	RH	LH
+ScriabinA/O11/Scriabin_prelude_op11no1/Scriabin_prelude_op11no1.ly	dev	rh	lh
+TchaikovskyPI/O39/01MorningPrayer/01MorningPrayer.ly	train	Slur	lower
+TchaikovskyPI/O59/dumka/dumka.ly	train	RH	LH
+VerdiG/Traviata_01/Traviata_01.ly	train	upper	lower
+VerdiG/Traviata_02/Traviata_02.ly	train	upper	lower
+VerdiG/Traviata_03/Traviata_03.ly	train	upper	lower
+VerdiG/Traviata_04/Traviata_04.ly	train	upper	lower
+VerdiG/Traviata_05/Traviata_05.ly	train	upper	lower
+VerdiG/Traviata_06/Traviata_06.ly	train	upper	lower
+VerdiG/Traviata_07/Traviata_07.ly	train	upper	lower
+VerdiG/Traviata_08/Traviata_08.ly	dev	upper	lower
+VerdiG/Traviata_09/Traviata_09.ly	train	upper	lower
+VerdiG/Traviata_10/Traviata_10.ly	train	upper	lower
+VerdiG/Traviata_11/Traviata_11.ly	train	upper	lower
+VerdiG/Traviata_12/Traviata_12.ly	train	upper	lower
+VerdiG/Traviata_13/Traviata_13.ly	dev	upper	lower
+VerdiG/Traviata_14/Traviata_14.ly	train	upper	lower
+VerdiG/Traviata_15/Traviata_15.ly	train	upper	lower
+VerdiG/Traviata_16/Traviata_16.ly	train	upper	lower
+VerdiG/Traviata_17/Traviata_17.ly	train	upper	lower
+VerdiG/Traviata_18/Traviata_18.ly	train	upper	lower
+VerdiG/Traviata_Preludio/Traviata_Preludio.ly	train	upper	lower
+BurgmullerJFF/O100/25EF-01/25EF-01.ly	burg	vOne vTwo	vThree
+BurgmullerJFF/O100/25EF-02/25EF-02.ly	burg	MD	MS
+BurgmullerJFF/O100/25EF-03/25EF-03.ly	burg	MD	MSI MSII
+BurgmullerJFF/O100/25EF-04/25EF-04.ly	burg	VoiceI	VoiceII
+BurgmullerJFF/O100/25EF-05/25EF-05.ly	burg	VoiceI	VoiceII
+BurgmullerJFF/O100/25EF-06/25EF-06.ly	burg	VoiceI	VoiceII
+BurgmullerJFF/O100/25EF-07/25EF-07.ly	burg	VoiceI VoiceII	VoiceIII
+BurgmullerJFF/O100/25EF-08/25EF-08.ly	burg	VoiceI	VoiceII
+BurgmullerJFF/O100/25EF-09/25EF-09.ly	burg	VoiceI	VoiceII
+BurgmullerJFF/O100/25EF-10/25EF-10.ly	burg	VoiceI	VoiceII
+BurgmullerJFF/O100/25EF-11/25EF-11.ly	burg	VoiceI	VoiceII
+BurgmullerJFF/O100/25EF-12/25EF-12.ly	burg	VoiceI	VoiceII
+BurgmullerJFF/O100/25EF-13/25EF-13.ly	burg	VoiceI VoiceII	VoiceIII
+BurgmullerJFF/O100/25EF-14/25EF-14.ly	burg	TOP	BOT
+BurgmullerJFF/O100/25EF-15/25EF-15.ly	burg	VoiceI	VoiceII
+BurgmullerJFF/O100/25EF-16/25EF-16.ly	burg	VoiceI	VoiceII
+BurgmullerJFF/O100/25EF-17/25EF-17.ly	burg	VoiceI	VoiceII
+BurgmullerJFF/O100/25EF-18/25EF-18.ly	burg	VoiceI	VoiceII
+CzernyC/O840/op840-1/op840-1-lys/etude-01.ily	czerny	RH	LH
+CzernyC/O840/op840-10/op840-10-lys/etude-10.ily	czerny	RH	LH
+CzernyC/O840/op840-2/op840-2-lys/etude-02.ily	czerny	RH	LH
+CzernyC/O840/op840-3/op840-3-lys/etude-03.ily	czerny	RH	LH
+CzernyC/O840/op840-4/op840-4-lys/etude-04.ily	czerny	RH	LH
+CzernyC/O840/op840-5/op840-5-lys/etude-05.ily	czerny	RH	LH
+CzernyC/O840/op840-6/op840-6-lys/etude-06.ily	czerny	RH	LH
+CzernyC/O840/op840-7/op840-7-lys/etude-07.ily	czerny	RH	LH
+CzernyC/O840/op840-8/op840-8-lys/etude-08.ily	czerny	RH	LH
+CzernyC/O840/op840-9/op840-9-lys/etude-09.ily	czerny	RH	LH
+ChopinFF/O10/chp-10-01/chp-10-01-lys/chp-10-01-a4.ly	chopin	rechts	links
+ChopinFF/O25/PS-chopin-25-02/PS-chopin-25-02-lys/a4-PS-chopin-25-02-i.ly	chopin	rechts	links
+ChopinFF/O35/chp-op-35-4-scholz-fi/chp-op-35-4-scholz-fi-lys/chp-op-35-4-scholz-fi-a4.ly	chopin	rechts	links:-12
+ChopinFF/O69/w10-h-moll-cfi/w10-h-moll-cfi.ly	chopin	rechts	links

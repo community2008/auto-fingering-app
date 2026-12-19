@@ -1,0 +1,149 @@
+﻿MusicXML Piano Auto-Fingering
+Copyright 2026 sunstrikes
+
+This product includes software developed by the MusicXML Piano
+Auto-Fingering project (https://github.com/sunstrikes/auto-fingering).
+
+---
+
+Local sequence model (public/models/sequence-v1.bin)
+
+The project extracted note events, staff assignments, durations and printed
+finger numbers from the following editions. Changes include tie and unison
+merging, removal of repeated visits and overlapping training labels, numerical
+feature encoding, model fitting and quantization. Only weights and source
+manifests are distributed. No score files, page images, audio or site text
+are included in the model.
+
+1. The Mutopia Project, selected CC0-1.0 editions.
+   https://github.com/MutopiaProject/MutopiaProject/tree/af5f362f7544c78691b66f72d1529ffa68c7e6cb/ftp
+   See scripts/fingering/sources.tsv for editions and splits.
+
+2. RANOTE (ZZXXCCVV), score data under CC BY 4.0.
+   https://ranote.zzxxccvv.com/en/about/sources
+   https://ranote.zzxxccvv.com/en/terms
+   See scripts/fingering/ranote.tsv for edition keys, versions and splits.
+   Each score's credits are at https://ranote.zzxxccvv.com/en/s/<key>.
+   - Ferdinand Beyer, Op. 101, Peters 1895, revised by Adolf Ruthardt.
+   - Carl Czerny, Op. 299, Peters [1888], revised by Adolf Ruthardt,
+     including CC0 MuseScore editions from PDMX checked against Peters.
+   - Carl Czerny, Op. 599, Yufan, IMSLP #856415 (2023, CC0).
+   - Carl Czerny, Op. 849, Neru Hayashi, IMSLP #612302 (2020, public domain)
+     and Peters No. 2611, revised by Adolf Ruthardt. Evaluation only.
+   - Charles-Louis Hanon, Le Pianiste virtuose, selected numbers from
+     G. Schirmer, New York, 1900, plate 15538.
+
+3. PDMX v9, Phillip Long, Zachary Novack, Julian McAuley and Taylor
+   Berg-Kirkpatrick. Collection under CC BY 4.0.
+   https://zenodo.org/records/15571083
+   Selected publicdomain and cc-zero scores from the no_license_conflict
+   subset. See scripts/fingering/pdmx.tsv for MuseScore IDs and splits.
+   Entries marked "overlap" are checked for duplication and excluded.
+   - Phillip Long, Zachary Novack, Taylor Berg-Kirkpatrick and Julian McAuley,
+     "PDMX: A Large-Scale Public Domain MusicXML Dataset for Symbolic Music
+     Processing", ICASSP 2025. https://arxiv.org/abs/2409.10831
+   - Weihan Xu, Julian McAuley, Taylor Berg-Kirkpatrick, Shlomo Dubnov and
+     Hao-Wen Dong, "Generating Symbolic Music from Natural Language Prompts
+     using an LLM-Enhanced Dataset". https://arxiv.org/abs/2410.02084
+
+CC BY 4.0 https://creativecommons.org/licenses/by/4.0/
+CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+
+Local temporal model (public/models/temporal-v1.bin)
+
+The project trains these weights from selected CC0-1.0 scores in the Mutopia Project,
+with additional weak labels from this project's classic fingering solver.
+https://github.com/MutopiaProject/MutopiaProject/tree/af5f362f7544c78691b66f72d1529ffa68c7e6cb/ftp
+See scripts/fingering/sources.tsv for the exact splits and docs/practice-and-fingering.md
+for provenance and reproduction. No training scores are bundled with the weights.
+
+Third-Party Notices (optional Lumikey model)
+
+1. @lumikey/piano-fingering-model (v0.3.0)
+   Source: https://github.com/lumikey/piano-fingering-model
+   npm package license declaration: MIT
+   Used for: Optional 26-token feature encoding (`buildTokens` adaptation in `src/prior/lumikeyAdapter.ts`)
+   and pretrained Transformer encoder weights (`public/models/lumikey-prior-{left,right}.bin`).
+
+2. Piano Fingering Dataset (PIG) Academic Citation & Provenance Notice
+   The upstream `@lumikey/piano-fingering-model` weights were trained on a mixture of datasets
+   that includes preprocessed data from the PIG dataset:
+     Eita Nakamura, Yasuyuki Saito, and Kazuyoshi Yoshii,
+     "Statistical Learning and Estimation of Piano Fingering",
+     Information Sciences, Vol. 517, pp. 68-85, 2020.
+   Note: The PIG dataset itself is restricted to nonprofit/academic use and is NOT bundled or
+   redistributed in this repository. Because upstream has not formally clarified whether the
+   derived model weights are subject to PIG dataset terms, the pretrained prior can be disabled
+   or unbundled at build time via `VITE_BUNDLE_PRIOR=0` (or pointed to a user-supplied model URL).
+   This flag excludes all bundled weights from the build. See docs/practice-and-fingering.md.
+
+---
+
+3D Hand and Piano Assets (assets/hands/m-hand.blend, public/assets/hands/)
+
+The 88-key piano geometry, canonical 19-bone / 28-DOF M-hand armatures,
+colliders, retargeting script, and asset pipeline in `assets/hands/m-hand.blend`,
+`public/assets/hands/hand-left.glb`, `public/assets/hands/hand-right.glb`,
+`public/assets/hands/hand-manifest.json`, and
+`services/hand_physics/assets/piano_hands_m.xml` are authored for this project
+under Apache-2.0.
+
+The sculpted base hand mesh, UVs, and initial skinning weights are adapted from
+the MakeHuman `hm08` base assets (`makehuman/data/3dobjs/base.obj`,
+`makehuman/data/rigs/default.mhskel`, `makehuman/data/rigs/default_weights.mhw`,
+https://github.com/makehumancommunity/makehuman, vendored extract at
+`assets/hands/sources/makehuman_hm08_rhand_cc0.json`), originally released under
+CC0 1.0 Universal (Public Domain, Copyright (C) 2020-2021 Data Collection AB,
+Joel Palmius, Jonas Hauquier).
+
+Zero non-commercial research models (including MANO, SMPL, or SMPL-X) are
+used, bundled, or derived from. See `assets/hands/README.md` and
+`services/hand_physics/blender_tools/` for full source generation and
+reproduction instructions.
+
+---
+
+Local high-accuracy ensemble service (models/local-service, HuggingFace strike333/auto-fingering-v2)
+
+The optional V2.9 local inference service downloads model weights separately on demand
+via `scripts/fingering/download_weights.py` (they are excluded from the repository
+and static web builds). In addition to the Mutopia (CC0-1.0), RANOTE (CC BY 4.0),
+PDMX v9 (CC BY 4.0), and Lumikey/PIG sources listed above, the V2.9 clean training
+corpus incorporates public note-level and fingered editions from:
+
+1. Narodowy Instytut Fryderyka Chopina (NIFC) Humdrum corpora:
+   - Chopin First Editions: https://github.com/pl-wnifc/humdrum-chopin-first-editions
+   - Polish Scores: https://github.com/pl-wnifc/humdrum-polish-scores
+
+2. PianoVAM v1.2 (public ground-truth and automated performance annotations),
+   filtered against evaluation holdouts and repeat-bias cleaned during pretraining.
+
+3. Open symbolic scores:
+   - PageMarks public set: https://github.com/justinliuforever/pagemarks
+   - Open Scores LilyPond editions (madrisan/open-scores).
+
+4. Derived PIG Academic Provenance Notice:
+   The V2.9 training mixture includes preprocessed training sequences from the PIG
+   dataset (Nakamura et al., 2020; https://beam.kisarazu.ac.jp/saito/research/PianoFingeringDataset/),
+   restricted to nonprofit/academic research use. Only trained PyTorch ensemble weights
+   and `manifest.json` are hosted in `strike333/auto-fingering-v2`; no raw score
+   files, PIG data files, audio, or video are bundled or redistributed.
+
+---
+
+Native Android piano samples (public/sounds/piano-native/*.wav)
+
+Source: Splendid Grand Piano - https://github.com/sfzinstruments/SplendidGrandPiano
+        (also the original WebAudio local OGG set in public/samples/splendid-grand)
+
+Original samples by AKAI, released into the public domain in the early 2000s;
+SFZ conversion by kinwie. The same 226 local OGG files are used by the Web
+Audio / smplr backend and as the source for the Android native PCM mixer.
+
+For the Android native AudioTrack mixer, 60 PCM files were decoded from the
+original Web OGG samples: 15 target anchors across MIDI 24..108 for each of
+the four Splendid velocity layers used by smplr (PP, MP, MF, FF; PPP shares the
+PP samples). Each anchor uses the nearest original sample root in its layer
+and the files are named {P,M,F,L}_{actual-root-note}.wav. Decoding is 48 kHz /
+mono / 16-bit PCM with the original duration and relative dynamics preserved.
+The original OGG files remain untouched for the Web Audio backend.

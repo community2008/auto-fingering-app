@@ -1,0 +1,653 @@
+/* ==========================================================================
+   暖色界面主题：暖米白背景、圆角卡片与柔和阴影。
+
+   This file is intentionally placed AFTER all @layer rules and Tailwind
+   imports so these un-layered declarations win over layered utilities.
+   It only restyles the *chrome* (backgrounds, cards, borders, neutral text,
+   shadows). Functional, semantic colors are preserved:
+     - right hand = teal/green, left hand = indigo/purple
+     - warning/danger risk colors
+   ========================================================================== */
+
+:root {
+  --cs-bg: #fafaf7;          /* warm off-white canvas */
+  --cs-surface: #ffffff;     /* cards */
+  --cs-surface-2: #f7f6f2;   /* subtle warm panel */
+  --cs-border: #e9e6dc;      /* warm hairline */
+  --cs-ink: #3a3f47;         /* primary neutral text (#50565e family) */
+  --cs-ink-soft: #7b7f86;    /* secondary text */
+  --cs-accent: #4f46e5;      /* indigo accent */
+  --cs-shadow: 0 2px 14px rgba(60, 50, 30, 0.06), 0 1px 3px rgba(60, 50, 30, 0.05);
+  --cs-shadow-lg: 0 10px 30px rgba(60, 50, 30, 0.12), 0 2px 8px rgba(60, 50, 30, 0.06);
+}
+
+/* ---- Canvas / global background ---- */
+html,
+body {
+  background: var(--cs-bg) !important;
+  color: var(--cs-ink);
+}
+
+/* Workspace + start page surfaces */
+.workspace,
+.start-page {
+  background: var(--cs-bg) !important;
+}
+
+.studio-header {
+  background: #fffdf9 !important;
+  border-bottom: 1px solid var(--cs-border) !important;
+  box-shadow: 0 1px 0 rgba(90, 80, 60, 0.03);
+}
+
+/* Warm neutral fills that previously used cold mint greens */
+.hand-selector,
+.studio-status,
+.keyboard-toolbar,
+.ruler-system > span,
+.step-guide,
+.practice-overview,
+.typing-range,
+.workspace[data-reading] .piano-pane,
+.study-options,
+.study-preview div {
+  background: var(--cs-surface-2) !important;
+}
+
+.nav-action:enabled:hover,
+.score-library:hover {
+  background: #f1efe8 !important;
+}
+
+/* ---- Cards: white, rounded, soft shadow, warm hairline ---- */
+.score-card,
+.example-score,
+.study-picker,
+.score-summary,
+.backup-reminder,
+.resume-card,
+.panel,
+.resume-card,
+.step-guide,
+.practice-overview,
+.score-library-menu {
+  border: 1px solid var(--cs-border) !important;
+  border-radius: 14px !important;
+  box-shadow: var(--cs-shadow) !important;
+}
+
+/* Generic rounded buttons / nav actions */
+.nav-action,
+.export-tools button,
+.file-tools button,
+.edit-tools button,
+.resume-tools button,
+.reading-mode,
+.waiting-sound,
+.study-options button,
+.guided-launch,
+.backup-reminder button {
+  border-radius: 10px !important;
+}
+
+/* ---- Neutral text tone ---- */
+.studio-brand { color: #2f3339; }
+.nav-action { color: #50565e; }
+.midi-status { color: #8a8d93; border-left-color: var(--cs-border); }
+.measure-number { color: #9a9384; }
+
+/* ---- Welcome / start page warm cover accents ---- */
+.score-import {
+  border-radius: 20px !important;
+  box-shadow: var(--cs-shadow) !important;
+  border: 1px solid var(--cs-border) !important;
+}
+.example-score .score-cover,
+.study-preview div {
+  border-radius: 12px !important;
+}
+.study-picker {
+  background: #fffdf8 !important;
+  border-color: var(--cs-border) !important;
+}
+
+/* Scrollbars: warm and unobtrusive */
+* {
+  scrollbar-color: #d8d2c4 transparent;
+  scrollbar-width: thin;
+}
+
+/* ==========================================================================
+   Explain mode popover — warm card
+   ========================================================================== */
+.explain-popover {
+  box-sizing: border-box;
+  overflow: hidden;
+  border: 1px solid var(--cs-border);
+  border-radius: 18px;
+  background: #fffdf9;
+  box-shadow: var(--cs-shadow-lg);
+  font-family: var(--font-sans);
+  color: var(--cs-ink);
+}
+.explain-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--cs-border);
+  background: linear-gradient(180deg, #fffdf7, #fffaf0);
+}
+.explain-head-main { min-width: 0; }
+.explain-eyebrow {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .03em;
+  color: #a08a5a;
+}
+.explain-title-row { margin-top: 3px; }
+.explain-pitch { font-size: 20px; font-weight: 750; color: #2f3339; }
+.explain-close {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  border: 1px solid var(--cs-border);
+  background: #fff;
+  color: #8a8d93;
+  cursor: pointer;
+}
+.explain-close:hover { background: #f1efe8; color: #50565e; }
+
+.explain-body {
+  padding: 14px 18px 6px;
+  max-height: 340px;
+  overflow-y: auto;
+}
+.explain-finger-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+.explain-hand-chip {
+  font-size: 12px;
+  font-weight: 650;
+  padding: 3px 9px;
+  border-radius: 999px;
+}
+.explain-hand-chip.rh { background: #e6f4f0; color: #0e6e62; }
+.explain-hand-chip.lh { background: #eceafb; color: #4b3fa8; }
+.explain-finger-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 4px;
+  border-radius: 999px;
+  background: #f1efe8;
+  font-size: 12px;
+  color: #5b5f66;
+}
+.explain-finger-badge b {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--cs-accent);
+  color: #fff;
+  font-size: 12px;
+}
+.explain-finger-badge.muted { padding: 4px 10px; color: #8a8d93; }
+.explain-duration { margin-left: auto; font-size: 12px; color: #9a9384; }
+
+.explain-section {
+  border-left: 3px solid var(--cs-border);
+  padding: 2px 0 2px 12px;
+  margin: 12px 0;
+}
+.explain-section h4 {
+  margin: 0 0 5px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.explain-section p,
+.explain-section li {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: #5b5f66;
+}
+.explain-section ul { margin: 0; padding-left: 16px; }
+.explain-section li { margin-bottom: 4px; }
+.explain-position { margin-top: 6px !important; color: #8a8d93 !important; font-style: italic; }
+
+.explain-foot {
+  padding: 9px 18px;
+  border-top: 1px solid var(--cs-border);
+  background: #faf9f4;
+  font-size: 11px;
+  color: #a0a3a8;
+  text-align: center;
+}
+
+/* ---- Score (notation) canvas: warm paper, NOT the keyboard ---- */
+[data-testid="top-score-pane"] > div:first-child {
+  background: #f8f1e3 !important;
+  border-color: var(--cs-border) !important;
+}
+[data-testid="score-scroll-container"],
+[data-testid="osmd-canvas-surface"] {
+  background: #f8f1e3 !important;
+  border-color: #eadfcd !important;
+}
+[data-testid="score-scroll-container"] .sticky,
+[data-testid="top-score-pane"] [data-testid="score-viewer-header"] {
+  background: #f8f1e3 !important;
+}
+/* OSMD may set an inline background-color on its SVG; keep it warm too. */
+[data-testid="osmd-canvas-surface"] > svg {
+  background-color: #f8f1e3 !important;
+}
+/* Reading (focus) mode uses a white score pane in the base stylesheet. */
+.workspace[data-reading] [data-testid="top-score-pane"] > div:first-child,
+.workspace[data-reading] [data-testid="score-scroll-container"],
+.workspace[data-reading] [data-testid="osmd-canvas-surface"] {
+  background: #f8f1e3 !important;
+}
+
+/* ---- Explain-mode toggle: always visible, even on narrow phone widths ---- */
+.explain-toggle .explain-label {
+  display: inline !important;
+  font-size: 12px;
+  font-weight: 650;
+  letter-spacing: .02em;
+}
+.export-tools .explain-toggle {
+  background: #f4f1ff;
+  color: #4f46e5;
+  box-shadow: inset 0 0 0 1px #d9d3fb;
+}
+.export-tools .explain-toggle:hover { background: #eae5ff; }
+.export-tools .explain-toggle[aria-pressed="true"] {
+  background: #4f46e5 !important;
+  color: #fff !important;
+  box-shadow: inset 0 0 0 1px #4f46e5 !important;
+}
+
+/* ==========================================================================
+   Explain-mode side panel (symbol card, docked left)
+   ========================================================================== */
+.explain-popover.explain-drawer {
+  position: absolute;
+  left: 12px;
+  top: 10px;
+  bottom: 10px;
+  width: min(396px, calc(100% - 24px));
+  max-height: none;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid var(--cs-border);
+  background: #fffdf9;
+  box-shadow: var(--cs-shadow-lg);
+  z-index: 45;
+}
+.explain-drawer .explain-head {
+  flex: 0 0 auto;
+  padding: 14px 16px 10px;
+  background: linear-gradient(180deg, #fffefb, #fffaf0);
+}
+.explain-drawer .explain-pitch { font-size: 19px; line-height: 1.3; }
+.explain-pitch-en { font-size: 15px; font-weight: 500; color: #6b6f76; }
+.explain-subline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 6px;
+}
+.explain-pitch-text { font-size: 12px; font-weight: 650; color: #6b6f76; }
+.explain-drawer .explain-duration { margin-left: 0; }
+.explain-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 12px 16px 16px;
+}
+.explain-drawer .explain-foot {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 14px;
+  text-align: left;
+}
+.explain-foot-link {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid #d9d3fb;
+  background: #eef2ff;
+  color: #4f46e5;
+  border-radius: 8px;
+  padding: 3px 9px;
+  font-size: 11.5px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.explain-foot-link:hover { background: #e3e8ff; }
+
+/* ---- Symbol card (offline intro text) ---- */
+.symcard { display: flex; flex-direction: column; gap: 10px; }
+.symcard-title {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 750;
+  line-height: 1.3;
+  color: #2f3339;
+}
+.symcard-title-en { font-size: 15px; font-weight: 500; color: #6b6f76; }
+.symcard-near,
+.symcard-see {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.symcard-near-label { font-size: 12px; color: var(--cs-ink-soft); }
+.sym-chip {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid #ebe6da;
+  background: #f7f4ec;
+  color: #5b5f66;
+  border-radius: 999px;
+  padding: 3px 11px;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.5;
+  cursor: pointer;
+  transition: background .15s ease, border-color .15s ease, color .15s ease;
+}
+.sym-chip:hover { background: #f1ece0; border-color: #ded7c8; }
+.sym-chip.on {
+  background: #4f46e5;
+  border-color: #4f46e5;
+  color: #fff;
+}
+.symcard-context {
+  background: #fdf6e8;
+  border: 1px solid #f3e7cd;
+  border-radius: 12px;
+  padding: 10px 12px;
+}
+.symcard-context-title {
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 750;
+  color: #b07a2a;
+}
+.symcard-context p {
+  margin: 0 0 4px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #4a4f57;
+}
+.symcard-context p:last-child { margin-bottom: 0; }
+.symcard-body p {
+  margin: 0 0 10px;
+  font-size: 13.5px;
+  line-height: 1.8;
+  color: #42464d;
+}
+.symcard-body p:last-child { margin-bottom: 0; }
+.symcard-sub {
+  margin: 4px 0 8px;
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #8a8d93;
+}
+.symcard-examples { display: flex; flex-direction: column; gap: 8px; }
+.sym-example {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid #efe9db;
+  border-radius: 14px;
+  background: #fffdf8;
+  box-shadow: 0 1px 3px rgba(60, 50, 30, .04);
+  transition: border-color .15s ease, background .15s ease;
+}
+.sym-example.playing { border-color: #c7d2fe; background: #f7f7ff; }
+.sym-play {
+  flex: 0 0 auto;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border: none;
+  border-radius: 50%;
+  background: #4f46e5;
+  color: #fff;
+  cursor: pointer;
+  box-shadow: 0 2px 6px rgba(79, 70, 229, .32);
+}
+.sym-play:hover { background: #4338ca; }
+.sym-play:disabled { background: #c7c9d4; box-shadow: none; cursor: default; }
+.sym-example-main { min-width: 0; }
+.sym-example-label { font-size: 13px; font-weight: 700; color: #2f3339; }
+.sym-example-caption { margin-top: 2px; font-size: 12px; line-height: 1.6; color: #6b6f76; }
+.symcard-listen { margin: 8px 0 0; font-size: 12px; line-height: 1.6; color: #8a8d93; }
+.symcard-source { margin: 12px 0 0; font-size: 11px; color: #b0a998; }
+
+/* ---- Fingering reasoning layer inside the panel ---- */
+.explain-finger-block {
+  margin-top: 14px;
+  padding-top: 12px;
+  border-top: 1px dashed #e6e0d2;
+}
+.explain-finger-heading {
+  margin: 0 0 8px;
+  font-size: 13px;
+  font-weight: 750;
+  color: #3a3f47;
+}
+.explain-finger-block .explain-finger-row { margin-bottom: 6px; }
+.explain-finger-block .explain-section { margin: 10px 0; }
+.explain-finger-block .explain-section h4 { margin: 0 0 4px; font-size: 12.5px; }
+
+/* ---- Explain-mode hint bar (with 符号表 shortcut) ---- */
+.explain-hint {
+  position: absolute;
+  left: 50%;
+  bottom: 12px;
+  transform: translateX(-50%);
+  z-index: 35;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - 24px);
+  padding: 6px 8px 6px 14px;
+  border-radius: 12px;
+  background: #4f46e5;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 8px 20px rgba(79, 70, 229, .28);
+  pointer-events: auto;
+}
+.explain-hint-text { overflow: hidden; text-overflow: ellipsis; }
+.explain-table-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, .35);
+  border-radius: 9px;
+  background: rgba(255, 255, 255, .16);
+  color: #fff;
+  font-size: 12px;
+  font-weight: 650;
+  cursor: pointer;
+}
+.explain-table-btn:hover { background: rgba(255, 255, 255, .26); }
+
+/* ---- Header shortcut ---- */
+.export-tools .symtable-toggle .symtable-label { font-size: 12px; font-weight: 600; }
+@media (max-width: 1100px) {
+  .export-tools .symtable-toggle .symtable-label { display: none; }
+}
+
+/* ---- Symbol table + help dialog ---- */
+.symtable-dialog {
+  margin: auto;
+  width: min(860px, calc(100vw - 32px));
+  max-height: min(88vh, 780px);
+  padding: 0;
+  border: 1px solid var(--cs-border);
+  border-radius: 18px;
+  background: #fffdf9;
+  color: var(--cs-ink);
+  box-shadow: var(--cs-shadow-lg);
+  overflow: hidden;
+}
+.symtable-dialog[open] { display: flex; flex-direction: column; }
+.symtable-dialog::backdrop { background: rgba(40, 34, 24, .38); }
+.symtable-head {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px 10px;
+  background: linear-gradient(180deg, #fffefb, #fffaf0);
+}
+.symtable-eyebrow {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: .03em;
+  color: #a08a5a;
+}
+.symtable-head h2 { margin: 2px 0 0; font-size: 18px; font-weight: 750; color: #2f3339; }
+.symtable-tabs {
+  flex: 0 0 auto;
+  display: flex;
+  gap: 6px;
+  padding: 0 18px 10px;
+  border-bottom: 1px solid var(--cs-border);
+}
+.symtable-tabs button {
+  border: 1px solid transparent;
+  background: transparent;
+  color: #6b6f76;
+  font-size: 13px;
+  font-weight: 650;
+  padding: 5px 12px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.symtable-tabs button small { margin-left: 2px; font-size: 11px; opacity: .7; }
+.symtable-tabs button:hover { background: #f4f1ea; }
+.symtable-tabs button[aria-pressed="true"] {
+  background: #eef2ff;
+  border-color: #d9d3fb;
+  color: #4f46e5;
+}
+.symtable-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 14px 18px 18px;
+}
+.symtable-cat { margin: 14px 0 8px; font-size: 13px; font-weight: 750; color: #8a7a56; }
+.symtable-section:first-child .symtable-cat { margin-top: 0; }
+.symtable-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+.symtable-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  text-align: left;
+  padding: 10px 12px;
+  border: 1px solid #efe9db;
+  border-radius: 12px;
+  background: #fffdf8;
+  cursor: pointer;
+  transition: border-color .15s ease, box-shadow .15s ease;
+}
+.symtable-item:hover { border-color: #d9d3fb; box-shadow: 0 4px 12px rgba(79, 70, 229, .10); }
+.symtable-name { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; }
+.symtable-name b { font-size: 13.5px; font-weight: 700; color: #2f3339; }
+.symtable-name small { font-size: 11.5px; color: #9a9384; }
+.symtable-glyph { min-width: 18px; font-size: 15px; font-weight: 700; color: #4f46e5; }
+.symtable-sum { font-size: 12px; line-height: 1.55; color: #6b6f76; }
+.symtable-detail-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 10px;
+}
+.symtable-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border: 1px solid #e6e0d2;
+  border-radius: 9px;
+  background: #fffdf8;
+  color: #5b5f66;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.symtable-back:hover { background: #f4f1ea; }
+.symtable-detail-cat { font-size: 12px; font-weight: 600; color: #a08a5a; }
+.symtable-detail .symcard { max-width: 660px; }
+
+/* ---- Usage help tab ---- */
+.help-source { margin: 0 0 10px; font-size: 12px; color: #9a9384; }
+.help-body { display: flex; flex-direction: column; }
+.help-section {
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  border: 1px solid #efe9db;
+  border-radius: 12px;
+  background: #fffdf8;
+}
+.help-section h3 { margin: 0 0 6px; font-size: 13.5px; font-weight: 750; color: #2f3339; }
+.help-section p { margin: 0 0 6px; font-size: 12.5px; line-height: 1.7; color: #50555c; }
+.help-section p:last-child { margin-bottom: 0; }
+.help-foot-note { margin: 10px 0 0; font-size: 12px; line-height: 1.6; color: #8a8d93; }
+
+/* Android no longer has a Web start page: MainActivity is only opened for a
+   Kotlin-Home action or a score workspace. Hide the Web welcome chrome while a
+   settings / library / import-options dialog is hosted over the neutral
+   backdrop, and never flash it when a dialog closes. */
+.start-page.native-no-score {
+  min-height: 100dvh;
+  padding: 0;
+  background: #FAFAF7;
+}
+.start-page.native-no-score > .studio-header,
+.start-page.native-no-score > .welcome-main,
+.start-page.native-no-score > .backup-reminder,
+.start-page.native-no-score > .practice-overview {
+  display: none !important;
+}

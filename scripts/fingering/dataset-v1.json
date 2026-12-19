@@ -1,0 +1,37 @@
+{
+  "train": {
+    "scores": 386,
+    "hands": 730,
+    "notes": 196947,
+    "labels": 34911,
+    "labelsBySource": {
+      "mutopia": 6785,
+      "ranote": 12110,
+      "pdmx": 16016
+    },
+    "sha256": "f790adf6da12d1d202142cf4282093675215325d87a3b999f4f0e90a6c8ea5ae"
+  },
+  "dev": {
+    "scores": 60,
+    "hands": 114,
+    "notes": 34031,
+    "labels": 8697,
+    "labelsBySource": {
+      "mutopia": 734,
+      "ranote": 2494,
+      "pdmx": 5469
+    },
+    "sha256": "b65d452b0bd4bfc98144fa666548140935558d3f2463cfc85809b8944619f9a9"
+  },
+  "test": {
+    "scores": 54,
+    "hands": 106,
+    "notes": 30533,
+    "labels": 7994,
+    "labelsBySource": {
+      "ranote": 4474,
+      "pdmx": 3520
+    },
+    "sha256": "3bf781282a8ad49bed7a11c83e2bbffc2b718f3297aaa10bc3afd8a0975011be"
+  }
+}

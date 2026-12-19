@@ -1,0 +1,11 @@
+import { chromium } from "playwright-core";
+const EDGE = "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe";
+const browser = await chromium.launch({ executablePath: EDGE, headless: true, args: ["--ignore-certificate-errors"] });
+const page = await (await browser.newContext({ viewport: { width: 1400, height: 900 } })).newPage();
+await page.goto("https://127.0.0.1:4173/", { waitUntil: "networkidle" });
+await page.locator('input[type="file"]').first().setInputFiles({ name: "wrong.pdf", mimeType: "application/pdf", buffer: Buffer.from("just some random text") });
+await page.waitForTimeout(1800);
+console.log("alert:", await page.locator('[role="alert"]').allTextContents());
+console.log("status:", (await page.locator("body").innerText()).slice(0, 220).replace(/\n/g, " | "));
+console.log("score surface exists:", await page.locator('[data-testid="osmd-canvas-surface"]').count());
+await browser.close();
