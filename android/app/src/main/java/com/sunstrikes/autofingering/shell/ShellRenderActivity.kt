@@ -2,9 +2,13 @@ package com.sunstrikes.autofingering.shell
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
+import android.view.View
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowCompat
 import com.sunstrikes.autofingering.R
 import com.sunstrikes.autofingering.shell.adapter.*
@@ -19,15 +23,19 @@ import org.json.JSONObject
 
 /**
  * Kuikly native container for the non-core pages refactored out of the WebUI
- * (currently "OfflineLibrary"). It is NOT the launcher: the Capacitor studio
- * (MainActivity) stays the app home and opens this Activity on demand through
- * the NativeShell plugin, receiving the chosen action when it finishes.
+ * ("Home" and "OfflineLibrary"). MainActivity is still the Android launcher
+ * and owns the Capacitor studio; when no score is open the WebView asks the
+ * NativeShell plugin to show this Kotlin Home on top. Any chosen action is
+ * returned to the WebView and resolved there.
  */
 class ShellRenderActivity : AppCompatActivity(), KuiklyRenderViewBaseDelegatorDelegate {
 
     private val delegator = KuiklyRenderViewBaseDelegator(this)
     private val deletedIds = linkedSetOf<String>()
     private var resultDelivered = false
+    private var lastWidthDp = 0
+    private var lastHeightDp = 0
+    private var lastDensityDpi = 0
 
     private val pageName: String
         get() = intent.getStringExtra(KEY_PAGE_NAME)?.takeIf { it.isNotEmpty() } ?: "OfflineLibrary"
@@ -36,7 +44,11 @@ class ShellRenderActivity : AppCompatActivity(), KuiklyRenderViewBaseDelegatorDe
         super.onCreate(savedInstanceState)
         initAdapters()
         setContentView(R.layout.activity_shell_hr)
+        lastWidthDp = resources.configuration.screenWidthDp
+        lastHeightDp = resources.configuration.screenHeightDp
+        lastDensityDpi = resources.configuration.densityDpi
         setupSystemBars()
+        applySystemBarInsets()
         val data = pageData()
         android.util.Log.i("KuiklyShell", "onCreate page=$pageName keys=${data.keys} payloadLen=${(data["payload"] as? String)?.length}")
         delegator.onAttach(findViewById(R.id.shell_hr_container), "", pageName, data)
@@ -45,6 +57,24 @@ class ShellRenderActivity : AppCompatActivity(), KuiklyRenderViewBaseDelegatorDe
     override fun onDestroy() { super.onDestroy(); delegator.onDetach() }
     override fun onPause() { super.onPause(); delegator.onPause() }
     override fun onResume() { super.onResume(); delegator.onResume() }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        // The activity declares configChanges (so Home is not torn down by the
+        // platform), but Kuikly keeps the pageData viewport captured at page
+        // creation. Recreate the shell when the usable window/density changes
+        // so the modular Home re-measures for the new UI ratio instead of
+        // rendering the old landscape grid clipped in portrait.
+        val widthChanged = newConfig.screenWidthDp != lastWidthDp
+        val heightChanged = newConfig.screenHeightDp != lastHeightDp
+        val densityChanged = newConfig.densityDpi != lastDensityDpi
+        if (widthChanged || heightChanged || densityChanged) {
+            lastWidthDp = newConfig.screenWidthDp
+            lastHeightDp = newConfig.screenHeightDp
+            lastDensityDpi = newConfig.densityDpi
+            recreate()
+        }
+    }
 
     /**
      * Home is the app's landing page: system back should send the task to the
@@ -111,7 +141,11 @@ class ShellRenderActivity : AppCompatActivity(), KuiklyRenderViewBaseDelegatorDe
         val barColor = Color.parseColor(if (pageName == "Home") "#FFFDF9" else "#F6F8F7")
         window.statusBarColor = barColor
         window.navigationBarColor = barColor
-        WindowCompat.setDecorFitsSystemWindows(window, true)
+        // targetSdk 35 enforces edge-to-edge on Android 15; opt out of the
+        // platform's automatic decor padding and apply the real system-bar
+        // insets to the shell root below instead. Otherwise the Kotlin Home
+        // top bar is drawn underneath the status bar clock.
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = true
             isAppearanceLightNavigationBars = true
@@ -122,6 +156,26 @@ class ShellRenderActivity : AppCompatActivity(), KuiklyRenderViewBaseDelegatorDe
                 android.view.View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR
             window.decorView.systemUiVisibility = window.decorView.systemUiVisibility or flags
         }
+    }
+
+    private fun applySystemBarInsets() {
+        val root = findViewById<View>(R.id.shell_hr_root)
+        val baseLeft = root.paddingLeft
+        val baseTop = root.paddingTop
+        val baseRight = root.paddingRight
+        val baseBottom = root.paddingBottom
+        root.setBackgroundColor(Color.parseColor(if (pageName == "Home") "#FFFDF9" else "#F6F8F7"))
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+            view.setPadding(
+                baseLeft + bars.left,
+                baseTop + bars.top,
+                baseRight + bars.right,
+                baseBottom + bars.bottom,
+            )
+            insets
+        }
+        ViewCompat.requestApplyInsets(root)
     }
 
     companion object {

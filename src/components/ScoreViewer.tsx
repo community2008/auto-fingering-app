@@ -2045,7 +2045,7 @@ export function ScoreViewer({
     if (ehsActiveForLoop) {
       stepEhsFrameRef.current?.();
     }
-  }, [ehsActiveForLoop, ehsRuntime?.manualPeekActive]);
+  }, [ehsActiveForLoop, ehsRuntime?.manualPeekActive, ehsRuntime?.ghostOpacity]);
 
   const handleSurfaceClick = (event: ReactMouseEvent<HTMLDivElement>) => {
     if (abPickStep !== "idle" && onPickAbMeasure) {

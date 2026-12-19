@@ -142,8 +142,14 @@ export default function App({
   // studio has no score open; nativeHomeTick requests a (re)open after a WebUI
   // dialog or the native library flow finishes.
   const [nativeHomeTick, setNativeHomeTick] = useState(0);
+  const [nativeHomeBooted, setNativeHomeBooted] = useState(false);
   const [optionsPopoverOpen, setOptionsPopoverOpen] = useState(false);
   const nativeHomePendingRef = useRef(false);
+  // Set as soon as a native page hands off to an async score open. This closes
+  // the short gap before useScoreFileActions sets its loading status (notably
+  // when a locally saved score is read from storage) where the Home effect
+  // could otherwise reopen over the incoming workspace.
+  const nativeHomeSuppressedRef = useRef(false);
   const [libraryPreset, setLibraryPreset] = useState<LibraryPreset | null>(null);
   const [libraryNotice, setLibraryNotice] = useState<string | null>(null);
   const openLibrary = useCallback((preset?: LibraryPreset) => {
@@ -269,6 +275,13 @@ export default function App({
   const explainMode = useStudioStore((s) => s.explainMode);
   const setExplainMode = useStudioStore((s) => s.setExplainMode);
   const status = useStudioStore((s) => s.status);
+  // Parsing + fingering solving happen while scoreDoc is still null. If the
+  // native Home opens during this window it covers the solver progress and
+  // stays on top after the score has loaded (the old "residual Home" path).
+  const scoreLoadInProgress =
+    status === "正在解析 MusicXML..." ||
+    status === "正在计算指法..." ||
+    status === "乐谱已恢复，正在重新计算指法...";
   const errorMsg = useStudioStore((s) => s.errorMsg);
 
   const cc64CommandEnabled = useGuidedSessionStore((s) => s.cc64CommandEnabled);
@@ -695,7 +708,10 @@ export default function App({
   // Kuikly page (OfflineLibrary) opened from this core studio WebView — the
   // WebView stays the home page. We pass the shelf data in and continue the
   // flow when the native page closes with an action.
-  const bumpNativeHome = useCallback(() => setNativeHomeTick((t) => t + 1), []);
+  const bumpNativeHome = useCallback(() => {
+    nativeHomeSuppressedRef.current = false;
+    setNativeHomeTick((t) => t + 1);
+  }, []);
 
   // Used when "导入乐谱" is tapped on a native Kuikly page: a programmatic
   // <input type=file> click from a Capacitor callback has no user activation,
@@ -704,6 +720,7 @@ export default function App({
   const pickAndUpload = useCallback(async () => {
     const file = await pickNativeScoreFile();
     if (file) {
+      nativeHomeSuppressedRef.current = true;
       void fileActions.handleUpload(file);
     } else {
       bumpNativeHome();
@@ -748,6 +765,7 @@ export default function App({
           }
           break;
         case "open":
+          nativeHomeSuppressedRef.current = true;
           if (result.kind === "example") {
             const example = exampleScores.find((item) => item.title === result.title);
             if (example) void fileActions.handleExample(example);
@@ -791,6 +809,7 @@ export default function App({
     if (!nativePlatform || nativeHomePendingRef.current) return;
     if (useStudioStore.getState().scoreDoc) return;
     nativeHomePendingRef.current = true;
+    setNativeHomeBooted(true);
     try {
       const result = await openNativeShellPage("Home", {
         localScoreCount: fileActions.localLibrary.length,
@@ -860,6 +879,8 @@ export default function App({
   useEffect(() => {
     if (!nativePlatform) return;
     if (scoreDoc) return;
+    if (nativeHomeSuppressedRef.current) return;
+    if (scoreLoadInProgress) return;
     if (modelChoiceOpen || !hasPromptedModelChoice()) return;
     if (restorePromptOpen || restoreInfo) return;
     if (libraryOpen || settingsOpen || backupOpen || studyOpen || symbolTableOpen) return;
@@ -877,6 +898,7 @@ export default function App({
   }, [
     nativePlatform,
     scoreDoc,
+    scoreLoadInProgress,
     modelChoiceOpen,
     restorePromptOpen,
     restoreInfo,
@@ -890,6 +912,14 @@ export default function App({
     nativeHomeTick,
     openNativeHome,
   ]);
+
+  useEffect(() => {
+    if (scoreDoc) nativeHomeSuppressedRef.current = false;
+  }, [scoreDoc]);
+
+  useEffect(() => {
+    if (!scoreDoc && errorMsg) nativeHomeSuppressedRef.current = false;
+  }, [scoreDoc, errorMsg]);
 
   const guided = useGuidedSessionController({
     onResumeEvent: resume.onGuidedEvent,
@@ -1154,6 +1184,18 @@ export default function App({
 
   return (
     <div className={scoreDoc ? "workspace" : "start-page"} data-reading={readingOnly || undefined}>
+      {nativePlatform && !scoreDoc && !nativeHomeBooted && !modelChoiceOpen && !restorePromptOpen && !restoreInfo && (
+        <div
+          data-testid="native-start-cover"
+          aria-hidden="true"
+          className="fixed inset-0 z-[80] flex items-center justify-center bg-[#FAFAF7]"
+        >
+          <div className="flex flex-col items-center gap-2">
+            <div className="text-[22px] font-semibold tracking-[0.08em] text-[#143E3C]">钢琴自动指法</div>
+            <div className="text-xs text-[#7A8985]">正在准备主页…</div>
+          </div>
+        </div>
+      )}
       <input
         type="file"
         ref={fileInput}
@@ -1556,7 +1598,11 @@ export default function App({
       {/* Middle Pane: Dedicated Transport & Practice Bar */}
       {scoreDoc && (guided.studioMode === "free" || guided.sessionPhase === "launch") && transport}
 
-      {/* Bottom Pane: Full-Width 88-Key Physical Piano & Dual-Hand Posture Simulation */}
+      {/* Bottom Pane: Full-Width 88-Key Physical Piano & Dual-Hand Posture Simulation.
+          Only the workspace owns the piano. On the start page it used to stay
+          mounted underneath native Home, so closing Home (settings/online/...)
+          or entering during load could reveal the leftover keyboard. */}
+      {scoreDoc && (
       <div data-testid="bottom-piano-pane" className="piano-pane shrink-0">
         {readingOnly ? practiceGuide : guided.studioMode === "guided" &&
         guided.sessionPhase !== "micro-rest" &&
@@ -1654,6 +1700,7 @@ export default function App({
           />
         )}
       </div>
+      )}
 
       {persistence.backupReminder && (
         <aside data-testid="practice-backup-reminder" className="backup-reminder">

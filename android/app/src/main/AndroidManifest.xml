@@ -10,8 +10,10 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
-        <!-- Core studio (Capacitor WebView): the app home. Native score practice,
-             score rendering, ONNX model access and online library all live here. -->
+        <!-- Launcher + core studio (Capacitor WebView). The visible landing
+             page is the Kuikly Home opened on top of this activity while no
+             score is loaded; score practice, rendering, ONNX and online
+             library live in this WebView. -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
             android:name=".MainActivity"

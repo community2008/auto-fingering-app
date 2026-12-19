@@ -13,6 +13,13 @@ Android 安装包采用 Capacitor WebView 作为界面层，但凡是能在 WebV
 | 登录令牌与偏好存储 | Capacitor Preferences 插件 | `src/library/libraryClient.ts` | 原生登录令牌的持久化备份 |
 | 返回键、状态栏、OAuth 回调深链 | Capacitor App / Browser / StatusBar 插件 | `src/hooks/useAndroidBack.ts`、`src/library/nativeAuth.ts` | 系统级交互 |
 
+## 启动流程与 Kuikly Home
+
+1. `MainActivity`（Capacitor WebView）是 Android `LAUNCHER`，负责加载 React 核心工作台与原生插件；播放、乐谱渲染、求解器、ONNX 和在线曲谱库仍在这个 WebView 里。
+2. 没有打开乐谱、也没有弹窗/加载任务时，React 调用 `NativeShell.openPage("Home")`，`ShellRenderActivity` 打开 `@Page("Home")` 的 Kuikly 原生页。用户看到的主页是 Kotlin/Kuikly 页面，但它是叠在 Capacitor 上的单页容器，并不是另一个 Android 启动 Activity。
+3. 主页按钮通过 `finishWithResult` 返回 `browse / options / online / offline / study / backup / settings`；离线曲谱库、在线曲谱库等原生或 Web 页面完成选择后，`NativeShell.openPage("OfflineLibrary")` 返回 `open(kind,id/title)`，WebView 才真正开始解析乐谱。加载中的状态和 `nativeHomeSuppressedRef` 会阻止 Home 在求解/读本地库期间重新盖住正在进入的工作台。
+4. `HomePager` 根节点不是 `Scroller`。`HomeLayout` 随视口宽高/比例选择横向仪表盘（导入 + 在线 / 离线 + 练习工具）或纵向四段栈；模块高度用 `flex` 权重约束在视口内，字号与间距用短边缩放。`ShellRenderActivity` 在旋转/尺寸/密度改变时重建页面，以新视口重新计算模块位置；WebView 只在 `scoreDoc` 存在时才挂载 88 键钢琴，主页下不会残留键盘。
+
 ## 音频后端总线与线程
 
 `NativePianoAudio` 的结构：

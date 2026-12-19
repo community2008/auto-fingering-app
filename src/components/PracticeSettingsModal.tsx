@@ -798,6 +798,9 @@ export function PracticeSettingsModal({
                     );
                   })}
                 </div>
+                <div className="text-[11px] text-slate-500">
+                  该浓度仅在 EHS 已开启、L1+ 定速演奏进行中生效：6% 保留微透已过/已弹音符，0% 完全消散。
+                </div>
               </div>
 
               <div className="space-y-1">
