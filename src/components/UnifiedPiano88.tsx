@@ -1,6 +1,6 @@
 import { usePianoKeys } from "../hooks/usePianoKeys";
 import type { TypingRange } from "../hooks/useStudioKeyboardShortcuts";
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PlaybackFrame } from "../audio/playbackEngine";
 import {
   DEFAULT_HAND_SPAN_PROFILE,
@@ -60,6 +60,8 @@ export interface UnifiedPiano88Props {
   practiceStep?: PracticeStep;
   typingRange?: TypingRange;
   waitingSound?: boolean;
+  waitingModeEnabled?: boolean;
+  guidedModeActive?: boolean;
   onToggleWaitingSound?: () => void;
   showOverhead?: boolean;
   showFullPalm?: boolean;
@@ -299,6 +301,8 @@ export function UnifiedPiano88({
   practiceStep,
   typingRange,
   waitingSound,
+  waitingModeEnabled = false,
+  guidedModeActive = false,
   onToggleWaitingSound,
   showOverhead = true,
   showFullPalm = true,
@@ -323,6 +327,32 @@ export function UnifiedPiano88({
   const dimLh = practiceMode === "rh-only";
   const nativeApp = isNativeApp();
   const keys = usePianoKeys({ onVirtualNoteOn, onVirtualNoteOff, onAuditionMidi });
+  // 播放结束后 playbackFrame 会变成 null；若仍按 selectedSliceId 画静态预览，
+  // 最后一组左右手高亮会一直留在键盘上。停止/播完时清掉这层预览，直到用户
+  // 主动选择新的切片或再次开始播放。
+  const [suppressIdleHighlights, setSuppressIdleHighlights] = useState(false);
+  const hadPlaybackFrameRef = useRef(false);
+  const lastSelectedSliceRef = useRef(selectedSliceId);
+  useEffect(() => {
+    if (playbackFrame) {
+      hadPlaybackFrameRef.current = true;
+      if (suppressIdleHighlights) setSuppressIdleHighlights(false);
+    } else if (hadPlaybackFrameRef.current) {
+      hadPlaybackFrameRef.current = false;
+      setSuppressIdleHighlights(true);
+    }
+  }, [playbackFrame, suppressIdleHighlights]);
+  useEffect(() => {
+    if (lastSelectedSliceRef.current !== selectedSliceId) {
+      lastSelectedSliceRef.current = selectedSliceId;
+      if (suppressIdleHighlights) setSuppressIdleHighlights(false);
+    }
+  }, [selectedSliceId, suppressIdleHighlights]);
+  useEffect(() => {
+    if ((waitingModeEnabled || guidedModeActive) && suppressIdleHighlights) {
+      setSuppressIdleHighlights(false);
+    }
+  }, [waitingModeEnabled, guidedModeActive, suppressIdleHighlights]);
 
   const postureIndex = useMemo(() => {
     if (!scoreDoc || !solveResult || scoreDoc.onsetSlices.length === 0) return null;
@@ -361,12 +391,21 @@ export function UnifiedPiano88({
     [postureIndex, scaffoldingHideTargets]
   );
   const { displayFrame, physical } = useMemo(() => {
+    const hideIdleTargets =
+      suppressIdleHighlights && !playbackFrame && !waitingModeEnabled && !guidedModeActive;
     if (practiceStep && postureIndex) {
-      if (practiceStep.isGrace) return { displayFrame: graceNoteFrame(postureIndex, practiceStep), physical: null };
+      if (practiceStep.isGrace) {
+        const frame = graceNoteFrame(postureIndex, practiceStep);
+        return {
+          displayFrame: hideIdleTargets ? { ...frame, activeKeyHighlights: new Map() } : frame,
+          physical: null,
+        };
+      }
       const duration = Math.min(practiceStep.expectedDurationSec, ...practiceStep.expectedNotes.map(n => n.durationSec));
       const still = motion?.practiceFrame(practiceStep.onsetSec, duration);
+      const frame = computeDualHandPostureFrameAtTime(postureIndex, still?.time ?? practiceStep.onsetSec);
       return {
-        displayFrame: computeDualHandPostureFrameAtTime(postureIndex, still?.time ?? practiceStep.onsetSec),
+        displayFrame: hideIdleTargets ? { ...frame, activeKeyHighlights: new Map() } : frame,
         physical: still,
       };
     }
@@ -374,10 +413,23 @@ export function UnifiedPiano88({
       postureIndex?.scoreDoc.onsetSlices[postureIndex.sliceIndexById.get(selectedSliceId ?? "") ?? 0];
     const time = playbackFrame?.scoreSec ??
       (slice ? slice.onsetSec + Math.min(0.04, ...slice.notes.map((n) => n.durationSec / 2)) : 0);
-    const displayFrame = computeDualHandPostureFrameAtTime(postureIndex, time, handSpanProfile.preset);
+    const computedFrame = computeDualHandPostureFrameAtTime(postureIndex, time, handSpanProfile.preset);
+    const displayFrame = hideIdleTargets
+      ? { ...computedFrame, activeKeyHighlights: new Map() }
+      : computedFrame;
     const world = motion?.at(time);
     return { displayFrame, physical: motion && world ? { world, check: motion.check(time, world) } : null };
-  }, [practiceStep, playbackFrame?.scoreSec, postureIndex, selectedSliceId, handSpanProfile.preset, motion]);
+  }, [
+    practiceStep,
+    playbackFrame,
+    postureIndex,
+    selectedSliceId,
+    handSpanProfile.preset,
+    motion,
+    suppressIdleHighlights,
+    waitingModeEnabled,
+    guidedModeActive,
+  ]);
   const check = physical?.check;
   const badges = contactBadges(displayFrame, physical?.world, check?.invalidHands);
   const dim = { LH: dimLh, RH: dimRh };

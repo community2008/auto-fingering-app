@@ -1598,6 +1598,8 @@ export default function App({
             practiceGuide={practiceGuide}
             practiceStep={activePracticeStep}
             waitingSound={playback.midiLocalSound}
+            waitingModeEnabled={waiting.waitingModeEnabled}
+            guidedModeActive={guided.studioMode === "guided"}
             onToggleWaitingSound={showStepGuide && waiting.waitingModeEnabled
               ? () => playback.setMidiLocalSound(enabled => !enabled) : undefined}
             showOverhead={showPianoOverhead}

@@ -59,12 +59,16 @@ public class PianoAudioPlugin extends Plugin {
             call.resolve();
             return;
         }
+        Double atTimeSec = call.getDouble("atTimeSec");
         Double delayMs = call.getDouble("delayMs");
         Double durationMs = call.getDouble("durationMs");
         Integer velocity = call.getInt("velocity");
+        double targetTimeSec = atTimeSec != null
+                ? atTimeSec
+                : audio().getPlaybackTimeSec() + (delayMs == null ? 0.0 : delayMs / 1000.0);
         audio().playNote(
                 midi,
-                delayMs == null ? 0.0 : delayMs,
+                targetTimeSec,
                 durationMs == null ? 300.0 : durationMs,
                 velocity == null ? 88 : velocity);
         call.resolve();
@@ -78,11 +82,15 @@ public class PianoAudioPlugin extends Plugin {
 
     @PluginMethod
     public void scheduleClick(PluginCall call) {
+        Double atTimeSec = call.getDouble("atTimeSec");
         Double delayMs = call.getDouble("delayMs");
         Boolean accent = call.getBoolean("accent");
         Double volume = call.getDouble("volume");
+        double targetTimeSec = atTimeSec != null
+                ? atTimeSec
+                : audio().getPlaybackTimeSec() + (delayMs == null ? 0.0 : delayMs / 1000.0);
         audio().scheduleClick(
-                delayMs == null ? 0.0 : delayMs,
+                targetTimeSec,
                 accent != null && accent,
                 volume == null ? 0.7f : volume.floatValue());
         call.resolve();
@@ -98,6 +106,16 @@ public class PianoAudioPlugin extends Plugin {
     public void stopClicks(PluginCall call) {
         audio().stopAllClicks();
         call.resolve();
+    }
+
+    /** 同一个 AudioTrack 播放头时钟；JS 播放引擎用它同步乐谱进度、键盘高亮与事件调度。 */
+    @PluginMethod
+    public void getPlaybackTime(PluginCall call) {
+        NativePianoAudio engine = audio();
+        JSObject res = new JSObject();
+        res.put("timeSec", engine.getPlaybackTimeSec());
+        res.put("sampleRate", engine.getSampleRate());
+        call.resolve(res);
     }
 
     @PluginMethod

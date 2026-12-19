@@ -43,7 +43,9 @@ public final class NativePianoAudio {
     private static final float LIMITER_RELEASE_SEC = 0.12f; // 120 ms
     private static final float DC_BLOCK_R = 0.9985f;
     private static final long CANCEL_FRAMES = 384; // 8 ms smooth stop
-    private static final long LATE_DROP_NANOS = 250_000_000L;
+    /** 已经落后混音写入头超过 250 ms 的事件直接丢弃，避免补发成一串迟到音。 */
+    private static final long LATE_DROP_FRAMES = SAMPLE_RATE / 4;
+    private static final double MAX_SCHEDULE_SEC = 24.0 * 60.0 * 60.0;
 
     private static final int MAX_VOICES = 48;
     private static final int MAX_EVENTS = 1024;
@@ -83,7 +85,8 @@ public final class NativePianoAudio {
     // 原始类型事件队列：只在 eventLock 下由 JS 桥线程写入，由音频线程按 256 帧窗口消费。
     // 使用固定数组避免每个音符/节拍器事件在音频线程中产生对象与 GC 压力。
     private final Object eventLock = new Object();
-    private final long[] eventDue = new long[MAX_EVENTS];
+    /** 以混音写入帧编号为单位的绝对触发时刻，对齐到同一个 48 kHz 时钟。 */
+    private final long[] eventDueFrame = new long[MAX_EVENTS];
     private final int[] eventKind = new int[MAX_EVENTS];
     private final int[] eventMidi = new int[MAX_EVENTS];
     private final int[] eventVelocity = new int[MAX_EVENTS];
@@ -183,12 +186,11 @@ public final class NativePianoAudio {
             createAudioTrack();
             Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO);
             ready = true;
-            long startNanos = System.nanoTime();
             loadFuture.complete(null);
             Log.i(TAG, "native audio ready (AudioTrack PCM mixer): " + samples.size()
                     + " anchors, " + FRAMES_PER_BUFFER + " frames/buffer, "
                     + MAX_VOICES + " voice pool");
-            runMixer(startNanos);
+            runMixer();
         } catch (Throwable t) {
             error = t.getClass().getSimpleName() + ": " + t.getMessage();
             loadFuture.completeExceptionally(t);
@@ -377,34 +379,51 @@ public final class NativePianoAudio {
         return (accentClick != null ? 1 : 0) + (normalClick != null ? 1 : 0);
     }
 
-    /** 调度一个钢琴音；delayMs 相对于调用时刻，midi 为 21..108，velocity 1..127。 */
-    public void playNote(int midi, double delayMs, double durationMs, int velocity) {
-        if (!ready) return;
-        long delayNanos = (long) (Math.max(0.0, Math.min(30_000.0, delayMs)) * 1_000_000.0);
+    public int getSampleRate() {
+        return SAMPLE_RATE;
+    }
+
+    /**
+     * 当前已经播放到 AudioTrack 播放头的音频时钟（秒）。混音线程会提前写入
+     * 约 80 ms 数据，因此必须用播放头而不是 System.nanoTime() 来做可视时钟。
+     */
+    public double getPlaybackTimeSec() {
+        AudioTrack current = track;
+        if (current == null) return 0.0;
+        return (current.getPlaybackHeadPosition() & 0xffffffffL) / (double) SAMPLE_RATE;
+    }
+
+    /**
+     * 调度一个钢琴音；atTimeSec 是与 getPlaybackTimeSec() 同一 48 kHz 播放头
+     * 时钟上的绝对时间，midi 为 21..108，velocity 1..127。
+     */
+    public void playNote(int midi, double atTimeSec, double durationMs, int velocity) {
+        if (!ready || !Double.isFinite(atTimeSec)) return;
+        long dueFrame = Math.round(Math.max(0.0, Math.min(MAX_SCHEDULE_SEC, atTimeSec)) * SAMPLE_RATE);
         synchronized (eventLock) {
             addEventLocked(
-                    System.nanoTime() + delayNanos,
+                    dueFrame,
                     KIND_NOTE, midi, velocity, Math.max(0.05, durationMs / 1000.0),
                     false, 0f, noteEpoch.get());
         }
     }
 
-    /** 调度一次节拍器提示音；delayMs 相对于调用时刻。 */
-    public void scheduleClick(double delayMs, boolean accent, float volume) {
-        if (!ready) return;
-        long delayNanos = (long) (Math.max(0.0, Math.min(30_000.0, delayMs)) * 1_000_000.0);
+    /** 调度一次节拍器提示音；atTimeSec 是同一个 48 kHz 播放头时钟的绝对时间。 */
+    public void scheduleClick(double atTimeSec, boolean accent, float volume) {
+        if (!ready || !Double.isFinite(atTimeSec)) return;
+        long dueFrame = Math.round(Math.max(0.0, Math.min(MAX_SCHEDULE_SEC, atTimeSec)) * SAMPLE_RATE);
         synchronized (eventLock) {
             addEventLocked(
-                    System.nanoTime() + delayNanos,
+                    dueFrame,
                     KIND_CLICK, 0, 0, 0.0, accent, volume, clickEpoch.get());
         }
     }
 
-    private void addEventLocked(long dueNanos, int kind, int midi, int velocity,
+    private void addEventLocked(long dueFrame, int kind, int midi, int velocity,
                                 double durationSec, boolean accent, float volume, long epoch) {
         if (eventCount >= MAX_EVENTS) return;
         int i = eventCount++;
-        eventDue[i] = dueNanos;
+        eventDueFrame[i] = dueFrame;
         eventKind[i] = kind;
         eventMidi[i] = midi;
         eventVelocity[i] = velocity;
@@ -415,7 +434,7 @@ public final class NativePianoAudio {
     }
 
     private void copyEventLocked(int from, int to) {
-        eventDue[to] = eventDue[from];
+        eventDueFrame[to] = eventDueFrame[from];
         eventKind[to] = eventKind[from];
         eventMidi[to] = eventMidi[from];
         eventVelocity[to] = eventVelocity[from];
@@ -489,7 +508,7 @@ public final class NativePianoAudio {
         return true;
     }
 
-    private void runMixer(long startNanos) {
+    private void runMixer() {
         final float[] mix = new float[FRAMES_PER_BUFFER];
         final short[] out = new short[FRAMES_PER_BUFFER];
         final Voice[] voices = new Voice[MAX_VOICES];
@@ -509,19 +528,18 @@ public final class NativePianoAudio {
         boolean loggedFirstClick = false;
 
         while (true) {
-            long bufferStartNanos = startNanos + (frame * 1_000_000_000L) / SAMPLE_RATE;
-            long bufferEndNanos = startNanos
-                    + ((frame + FRAMES_PER_BUFFER) * 1_000_000_000L) / SAMPLE_RATE;
+            long bufferStartFrame = frame;
+            long bufferEndFrame = frame + FRAMES_PER_BUFFER;
 
             synchronized (eventLock) {
                 int i = 0;
                 while (i < eventCount) {
-                    if (eventDue[i] > bufferEndNanos) {
+                    if (eventDueFrame[i] > bufferEndFrame) {
                         i++;
                         continue;
                     }
                     // 取出并交换删除（事件数量很少，扫描/交换均为原始数组操作，无对象分配）。
-                    final long dueNanos = eventDue[i];
+                    final long dueFrame = eventDueFrame[i];
                     final int kind = eventKind[i];
                     final int midi = eventMidi[i];
                     final int velocity = eventVelocity[i];
@@ -532,23 +550,23 @@ public final class NativePianoAudio {
                     eventCount--;
                     if (i != eventCount) copyEventLocked(eventCount, i);
 
-                    if (dueNanos < bufferStartNanos - LATE_DROP_NANOS) continue;
+                    if (dueFrame < bufferStartFrame - LATE_DROP_FRAMES) continue;
                     long currentEpoch = kind == KIND_NOTE ? noteEpoch.get() : clickEpoch.get();
                     if (epoch != currentEpoch) continue;
-                    long offset = dueNanos <= bufferStartNanos
+                    long offset = dueFrame <= bufferStartFrame
                             ? 0
-                            : ((dueNanos - bufferStartNanos) * SAMPLE_RATE) / 1_000_000_000L;
+                            : dueFrame - bufferStartFrame;
                     if (offset >= FRAMES_PER_BUFFER) offset = FRAMES_PER_BUFFER - 1;
                     if (activeVoices >= MAX_VOICES) continue;
                     Voice voice = voices[activeVoices];
                     if (activateVoice(voice, kind, midi, velocity, durationSec, accent, volume,
-                            frame + offset, epoch)) {
+                        frame + offset, epoch)) {
                         activeVoices++;
                         if (kind == KIND_NOTE && !loggedFirstNote) {
                             loggedFirstNote = true;
                             Log.i(TAG, "first PCM-mixed piano note started midi=" + midi
-                                    + " dueInMs=" + Math.max(0,
-                                    (dueNanos - System.nanoTime()) / 1_000_000L));
+                                    + " dueInMs=" + Math.max(0, Math.round(
+                                    (dueFrame / (double) SAMPLE_RATE - getPlaybackTimeSec()) * 1000.0)));
                         } else if (kind == KIND_CLICK && !loggedFirstClick) {
                             loggedFirstClick = true;
                             Log.i(TAG, "first PCM-mixed metronome click started accent=" + accent);

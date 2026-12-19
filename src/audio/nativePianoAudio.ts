@@ -20,14 +20,15 @@ interface NativePianoAudioPrepareResult {
 
 interface NativePianoAudioBridge {
   prepare(): Promise<NativePianoAudioPrepareResult>;
+  getPlaybackTime(): Promise<{ timeSec: number; sampleRate?: number }>;
   playNote(options: {
     midi: number;
-    delayMs: number;
+    atTimeSec: number;
     durationMs: number;
     velocity: number;
   }): Promise<void>;
   stopAll(): Promise<void>;
-  scheduleClick(options: { delayMs: number; accent: boolean; volume: number }): Promise<void>;
+  scheduleClick(options: { atTimeSec: number; accent: boolean; volume: number }): Promise<void>;
   cancelPendingClicks(): Promise<void>;
   stopClicks(): Promise<void>;
 }
@@ -52,13 +53,23 @@ export function isNativePianoAudioAvailable(): boolean {
 }
 
 /**
- * 原生后端不创建 AudioContext：用一个单调的性能时钟替代 Web Audio 的
- * `AudioContext.currentTime`，播放引擎、试听和等待模式都以同一时钟调度。
+ * 原生后端不创建 AudioContext：用 AudioTrack 播放头时钟替代 Web Audio 的
+ * `AudioContext.currentTime`。混音线程会提前写入约 80 ms 数据，所以不能直接
+ * 用 performance.now() 当可视时钟，否则快照与真正听到的声音会错位。
  */
-function createNativeClock(): AudioContext {
-  const epochMs = performance.now();
-  const nowSec = () => Math.max(0, (performance.now() - epochMs) / 1000);
+type NativeAudioClock = AudioContext & { setBase(timeSec: number): void };
+
+function createNativeClock(): NativeAudioClock {
+  let basePerfMs = performance.now();
+  let baseTimeSec = 0;
+  const nowSec = () => Math.max(0, baseTimeSec + (performance.now() - basePerfMs) / 1000);
   const clock = {
+    /** 对齐到原生 AudioTrack 播放头；返回后由 performance.now() 向后外推。 */
+    setBase(timeSec: number) {
+      if (!Number.isFinite(timeSec)) return;
+      baseTimeSec = Math.max(0, timeSec);
+      basePerfMs = performance.now();
+    },
     get currentTime() {
       return nowSec();
     },
@@ -81,7 +92,7 @@ function createNativeClock(): AudioContext {
       return Promise.resolve();
     },
   };
-  return clock as unknown as AudioContext;
+  return clock as unknown as NativeAudioClock;
 }
 
 function clampMetronomeVolume(value: number): number {
@@ -122,11 +133,17 @@ export function createNativePianoAudioEngine(deps?: PianoAudioDeps): PianoAudioE
     setStatus("loading");
     preparePromise = bridge
       .prepare()
-      .then((result) => {
+      .then(async (result) => {
         if (!result?.ready) {
           throw new Error(result?.error || "原生音频采样尚未就绪");
         }
         if (disposed) throw new Error("音频引擎已销毁");
+        const playbackTime = await bridge.getPlaybackTime();
+        const timeSec = Number(playbackTime?.timeSec);
+        if (!Number.isFinite(timeSec) || timeSec < 0) {
+          throw new Error("原生音频播放时钟不可用");
+        }
+        clock.setBase(timeSec);
         setStatus("samples");
         return "samples" as const;
       })
@@ -146,9 +163,9 @@ export function createNativePianoAudioEngine(deps?: PianoAudioDeps): PianoAudioE
         volume = clampMetronomeVolume(nextVolume);
       },
       triggerClick({ time, isAccent }) {
-        const delayMs = Math.max(0, time - clock.currentTime) * 1000;
+        const atTimeSec = Math.max(clock.currentTime, Number.isFinite(time) ? time : clock.currentTime);
         fireAndForget(
-          bridge.scheduleClick({ delayMs, accent: isAccent, volume }),
+          bridge.scheduleClick({ atTimeSec, accent: isAccent, volume }),
         );
       },
       cancelPending() {
@@ -182,14 +199,14 @@ export function createNativePianoAudioEngine(deps?: PianoAudioDeps): PianoAudioE
     triggerNote(params: TriggerNoteParams) {
       if (disposed || status !== "samples") return;
       const now = clock.currentTime;
-      const rawDelay = Number.isFinite(params.time) ? params.time - now : 0;
+      const targetTime = Number.isFinite(params.time) ? params.time : now;
+      const rawDelay = targetTime - now;
       // 与 Web 后端保持一致：已明显过期的音不再补发；轻微过去的边界音按时发出。
       if (rawDelay < -0.25) return;
-      const delayMs = Math.max(0, rawDelay) * 1000;
       const durationMs = Math.max(0.05, params.duration) * 1000;
       const velocity = Math.min(127, Math.max(1, Math.round(params.velocity ?? 88)));
       fireAndForget(
-        bridge.playNote({ midi: params.midi, delayMs, durationMs, velocity }),
+        bridge.playNote({ midi: params.midi, atTimeSec: Math.max(0, targetTime), durationMs, velocity }),
       );
     },
     stopAll() {

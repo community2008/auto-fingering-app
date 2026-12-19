@@ -54,6 +54,8 @@ import { readAppSettings, writeAppSettings } from "../settings/appSettings";
  *  re-rendering the whole studio at the display's full refresh rate.
  *  Audio scheduling and cursor/slice sync stay on the engine's own rAF loop. */
 const FRAME_EMIT_STEP_SCORE_SEC = 1 / 40;
+/** Also throttle by real time so slow practice speeds do not make highlights lag by up to 100 ms. */
+const FRAME_EMIT_INTERVAL_MS = 1000 / 40;
 
 const PIANO_TIMBRE_STORAGE_KEY = "auto-fingering:piano-timbre";
 
@@ -171,6 +173,7 @@ export function usePlaybackAndMidi({
   // source of playback jank on Android WebView. Keep the imperative ref exact,
   // but only commit React state when the score position advances meaningfully.
   const emittedFrameRef = useRef<PlaybackFrame | null>(null);
+  const lastFrameEmitPerfRef = useRef(0);
   const [abPickStep, setAbPickStep] = useState<AbPickStep>("idle");
   const [abPickStartMeasure, setAbPickStartMeasure] = useState<number | null>(null);
 
@@ -262,14 +265,17 @@ export function usePlaybackAndMidi({
         // see the exact latest position; this ref update costs nothing.
         playbackFrameRef.current = frame;
         const last = emittedFrameRef.current;
+        const nowPerf = performance.now();
         const force =
           frame === null ||
           !last ||
           frame.state !== last.state ||
           frame.scoreSec < last.scoreSec || // seek or AB-loop restart
-          Math.abs(frame.scoreSec - last.scoreSec) >= FRAME_EMIT_STEP_SCORE_SEC;
+          Math.abs(frame.scoreSec - last.scoreSec) >= FRAME_EMIT_STEP_SCORE_SEC ||
+          nowPerf - lastFrameEmitPerfRef.current >= FRAME_EMIT_INTERVAL_MS;
         if (!force) return;
         emittedFrameRef.current = frame;
+        lastFrameEmitPerfRef.current = nowPerf;
         setPlaybackFrame(frame);
       },
       onMetronomeBeat: (beat) => {
