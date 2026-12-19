@@ -14,6 +14,7 @@ import {
   type MetronomeBeatEvent,
   type ScheduledMetronomeBeat,
 } from "./metronome";
+import { buildTickToSecMapper } from "../musicxml/parser";
 import type { PianoAudioEngine } from "./pianoAudio";
 
 export const MIN_SPEED_MULTIPLIER = 0.25;
@@ -244,6 +245,12 @@ export function buildPlaybackSchedule(
   startFromSliceId?: string | null
 ): PlaybackSchedule {
   const tieChainEndSecByRootUid = computeTieChainEndByRoot(scoreDoc.noteEvents, "sec");
+  const tickToSec = buildTickToSecMapper(scoreDoc.tempoPoints, scoreDoc.ticksPerQuarter);
+  const pedalWindows = (scoreDoc.pedalIntervals ?? [])
+    .map((p) => ({ start: tickToSec(p.startTick), end: tickToSec(p.endTick) }))
+    .filter((p) => p.end > p.start + 1e-8)
+    .sort((a, b) => a.start - b.start);
+  const rawEndByNoteUid = new Map<string, number>();
 
   const slices = scoreDoc.onsetSlices;
   const startSliceIdx = startFromSliceId
@@ -282,7 +289,7 @@ export function buildPlaybackSchedule(
         ? ev.onsetSec + GRACE_NOTE_PLAYBACK_SEC
         : tieChainEndSecByRootUid.get(ev.noteUid) ?? ev.onsetSec + ev.durationSec;
       const durationSec = Math.max(0.06, rawEnd - ev.onsetSec);
-      totalDurationSec = Math.max(totalDurationSec, ev.onsetSec + durationSec);
+      rawEndByNoteUid.set(ev.noteUid, rawEnd);
 
       notes.push({
         noteUid: ev.noteUid,
@@ -298,12 +305,36 @@ export function buildPlaybackSchedule(
     }
   });
 
+  notes.sort((a, b) => a.onsetSec - b.onsetSec || a.midi - b.midi);
+
+  // The hand-posture layer interprets the sounding window as the written note
+  // plus any sustain pedal, capped by the next strike of the same key. The
+  // audio schedule previously ignored pedalIntervals and cut notes off at the
+  // written duration, so fast pedalled passages sounded choppy and stopped
+  // before the hand/finger state did. Apply the same sounding window here.
+  const nextStrikeSecByMidi = new Map<number, number>();
+  for (let i = notes.length - 1; i >= 0; i--) {
+    const note = notes[i];
+    const rawEnd = rawEndByNoteUid.get(note.noteUid) ?? note.onsetSec + note.durationSec;
+    const nextStrike = nextStrikeSecByMidi.get(note.midi);
+    const nextAfter = nextStrike !== undefined && nextStrike > note.onsetSec + 1e-6
+      ? nextStrike
+      : undefined;
+    let end = rawEnd;
+    if (nextAfter !== undefined) end = Math.min(end, nextAfter);
+    const pedal = pedalWindows.find((p) => p.start <= end + 1e-8 && end < p.end - 1e-8);
+    if (pedal) end = Math.min(nextAfter ?? Infinity, pedal.end);
+    note.durationSec = Math.max(0.06, end - note.onsetSec);
+    nextStrikeSecByMidi.set(note.midi, note.onsetSec);
+  }
+
+  for (const note of notes) {
+    totalDurationSec = Math.max(totalDurationSec, note.onsetSec + note.durationSec);
+  }
   for (const ev of scoreDoc.noteEvents) {
     const end = ev.onsetSec + ev.durationSec;
     if (end > totalDurationSec) totalDurationSec = end;
   }
-
-  notes.sort((a, b) => a.onsetSec - b.onsetSec || a.midi - b.midi);
 
   return {
     notes,

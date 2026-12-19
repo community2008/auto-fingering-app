@@ -19,7 +19,7 @@ Android 安装包采用 Capacitor WebView 作为界面层，但凡是能在 WebV
 
 1. **音频线程**：单个名为 `native-piano-audio` 的守护线程，在 `loadAndStart()` 中加载 PCM 后调用 `Process.setThreadPriority(Process.THREAD_PRIORITY_URGENT_AUDIO)`，独占一个 `AudioTrack`。
 2. **输出**：48 kHz / 单声道 / 16-bit PCM，256 帧为一块（约 5.33 ms），`PERFORMANCE_MODE_LOW_LATENCY`，`WRITE_BLOCKING` 阻塞写保证由硬件时钟驱动。
-3. **无分配混音**：固定 48 个可复用 `Voice` 对象；事件队列用原始类型固定数组，避免渲染循环内产生对象、迭代器或 `PriorityQueue` 操作。
+3. **无分配混音**：固定 96 个可复用 `Voice` 对象（覆盖快速踏瓣段落的多音叠加）；事件队列用原始类型固定数组，避免渲染循环内产生对象、迭代器或 `PriorityQueue` 操作。JS 端每个调度 tick 的音符/节拍器事件合并为一次 `scheduleEvents` 桥调用，避免逐音回调占用主线程。
 4. **时钟与 Voice 调度**：`PianoAudio.getPlaybackTime()` 暴露 AudioTrack 播放头（`getPlaybackHeadPosition / 48000`），原生钢琴后端用它校准 JS 的 `AudioContext.currentTime`，乐谱进度、键盘左右手高亮与调度共用同一时钟。钢琴音和节拍器发送绝对 `atTimeSec`，原生端按 `round(atTimeSec * 48000)` 换算成事件帧号并在 256 帧块内映射到准确起始帧；不再用 JS 桥到达时刻加相对 `delayMs`，避免桥排队造成的音符漂移。混音线程提前写入的约 80 ms 缓冲由播放头时钟天然补偿。线性插值完成音高移调；起音 2 ms，自然余弦释音 0.10–0.35 s。
 5. **快速停止**：`stopAllNotes()` / `stopAllClicks()` 通过 epoch 标记 Voice 进入 8 ms 余弦淡出，不再瞬删导致爆音；`cancelPendingClicks()` 只丢弃未开始的点击。
 6. **主总线**：voice 求和 × 0.60 → 一阶 DC 阻断（R=0.9985）→ 峰值包络限幅（0.8 ms attack / 120 ms release，阈值 0.92）→ 最终软限幅（0.97）。

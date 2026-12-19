@@ -18,17 +18,28 @@ interface NativePianoAudioPrepareResult {
   clickCount?: number;
 }
 
+interface NativeScheduledNote {
+  midi: number;
+  atTimeSec: number;
+  durationMs: number;
+  velocity: number;
+}
+
+interface NativeScheduledClick {
+  atTimeSec: number;
+  accent: boolean;
+  volume: number;
+}
+
 interface NativePianoAudioBridge {
   prepare(): Promise<NativePianoAudioPrepareResult>;
   getPlaybackTime(): Promise<{ timeSec: number; sampleRate?: number }>;
-  playNote(options: {
-    midi: number;
-    atTimeSec: number;
-    durationMs: number;
-    velocity: number;
+  /** One Capacitor call for a whole look-ahead tick; avoids per-note bridge traffic. */
+  scheduleEvents(events: {
+    notes: NativeScheduledNote[];
+    clicks: NativeScheduledClick[];
   }): Promise<void>;
   stopAll(): Promise<void>;
-  scheduleClick(options: { atTimeSec: number; accent: boolean; volume: number }): Promise<void>;
   cancelPendingClicks(): Promise<void>;
   stopClicks(): Promise<void>;
 }
@@ -121,6 +132,39 @@ export function createNativePianoAudioEngine(deps?: PianoAudioDeps): PianoAudioE
   let disposed = false;
   const clock = createNativeClock();
 
+  // triggerNote/triggerClick calls happen in a synchronous scheduling loop.
+  // Coalesce them into one microtask-sized native call instead of creating one
+  // Capacitor callback per note: a fast score otherwise floods the JS bridge
+  // right in front of the highlighted keyboard render.
+  const pendingNotes: NativeScheduledNote[] = [];
+  const pendingClicks: NativeScheduledClick[] = [];
+  let flushQueued = false;
+  const flushScheduledEvents = () => {
+    flushQueued = false;
+    if (disposed || status !== "samples") {
+      pendingNotes.length = 0;
+      pendingClicks.length = 0;
+      return;
+    }
+    if (pendingNotes.length === 0 && pendingClicks.length === 0) return;
+    const notes = pendingNotes.splice(0);
+    const clicks = pendingClicks.splice(0);
+    try {
+      fireAndForget(bridge.scheduleEvents({ notes, clicks }));
+    } catch {
+      // A bridge failure is handled by the normal Web Audio fallback path on next prepare().
+    }
+  };
+  const queueScheduleFlush = () => {
+    if (flushQueued) return;
+    flushQueued = true;
+    if (typeof queueMicrotask === "function") {
+      queueMicrotask(flushScheduledEvents);
+    } else {
+      void Promise.resolve().then(flushScheduledEvents);
+    }
+  };
+
   const setStatus = (next: AudioEngineStatus) => {
     if (status === next) return;
     status = next;
@@ -148,6 +192,8 @@ export function createNativePianoAudioEngine(deps?: PianoAudioDeps): PianoAudioE
         return "samples" as const;
       })
       .catch((error: unknown) => {
+        pendingNotes.length = 0;
+        pendingClicks.length = 0;
         preparePromise = null;
         setStatus("idle");
         throw error;
@@ -164,14 +210,15 @@ export function createNativePianoAudioEngine(deps?: PianoAudioDeps): PianoAudioE
       },
       triggerClick({ time, isAccent }) {
         const atTimeSec = Math.max(clock.currentTime, Number.isFinite(time) ? time : clock.currentTime);
-        fireAndForget(
-          bridge.scheduleClick({ atTimeSec, accent: isAccent, volume }),
-        );
+        pendingClicks.push({ atTimeSec, accent: isAccent, volume });
+        queueScheduleFlush();
       },
       cancelPending() {
+        pendingClicks.length = 0;
         fireAndForget(bridge.cancelPendingClicks());
       },
       stopAll() {
+        pendingClicks.length = 0;
         fireAndForget(bridge.stopClicks());
       },
     };
@@ -205,16 +252,23 @@ export function createNativePianoAudioEngine(deps?: PianoAudioDeps): PianoAudioE
       if (rawDelay < -0.25) return;
       const durationMs = Math.max(0.05, params.duration) * 1000;
       const velocity = Math.min(127, Math.max(1, Math.round(params.velocity ?? 88)));
-      fireAndForget(
-        bridge.playNote({ midi: params.midi, atTimeSec: Math.max(0, targetTime), durationMs, velocity }),
-      );
+      pendingNotes.push({
+        midi: params.midi,
+        atTimeSec: Math.max(0, targetTime),
+        durationMs,
+        velocity,
+      });
+      queueScheduleFlush();
     },
     stopAll() {
+      pendingNotes.length = 0;
       fireAndForget(bridge.stopAll());
     },
     createMetronome: metronome,
     dispose() {
       disposed = true;
+      pendingNotes.length = 0;
+      pendingClicks.length = 0;
       fireAndForget(bridge.stopAll());
       fireAndForget(bridge.stopClicks());
     },

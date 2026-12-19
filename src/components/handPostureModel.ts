@@ -1246,40 +1246,22 @@ function withKeyHighlights(rh: HandPosture, lh: HandPosture, scoreSec: number): 
   const activeKeyHighlights = new Map<number, KeyHighlightState>();
   const applyHandKeys = (posture: HandPosture) => {
     for (const fp of posture.contacts ?? []) {
+      // Keyboard fill is a strike cue, not a sustain trail. Held/pedal-sustained
+      // notes remain in posture.contacts for the hand overlay, but must not keep
+      // the previous key colored while the next note is being struck.
+      if (fp.isHeld) continue;
       const existing = activeKeyHighlights.get(fp.targetMidi) ?? {};
-      const state: "active" | "held" = fp.isHeld ? "held" : "active";
       if (posture.hand === "RH") {
-        existing.rh = state;
+        existing.rh = "active";
         existing.rhFinger = fp.finger;
       } else {
-        existing.lh = state;
+        existing.lh = "active";
         existing.lhFinger = fp.finger;
       }
       if (fp.isRepairedAnchor) {
         existing.isRepairedAnchor = true;
       }
       activeKeyHighlights.set(fp.targetMidi, existing);
-    }
-
-    if (posture.pedalSustainedKeys) {
-      for (const ps of posture.pedalSustainedKeys) {
-        const existing = activeKeyHighlights.get(ps.midi) ?? {};
-        if (posture.hand === "RH") {
-          if (existing.rh) continue;
-          existing.rh = "held";
-          existing.rhFinger = ps.finger;
-          existing.rhPedalSustained = true;
-        } else {
-          if (existing.lh) continue;
-          existing.lh = "held";
-          existing.lhFinger = ps.finger;
-          existing.lhPedalSustained = true;
-        }
-        if (ps.isRepairedAnchor) {
-          existing.isRepairedAnchor = true;
-        }
-        activeKeyHighlights.set(ps.midi, existing);
-      }
     }
   };
 

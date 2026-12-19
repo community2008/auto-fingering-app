@@ -47,7 +47,8 @@ public final class NativePianoAudio {
     private static final long LATE_DROP_FRAMES = SAMPLE_RATE / 4;
     private static final double MAX_SCHEDULE_SEC = 24.0 * 60.0 * 60.0;
 
-    private static final int MAX_VOICES = 48;
+    /** 延音踏板会把多个小节的长音叠加起来；给快速/踏瓣段落留足够的余量，避免丢音。 */
+    private static final int MAX_VOICES = 96;
     private static final int MAX_EVENTS = 1024;
 
     private static final int KIND_NOTE = 0;
@@ -628,15 +629,27 @@ public final class NativePianoAudio {
                 out[i] = (short) clamp(sample, -32768, 32767);
             }
 
-            int written = track.write(out, 0, FRAMES_PER_BUFFER, AudioTrack.WRITE_BLOCKING);
-            if (written < 0) {
-                Log.w(TAG, "AudioTrack.write error: " + written);
-                try {
-                    Thread.sleep(5);
-                } catch (InterruptedException ignored) {
-                    Thread.currentThread().interrupt();
-                    return;
+            // WRITE_BLOCKING 在缓冲紧张时可能只写入一部分帧，必须把余下的帧继续
+            // 写完再推进 frame；否则会把半块静音算进音频时间轴，高速谱面就会断层。
+            int offset = 0;
+            while (offset < FRAMES_PER_BUFFER) {
+                int written = track.write(out, offset, FRAMES_PER_BUFFER - offset,
+                        AudioTrack.WRITE_BLOCKING);
+                if (written < 0) {
+                    Log.w(TAG, "AudioTrack.write error: " + written);
+                    try {
+                        Thread.sleep(5);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                    break;
                 }
+                if (written == 0) {
+                    Thread.yield();
+                    continue;
+                }
+                offset += written;
             }
             frame += FRAMES_PER_BUFFER;
         }

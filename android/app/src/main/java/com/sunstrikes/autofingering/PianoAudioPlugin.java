@@ -6,6 +6,9 @@ import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 /**
  * JS 桥：把应用内所有钢琴音与节拍器提示音交给独立的 Android 原生音频后端。
  * prepare 等待锚点采样与节拍提示音解码完成；playNote 是高频、低开销的调度调用。
@@ -71,6 +74,52 @@ public class PianoAudioPlugin extends Plugin {
                 targetTimeSec,
                 durationMs == null ? 300.0 : durationMs,
                 velocity == null ? 88 : velocity);
+        call.resolve();
+    }
+
+    /**
+     * 一次桥调用接收同一调度 tick 内的全部音符和节拍器点击。高速谱面会在一个
+     * look-ahead 批量里送入几十个音，逐音调用会产生大量回调并拖慢 WebView 的
+     * 键盘高亮渲染；批处理只保留一次 Capacitor 往返。
+     */
+    @PluginMethod
+    public void scheduleEvents(PluginCall call) {
+        NativePianoAudio engine = audio();
+        JSONArray notes = call.getArray("notes");
+        if (notes != null) {
+            for (int i = 0; i < notes.length(); i++) {
+                JSONObject note = notes.optJSONObject(i);
+                if (note == null) continue;
+                int midi = note.optInt("midi", -1);
+                if (midi < 0) continue;
+                double atTimeSec = note.optDouble("atTimeSec", Double.NaN);
+                if (!Double.isFinite(atTimeSec)) {
+                    atTimeSec = engine.getPlaybackTimeSec()
+                            + note.optDouble("delayMs", 0.0) / 1000.0;
+                }
+                engine.playNote(
+                        midi,
+                        atTimeSec,
+                        note.optDouble("durationMs", 300.0),
+                        note.optInt("velocity", 88));
+            }
+        }
+        JSONArray clicks = call.getArray("clicks");
+        if (clicks != null) {
+            for (int i = 0; i < clicks.length(); i++) {
+                JSONObject click = clicks.optJSONObject(i);
+                if (click == null) continue;
+                double atTimeSec = click.optDouble("atTimeSec", Double.NaN);
+                if (!Double.isFinite(atTimeSec)) {
+                    atTimeSec = engine.getPlaybackTimeSec()
+                            + click.optDouble("delayMs", 0.0) / 1000.0;
+                }
+                engine.scheduleClick(
+                        atTimeSec,
+                        click.optBoolean("accent", false),
+                        (float) click.optDouble("volume", 0.7));
+            }
+        }
         call.resolve();
     }
 
