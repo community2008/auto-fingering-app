@@ -10,10 +10,9 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
-        <!-- Launcher + core studio (Capacitor WebView). The visible landing
-             page is the Kuikly Home opened on top of this activity while no
-             score is loaded; score practice, rendering, ONNX and online
-             library live in this WebView. -->
+        <!-- Core studio (Capacitor WebView), opened on demand from the Kotlin
+             Home launcher or by the OAuth callback. Score practice, rendering,
+             ONNX and online library live here, not behind a Web start page. -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
             android:name=".MainActivity"
@@ -23,11 +22,6 @@
             android:resizeableActivity="true"
             android:windowSoftInputMode="adjustResize"
             android:exported="true">
-
-            <intent-filter>
-                <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
-            </intent-filter>
 
             <!-- GitHub OAuth callback from the hosted score library worker -->
             <intent-filter>
@@ -39,15 +33,21 @@
 
         </activity>
 
-        <!-- Kuikly native page container for non-core pages (e.g. OfflineLibrary).
-             Opened from the core WebView via the NativeShell Capacitor plugin. -->
+        <!-- Kuikly native launcher Home (the only Android start page) and
+             non-core pages such as OfflineLibrary. -->
         <activity
             android:name=".shell.ShellRenderActivity"
             android:label="@string/app_name"
             android:theme="@style/ShellTheme"
-            android:exported="false"
+            android:exported="true"
             android:windowSoftInputMode="adjustResize"
-            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density" />
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density">
+
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
 
         <provider
             android:name="androidx.core.content.FileProvider"

@@ -1,7 +1,9 @@
 package com.sunstrikes.autofingering;
 
+import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.database.Cursor;
 import android.net.Uri;
 import android.provider.OpenableColumns;
@@ -27,6 +29,56 @@ import java.io.InputStream;
  */
 @CapacitorPlugin(name = "NativeShell")
 public class NativeShellPlugin extends Plugin {
+
+    private static final String HOME_SUMMARY_PREFS = "autofingering_home_summary";
+
+    /** Consume the action sent from the Kotlin launcher Home to this workspace activity. */
+    @PluginMethod
+    public void getLaunchAction(PluginCall call) {
+        Activity activity = getActivity();
+        Intent intent = activity != null ? activity.getIntent() : null;
+        String raw = intent != null ? intent.getStringExtra("afHomeAction") : null;
+        if (raw == null || raw.isEmpty()) {
+            call.resolve();
+            return;
+        }
+        intent.removeExtra("afHomeAction");
+        try {
+            call.resolve(new JSObject(raw));
+        } catch (Throwable t) {
+            call.resolve();
+        }
+    }
+
+    /** Return from the workspace to a fresh standalone Kotlin Home and destroy this WebView. */
+    @PluginMethod
+    public void returnHome(PluginCall call) {
+        call.resolve();
+        ShellRenderActivity.startStandaloneHome(getContext());
+        Activity activity = getActivity();
+        if (activity != null) activity.finish();
+    }
+
+    /** Persist lightweight Home shelf details so the launcher Home can render without a WebView. */
+    @PluginMethod
+    public void setHomeSummary(PluginCall call) {
+        SharedPreferences prefs = getContext().getSharedPreferences(HOME_SUMMARY_PREFS, Context.MODE_PRIVATE);
+        SharedPreferences.Editor edit = prefs.edit();
+        Integer localCount = call.getInt("localScoreCount");
+        Boolean online = call.getBoolean("onlineEnabled");
+        Boolean persistence = call.getBoolean("hasPersistenceStorage");
+        String midiLabel = call.getString("midiLabel");
+        String status = call.getString("status");
+        String error = call.getString("error");
+        if (localCount != null) edit.putInt("localScoreCount", localCount);
+        if (online != null) edit.putBoolean("onlineEnabled", online);
+        if (persistence != null) edit.putBoolean("hasPersistenceStorage", persistence);
+        if (midiLabel != null) edit.putString("midiLabel", midiLabel);
+        if (status != null) edit.putString("status", status);
+        if (error != null) edit.putString("error", error);
+        edit.apply();
+        call.resolve();
+    }
 
     @PluginMethod
     public void openPage(PluginCall call) {

@@ -28,9 +28,49 @@ interface NativeShellPlugin {
     data?: Record<string, unknown>;
   }): Promise<NativePageResult>;
   pickFile(): Promise<NativePickedFile>;
+  getLaunchAction(): Promise<NativePageResult>;
+  returnHome(): Promise<void>;
+  setHomeSummary(options: {
+    localScoreCount?: number;
+    onlineEnabled?: boolean;
+    hasPersistenceStorage?: boolean;
+    midiLabel?: string;
+    status?: string;
+    error?: string;
+  }): Promise<void>;
 }
 
 const NativeShell = registerPlugin<NativeShellPlugin>("NativeShell");
+
+/** Action passed by the Kotlin launcher Home when this WebView activity was opened. */
+export async function getNativeLaunchAction(): Promise<NativePageResult | null> {
+  if (!isNativeApp()) return null;
+  try {
+    const result = await NativeShell.getLaunchAction();
+    return result && typeof result.action === "string" ? result : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Destroy the WebView workspace and land on a fresh Kotlin Home. */
+export function returnToNativeHome(): Promise<void> {
+  if (!isNativeApp()) return Promise.resolve();
+  return NativeShell.returnHome().catch(() => undefined);
+}
+
+/** Keep the standalone launcher Home's lightweight shelf summary in sync. */
+export function updateNativeHomeSummary(options: {
+  localScoreCount: number;
+  onlineEnabled: boolean;
+  hasPersistenceStorage: boolean;
+  midiLabel: string;
+  status?: string;
+  error?: string;
+}): Promise<void> {
+  if (!isNativeApp()) return Promise.resolve();
+  return NativeShell.setHomeSummary(options).catch(() => undefined);
+}
 
 /**
  * Opens a non-core WebUI page that has been refactored into a native Kuikly

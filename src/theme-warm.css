@@ -635,3 +635,19 @@ body {
 .help-section p { margin: 0 0 6px; font-size: 12.5px; line-height: 1.7; color: #50555c; }
 .help-section p:last-child { margin-bottom: 0; }
 .help-foot-note { margin: 10px 0 0; font-size: 12px; line-height: 1.6; color: #8a8d93; }
+
+/* Android no longer has a Web start page: MainActivity is only opened for a
+   Kotlin-Home action or a score workspace. Hide the Web welcome chrome while a
+   settings / library / import-options dialog is hosted over the neutral
+   backdrop, and never flash it when a dialog closes. */
+.start-page.native-no-score {
+  min-height: 100dvh;
+  padding: 0;
+  background: #FAFAF7;
+}
+.start-page.native-no-score > .studio-header,
+.start-page.native-no-score > .welcome-main,
+.start-page.native-no-score > .backup-reminder,
+.start-page.native-no-score > .practice-overview {
+  display: none !important;
+}

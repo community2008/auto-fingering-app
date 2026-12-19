@@ -15,10 +15,12 @@ Android 安装包采用 Capacitor WebView 作为界面层，但凡是能在 WebV
 
 ## 启动流程与 Kuikly Home
 
-1. `MainActivity`（Capacitor WebView）是 Android `LAUNCHER`，负责加载 React 核心工作台与原生插件；播放、乐谱渲染、求解器、ONNX 和在线曲谱库仍在这个 WebView 里。
-2. 没有打开乐谱、也没有弹窗/加载任务时，React 调用 `NativeShell.openPage("Home")`，`ShellRenderActivity` 打开 `@Page("Home")` 的 Kuikly 原生页。用户看到的主页是 Kotlin/Kuikly 页面，但它是叠在 Capacitor 上的单页容器，并不是另一个 Android 启动 Activity。
-3. 主页按钮通过 `finishWithResult` 返回 `browse / options / online / offline / study / backup / settings`；离线曲谱库、在线曲谱库等原生或 Web 页面完成选择后，`NativeShell.openPage("OfflineLibrary")` 返回 `open(kind,id/title)`，WebView 才真正开始解析乐谱。加载中的状态和 `nativeHomeSuppressedRef` 会阻止 Home 在求解/读本地库期间重新盖住正在进入的工作台。
-4. `HomePager` 根节点不是 `Scroller`。`HomeLayout` 随视口宽高/比例选择横向仪表盘（导入 + 在线 / 离线 + 练习工具）或纵向四段栈；模块高度用 `flex` 权重约束在视口内，字号与间距用短边缩放。`ShellRenderActivity` 在旋转/尺寸/密度改变时重建页面，以新视口重新计算模块位置；WebView 只在 `scoreDoc` 存在时才挂载 88 键钢琴，主页下不会残留键盘。
+1. **唯一 Android 启动页**是 `ShellRenderActivity` 的 `@Page("Home")`（Manifest 的 MAIN/LAUNCHER 只在这里）。它直接读取本地 `autofingering_home_summary` 轻量摘要（本机乐谱数、在线开关、持久化可用、MIDI 标签），启动时不加载 WebView、不显示 React 欢迎页。
+2. `MainActivity`（Capacitor WebView）是内部工作台 Activity，不再是 launcher，也不再有 MAIN/LAUNCHER；它只由 Home 的明确动作或 OAuth 回调启动。Home 的 `browse / options / online / offline / study / backup / settings` 通过 `afHomeAction` 把动作交给 `MainActivity`，React 的 `getLaunchAction` 只消费一次。
+3. WebUI 弹窗（设置、在线曲库、备份、练习工具、导入选项）打开时用中性背景；`native-no-score` CSS 隐藏 React 欢迎区。弹窗关闭且没有加载中的乐谱时，React 先停止播放、取消待播事件并结束 guided session，再调用 `NativeShell.returnHome()` 启动全新的 Kotlin Home 并 `finish()` 当前 `MainActivity`——WebView、Workers、定时器随 Activity 一起销毁，不会留在主页后面。
+4. 乐谱工作台标题栏和 Guided 标题栏都有“返回主页”；Android 系统返回键也走同一清理路径。`OfflineLibrary` 仍在 `MainActivity` 上以 Activity Result 方式打开；返回或取消时同样返回全新 Home。
+5. `HomePager` 根节点不是 `Scroller`。`HomeLayout` 随视口宽高/比例选择横向仪表盘（导入 + 在线 / 离线 + 练习工具）或纵向四段栈；模块均为独立 builder，高度用 `flex` 权重约束在视口内，字号与间距用短边缩放。`ShellRenderActivity` 在旋转/尺寸/密度改变时重建页面，以新视口重新计算模块位置。
+6. 虚拟键盘把姿态帧已计算的 `rhFinger / lhFinger` 直接画进目标键（右手青色、左手靛蓝色数字芯片），保持、踏板延音与按下状态仍保留同一手的颜色；`keyFingerDisplay.ts` 负责纯映射，`UnifiedPiano88` 只负责渲染，琴键的 `data-key-rh-finger`/`data-key-lh-finger` 可供自动化核对。
 
 ## 音频后端总线与线程
 

@@ -22,6 +22,7 @@ export interface GuidedSessionHeaderProps {
   onSuspendForFingering: () => void;
   onEndSession: () => void;
   onOpenSettings: () => void;
+  onGoHome?: () => void;
 }
 
 const PHASE_LABELS: Record<GuidedSessionPhase, string> = {
@@ -59,6 +60,7 @@ export function GuidedSessionHeader({
   onSuspendForFingering,
   onEndSession,
   onOpenSettings,
+  onGoHome,
 }: GuidedSessionHeaderProps) {
   const isPracticing = sessionPhase !== "launch" && sessionPhase !== "idle";
 
@@ -136,6 +138,18 @@ export function GuidedSessionHeader({
                 : "结束本次会话"}
           </button>
 
+          {onGoHome && (
+            <button
+              type="button"
+              data-testid="go-home-btn"
+              className="nav-action"
+              title="返回主页（停止当前播放和练习）"
+              aria-label="返回主页"
+              onClick={onGoHome}
+            >
+              <span>返回主页</span>
+            </button>
+          )}
           <StudioSettingsButton midiState={midiState} onClick={onOpenSettings} />
         </div>
       </div>

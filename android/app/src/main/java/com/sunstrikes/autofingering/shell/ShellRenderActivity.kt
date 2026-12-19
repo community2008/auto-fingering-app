@@ -10,6 +10,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowCompat
+import com.sunstrikes.autofingering.MainActivity
 import com.sunstrikes.autofingering.R
 import com.sunstrikes.autofingering.shell.adapter.*
 import com.sunstrikes.autofingering.shell.module.ShellBridgeModule
@@ -22,11 +23,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Kuikly native container for the non-core pages refactored out of the WebUI
- * ("Home" and "OfflineLibrary"). MainActivity is still the Android launcher
- * and owns the Capacitor studio; when no score is open the WebView asks the
- * NativeShell plugin to show this Kotlin Home on top. Any chosen action is
- * returned to the WebView and resolved there.
+ * Launcher container for the Kotlin Home plus the non-core Kuikly pages
+ * ("OfflineLibrary"). The launcher intent opens Home directly. Home actions
+ * start MainActivity (Capacitor studio) with `afHomeAction`; the WebView
+ * consumes that action and finishes MainActivity when it returns to Home.
  */
 class ShellRenderActivity : AppCompatActivity(), KuiklyRenderViewBaseDelegatorDelegate {
 
@@ -37,8 +37,16 @@ class ShellRenderActivity : AppCompatActivity(), KuiklyRenderViewBaseDelegatorDe
     private var lastHeightDp = 0
     private var lastDensityDpi = 0
 
+    private val isLauncherIntent: Boolean
+        get() = intent.getBooleanExtra(KEY_STANDALONE_HOME, false) ||
+            (intent.action == Intent.ACTION_MAIN && intent.hasCategory(Intent.CATEGORY_LAUNCHER))
+
     private val pageName: String
-        get() = intent.getStringExtra(KEY_PAGE_NAME)?.takeIf { it.isNotEmpty() } ?: "OfflineLibrary"
+        get() = intent.getStringExtra(KEY_PAGE_NAME)?.takeIf { it.isNotEmpty() }
+            ?: if (isLauncherIntent) "Home" else "OfflineLibrary"
+
+    private val standaloneHome: Boolean
+        get() = pageName == "Home"
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -109,13 +117,23 @@ class ShellRenderActivity : AppCompatActivity(), KuiklyRenderViewBaseDelegatorDe
             deletedIds.forEach { arr.put(it) }
             payload.put("deletedIds", arr)
         }
+        if (standaloneHome) {
+            resultDelivered = true
+            val workspace = Intent(this, MainActivity::class.java).apply {
+                putExtra(KEY_HOME_ACTION, payload.toString())
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            }
+            startActivity(workspace)
+            finish()
+            return
+        }
         setResult(RESULT_OK, Intent().putExtra(EXTRA_RESULT, payload.toString()))
         resultDelivered = true
         finish()
     }
 
     override fun finish() {
-        if (!resultDelivered) {
+        if (!resultDelivered && !standaloneHome) {
             resultDelivered = true
             val payload = JSONObject().put("action", "back")
             if (deletedIds.isNotEmpty()) {
@@ -132,7 +150,18 @@ class ShellRenderActivity : AppCompatActivity(), KuiklyRenderViewBaseDelegatorDe
         val params = intent.getStringExtra(KEY_PAGE_DATA)?.let {
             runCatching { JSONObject(it).toMap() }.getOrNull()
         } ?: mutableMapOf()
-        return params.toMutableMap().apply { put("appId", 1) }
+        return params.toMutableMap().apply {
+            if (standaloneHome) {
+                val prefs = getSharedPreferences(HOME_SUMMARY_PREFS, MODE_PRIVATE)
+                put("localScoreCount", prefs.getInt("localScoreCount", 0))
+                put("onlineEnabled", prefs.getBoolean("onlineEnabled", true))
+                put("hasPersistenceStorage", prefs.getBoolean("hasPersistenceStorage", true))
+                put("midiLabel", prefs.getString("midiLabel", "MIDI: 支持") ?: "MIDI: 支持")
+                put("status", prefs.getString("status", "") ?: "")
+                put("error", prefs.getString("error", "") ?: "")
+            }
+            put("appId", 1)
+        }
     }
 
     /** Normal (non-immersive) bars matching the page background: the native page is
@@ -181,6 +210,9 @@ class ShellRenderActivity : AppCompatActivity(), KuiklyRenderViewBaseDelegatorDe
     companion object {
         private const val KEY_PAGE_NAME = "pageName"
         private const val KEY_PAGE_DATA = "pageData"
+        private const val KEY_STANDALONE_HOME = "standaloneHome"
+        private const val KEY_HOME_ACTION = "afHomeAction"
+        private const val HOME_SUMMARY_PREFS = "autofingering_home_summary"
         const val EXTRA_RESULT = "shellResult"
         private var adaptersReady = false
 
@@ -190,6 +222,19 @@ class ShellRenderActivity : AppCompatActivity(), KuiklyRenderViewBaseDelegatorDe
             intent.putExtra(KEY_PAGE_NAME, pageName)
             intent.putExtra(KEY_PAGE_DATA, pageData.toString())
             if (context !is android.app.Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(intent)
+        }
+
+        /** Open a fresh standalone Kotlin Home (launcher page) and clear the workspace task. */
+        @JvmStatic
+        fun startStandaloneHome(context: Context) {
+            val intent = Intent(context, ShellRenderActivity::class.java).apply {
+                action = Intent.ACTION_MAIN
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                putExtra(KEY_PAGE_NAME, "Home")
+                putExtra(KEY_STANDALONE_HOME, true)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            }
             context.startActivity(intent)
         }
 

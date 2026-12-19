@@ -41,6 +41,7 @@ export interface FreeStudioHeaderProps {
   explainMode: boolean;
   onToggleExplain: () => void;
   onOpenSymbolTable?: () => void;
+  onGoHome?: () => void;
 }
 
 export function FreeStudioHeader({
@@ -77,6 +78,7 @@ export function FreeStudioHeader({
   explainMode,
   onToggleExplain,
   onOpenSymbolTable,
+  onGoHome,
 }: FreeStudioHeaderProps) {
   return (
     <header className="studio-header">
@@ -252,6 +254,18 @@ export function FreeStudioHeader({
           </div>
         ) : null}
 
+        {hasScore && onGoHome && (
+          <button
+            type="button"
+            data-testid="go-home-btn"
+            className="nav-action"
+            title="返回主页（停止当前播放和练习）"
+            aria-label="返回主页"
+            onClick={onGoHome}
+          >
+            <StudioIcon name="home" /><span>主页</span>
+          </button>
+        )}
         <StudioSettingsButton midiState={midiState} onClick={onOpenSettings} />
       </div>
     </header>

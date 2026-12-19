@@ -44,6 +44,7 @@ import { GuidedBottomSlot } from "./components/GuidedBottomSlot";
 import { EarlyMacroRestVeil } from "./components/EarlyMacroRestVeil";
 import { MicroRestVeil } from "./components/MicroRestVeil";
 import { PracticeBackupPanel, ScoreOpenChoice } from "./components/PracticeBackupPanel";
+import { PracticeModeSelector } from "./components/StudioHeaderControls";
 import type { MeasureGeometry } from "./components/MarginRiskGutter";
 import { NoteAnchorPopover, type PopoverAnchorRect } from "./components/NoteAnchorPopover";
 import { NoteExplainPopover } from "./components/NoteExplainPopover";
@@ -51,7 +52,14 @@ import { SymbolTableDialog } from "./components/SymbolTableDialog";
 import { ScoreLibraryDialog, type LibraryPreset } from "./components/ScoreLibraryDialog";
 import { hydrateLibraryToken, onlineLibraryAvailable } from "./library/libraryClient";
 import { installNativeAuthListener } from "./library/nativeAuth";
-import { openNativeShellPage, pickNativeScoreFile } from "./shell/nativeShell";
+import {
+  getNativeLaunchAction,
+  openNativeShellPage,
+  pickNativeScoreFile,
+  returnToNativeHome,
+  updateNativeHomeSummary,
+} from "./shell/nativeShell";
+import type { NativePageResult } from "./shell/nativeShell";
 import { hasPromptedModelChoice, markModelChoicePrompted, readAppSettings, writeAppSettings } from "./settings/appSettings";
 import { ModelChoiceOnboarding } from "./components/ModelChoiceOnboarding";
 import { isNativeOnnxAvailable, nativeOnnxStatus, type OnnxEngineStatus } from "./prior/nativeOnnx";
@@ -138,13 +146,20 @@ export default function App({
   const [symbolTableOpen, setSymbolTableOpen] = useState<boolean>(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
   const [offlineLibraryOpen, setOfflineLibraryOpen] = useState(false);
-  // Native (Kuikly) home page lifecycle: it is shown over the WebView while the
-  // studio has no score open; nativeHomeTick requests a (re)open after a WebUI
-  // dialog or the native library flow finishes.
+  // Android starts on the standalone Kotlin Home. MainActivity only opens for a
+  // chosen Home action or a score session; nativeHomeTick requests a return to
+  // Home after a native library/cancel path finishes.
   const [nativeHomeTick, setNativeHomeTick] = useState(0);
-  const [nativeHomeBooted, setNativeHomeBooted] = useState(false);
-  const [optionsPopoverOpen, setOptionsPopoverOpen] = useState(false);
-  const nativeHomePendingRef = useRef(false);
+  const [nativeLaunchPending, setNativeLaunchPending] = useState(nativePlatform);
+  const [nativeLaunchSettled, setNativeLaunchSettled] = useState(false);
+  const [nativeLaunchAction, setNativeLaunchAction] = useState<NativePageResult | null>(null);
+  const nativeLaunchRequestedRef = useRef(false);
+  const nativeLaunchHandledRef = useRef<NativePageResult | null>(null);
+  const nativeLaunchHandlerRef = useRef<(action: NativePageResult) => Promise<void>>(async () => undefined);
+  const [nativePagePending, setNativePagePending] = useState(false);
+  const [nativeImportOptionsOpen, setNativeImportOptionsOpen] = useState(false);
+  const nativeReturningHomeRef = useRef(false);
+  const leaveHomeRef = useRef<() => void>(() => undefined);
   // Set as soon as a native page hands off to an async score open. This closes
   // the short gap before useScoreFileActions sets its loading status (notably
   // when a locally saved score is read from storage) where the Home effect
@@ -313,8 +328,9 @@ export default function App({
     if (studio.priorMode !== settings.priorMode) studio.setPriorMode(settings.priorMode);
     if (studio.priorLambda !== settings.priorLambda) studio.setPriorLambda(settings.priorLambda);
     useGuidedSessionStore.getState().setEhsGhostOpacity(settings.ehsGhostOpacity);
-    // First launch of this version: explain the available fingering models once.
-    if (!hasPromptedModelChoice()) setModelChoiceOpen(true);
+    // Android starts on the native Home; the model/settings entry points are
+    // opened explicitly from there, never behind a Web start page.
+    if (!nativePlatform && !hasPromptedModelChoice()) setModelChoiceOpen(true);
   }, []);
 
   // While the first-launch chooser is open, reflect the native ONNX warm-up
@@ -357,6 +373,7 @@ export default function App({
 
   // On cold start, check for last-opened score and prompt user
   useEffect(() => {
+    if (nativePlatform) return; // Android returns through the native Home, not a Web restore prompt
     if (scoreDoc) return; // already have a score open (e.g. auto-restored by IndexedDB)
     if (modelChoiceOpen) return; // don't stack dialogs with model-choice onboarding
     try {
@@ -704,10 +721,8 @@ export default function App({
     mxlContainer,
   });
 
-  // Non-core page refactor: on Android the offline score library is a native
-  // Kuikly page (OfflineLibrary) opened from this core studio WebView — the
-  // WebView stays the home page. We pass the shelf data in and continue the
-  // flow when the native page closes with an action.
+  // Android: the offline library is a native Kuikly page opened from the
+  // workspace activity; its chosen action is continued in this WebView.
   const bumpNativeHome = useCallback(() => {
     nativeHomeSuppressedRef.current = false;
     setNativeHomeTick((t) => t + 1);
@@ -721,7 +736,7 @@ export default function App({
     const file = await pickNativeScoreFile();
     if (file) {
       nativeHomeSuppressedRef.current = true;
-      void fileActions.handleUpload(file);
+      await fileActions.handleUpload(file);
     } else {
       bumpNativeHome();
     }
@@ -742,6 +757,7 @@ export default function App({
       })),
       onlineLibraryEnabled,
     };
+    setNativePagePending(true);
     void openNativeShellPage("OfflineLibrary", payload).then((result) => {
       if (!result) {
         bumpNativeHome();
@@ -778,139 +794,105 @@ export default function App({
           bumpNativeHome();
           break;
       }
-    });
+    }).finally(() => setNativePagePending(false));
   }, [nativePlatform, fileActions, onlineLibraryEnabled, openLibrary, pickAndUpload, bumpNativeHome]);
 
-  // Non-core home page refactor: the WebUI home (studio top bar + welcome
-  // cards) is rebuilt as the native Kuikly "Home" page and shown over this
-  // WebView whenever the studio is at home. The WebView keeps rendering the
-  // identical React home underneath so WebUI dialogs (online library, settings,
-  // backup, study tools, import options) and score loading transition cleanly;
-  // when those close, the native home is reopened.
+  // Android launcher routing: the Kotlin Home starts this WebView activity with
+  // one explicit action. There is no Web start page underneath it.
   useEffect(() => {
-    if (!nativePlatform || scoreDoc) return;
-    const el = document.getElementById(optionsId) as (HTMLElement & { showPopover?: () => void }) | null;
-    if (!el) return;
-    const onToggle = (event: Event) => {
-      const newState = (event as Event & { newState?: string }).newState;
-      let open = false;
-      try {
-        open = newState ? newState === "open" : el.matches(":popover-open");
-      } catch {
-        open = newState === "open";
-      }
-      setOptionsPopoverOpen(open);
-    };
-    el.addEventListener("toggle", onToggle);
-    return () => el.removeEventListener("toggle", onToggle);
-  }, [nativePlatform, scoreDoc, optionsId]);
+    if (!nativePlatform || nativeLaunchRequestedRef.current) return;
+    nativeLaunchRequestedRef.current = true;
+    void getNativeLaunchAction().then((launched) => {
+      if (launched) setNativeLaunchAction(launched);
+      else setNativeLaunchPending(false);
+    });
+  }, [nativePlatform]);
 
-  const openNativeHome = useCallback(async () => {
-    if (!nativePlatform || nativeHomePendingRef.current) return;
-    if (useStudioStore.getState().scoreDoc) return;
-    nativeHomePendingRef.current = true;
-    setNativeHomeBooted(true);
-    try {
-      const result = await openNativeShellPage("Home", {
-        localScoreCount: fileActions.localLibrary.length,
-        onlineEnabled: onlineLibraryEnabled,
-        hasPersistenceStorage: Boolean(persistence.storage),
-        midiLabel: formatMidiStatusLabel(playback.midiState),
-        status,
-        error: errorMsg ?? "",
-      });
-      if (!result) return;
-      switch (result.action) {
-        case "browse":
-          void pickAndUpload();
-          break;
-        case "options": {
-          globalThis.setTimeout(() => {
-            const el = document.getElementById(optionsId) as (HTMLElement & { showPopover?: () => void }) | null;
-            try {
-              el?.showPopover?.();
-            } catch {
-              // Popover API unavailable: stay on the identical React home.
-            }
-          }, 80);
-          break;
+  const handleNativeLaunchAction = async (launched: NativePageResult) => {
+    setNativeLaunchSettled(true);
+    switch (launched.action) {
+      case "browse":
+        await pickAndUpload();
+        break;
+      case "options":
+        setNativeImportOptionsOpen(true);
+        break;
+      case "online":
+        if (onlineLibraryEnabled) {
+          const preset = launched.section && launched.category
+            ? ({ section: launched.section, category: launched.category } as LibraryPreset)
+            : null;
+          openLibrary(preset ?? undefined);
+        } else {
+          bumpNativeHome();
         }
-        case "online":
-          if (onlineLibraryEnabled) {
-            const preset = result.section && result.category
-              ? ({ section: result.section, category: result.category } as LibraryPreset)
-              : null;
-            openLibrary(preset ?? undefined);
-          }
-          break;
-        case "offline":
-          openOfflineLibrary();
-          break;
-        case "study":
-          setStudyOpen(true);
-          break;
-        case "backup":
-          setBackupOpen(true);
-          persistence.dismissReminder();
-          break;
-        case "settings":
-          setSettingsOpen(true);
-          break;
-        default:
-          break;
-      }
-    } finally {
-      nativeHomePendingRef.current = false;
+        break;
+      case "offline":
+        openOfflineLibrary();
+        break;
+      case "study":
+        setStudyOpen(true);
+        break;
+      case "backup":
+        setBackupOpen(true);
+        persistence.dismissReminder();
+        break;
+      case "settings":
+        setSettingsOpen(true);
+        break;
+      default:
+        bumpNativeHome();
+        break;
     }
-  }, [
-    nativePlatform,
-    fileActions,
-    onlineLibraryEnabled,
-    persistence,
-    playback.midiState,
-    status,
-    errorMsg,
-    optionsId,
-    pickAndUpload,
-    openLibrary,
-    openOfflineLibrary,
-  ]);
+  };
+  nativeLaunchHandlerRef.current = handleNativeLaunchAction;
 
+  useEffect(() => {
+    if (!nativePlatform || !nativeLaunchAction) return;
+    // A native action is consumed exactly once: re-renders and StrictMode effect
+    // replays must not ask the picker/offline page to open twice, nor discard
+    // the action while React is re-running effects.
+    if (nativeLaunchHandledRef.current === nativeLaunchAction) return;
+    nativeLaunchHandledRef.current = nativeLaunchAction;
+    void (async () => {
+      await nativeLaunchHandlerRef.current(nativeLaunchAction);
+      setNativeLaunchPending(false);
+    })();
+  }, [nativeLaunchAction, nativePlatform]);
+
+  // The standalone Kotlin Home reads this summary from native SharedPreferences.
   useEffect(() => {
     if (!nativePlatform) return;
-    if (scoreDoc) return;
-    if (nativeHomeSuppressedRef.current) return;
-    if (scoreLoadInProgress) return;
-    if (modelChoiceOpen || !hasPromptedModelChoice()) return;
-    if (restorePromptOpen || restoreInfo) return;
-    if (libraryOpen || settingsOpen || backupOpen || studyOpen || symbolTableOpen) return;
-    if (offlineLibraryOpen || optionsPopoverOpen) return;
-    try {
-      if (localStorage.getItem(LAST_SCORE_KEY)) return;
-    } catch {
-      // Storage unavailable: fall through.
-    }
-    if (nativeHomePendingRef.current) return;
+    void updateNativeHomeSummary({
+      localScoreCount: fileActions.localLibrary.length,
+      onlineEnabled: onlineLibraryEnabled,
+      hasPersistenceStorage: Boolean(persistence.storage),
+      midiLabel: formatMidiStatusLabel(playback.midiState),
+      status,
+      error: errorMsg ?? "",
+    });
+  }, [nativePlatform, fileActions.localLibrary.length, onlineLibraryEnabled, persistence.storage, playback.midiState, status, errorMsg]);
+
+  // A WebUI dialog opened from the Kotlin Home closes back to the native Home.
+  // Returning destroys this activity, so its WebView, timers, workers and audio
+  // page services do not linger behind the launcher page.
+  useEffect(() => {
+    if (!nativePlatform || !nativeLaunchSettled || nativeLaunchPending || nativePagePending) return;
+    if (scoreDoc || scoreLoadInProgress || nativeHomeSuppressedRef.current) return;
+    if (libraryOpen || settingsOpen || backupOpen || studyOpen || symbolTableOpen || modelChoiceOpen || restorePromptOpen) return;
+    if (nativeImportOptionsOpen || offlineLibraryOpen || popoverOpen || diffDropdownOpen || waiting.practiceReportOpen || scoreCtrl.repairPanelOpen) return;
     const timer = globalThis.setTimeout(() => {
-      void openNativeHome();
-    }, 80);
+      if (nativeReturningHomeRef.current) return;
+      nativeReturningHomeRef.current = true;
+      void returnToNativeHome();
+    }, 140);
     return () => globalThis.clearTimeout(timer);
   }, [
-    nativePlatform,
-    scoreDoc,
-    scoreLoadInProgress,
-    modelChoiceOpen,
-    restorePromptOpen,
-    restoreInfo,
-    libraryOpen,
-    settingsOpen,
-    backupOpen,
-    studyOpen,
-    symbolTableOpen,
-    offlineLibraryOpen,
-    optionsPopoverOpen,
-    nativeHomeTick,
-    openNativeHome,
+    nativePlatform, nativeLaunchSettled, nativeLaunchPending, nativePagePending,
+    scoreDoc, scoreLoadInProgress, libraryOpen, settingsOpen, backupOpen, studyOpen,
+    symbolTableOpen, modelChoiceOpen, restorePromptOpen, nativeImportOptionsOpen,
+    offlineLibraryOpen, popoverOpen, diffDropdownOpen, waiting.practiceReportOpen,
+    scoreCtrl.repairPanelOpen, errorMsg,
   ]);
 
   useEffect(() => {
@@ -1043,24 +1025,52 @@ export default function App({
     setStudyOpen(false);
     setSymbolTableOpen(false);
     setOfflineLibraryOpen(false);
+    setBackupOpen(false);
+    setLibraryOpen(false);
+    setNativeImportOptionsOpen(false);
   };
+
+  // Explicit "返回主页" (and Android back from a score): stop every workspace
+  // page service first, then replace MainActivity with a fresh Kotlin Home.
+  // Finishing the activity destroys the WebView, its workers and timers.
+  const leaveNativeWorkspace = () => {
+    if (nativeReturningHomeRef.current) return;
+    nativeReturningHomeRef.current = true;
+    playback.playbackEngineRef.current?.stop();
+    playback.audioEngineRef.current?.stopAll();
+    examplePlayer.stop(true);
+    useGuidedSessionStore.getState().endSession();
+    waiting.resetPracticeProgress();
+    closeAllModals();
+    nativeHomeSuppressedRef.current = false;
+    setReading("normal");
+    useStudioStore.getState().reset();
+    if (nativePlatform) {
+      void returnToNativeHome();
+    } else {
+      nativeReturningHomeRef.current = false;
+    }
+  };
+  leaveHomeRef.current = leaveNativeWorkspace;
 
   // Android hardware back: dismiss the top-most layer instead of exiting.
   const backOverlayOpen =
     popoverOpen || settingsOpen || studyOpen || backupOpen || symbolTableOpen ||
-    diffDropdownOpen || waiting.practiceReportOpen || offlineLibraryOpen;
+    diffDropdownOpen || waiting.practiceReportOpen || offlineLibraryOpen ||
+    libraryOpen || nativeImportOptionsOpen;
   useAndroidBack({
     hasScore: scoreDoc !== null,
     hasOverlay: backOverlayOpen,
     readingOnly,
     dismissOverlay: closeAllModals,
     exitReading: () => setReading("normal"),
-    goHome: () => {
-      closeAllModals();
-      useStudioStore.getState().reset();
-      setReading("normal");
-    },
+    goHome: leaveNativeWorkspace,
   });
+
+  useEffect(() => {
+    if (!nativePlatform || nativeHomeTick === 0 || scoreDoc) return;
+    leaveHomeRef.current();
+  }, [nativeHomeTick, nativePlatform, scoreDoc]);
 
   const showStepGuide = guided.studioMode === "free" &&
     (waiting.waitingModeEnabled || playback.playbackState !== "playing");
@@ -1183,19 +1193,10 @@ export default function App({
   );
 
   return (
-    <div className={scoreDoc ? "workspace" : "start-page"} data-reading={readingOnly || undefined}>
-      {nativePlatform && !scoreDoc && !nativeHomeBooted && !modelChoiceOpen && !restorePromptOpen && !restoreInfo && (
-        <div
-          data-testid="native-start-cover"
-          aria-hidden="true"
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-[#FAFAF7]"
-        >
-          <div className="flex flex-col items-center gap-2">
-            <div className="text-[22px] font-semibold tracking-[0.08em] text-[#143E3C]">钢琴自动指法</div>
-            <div className="text-xs text-[#7A8985]">正在准备主页…</div>
-          </div>
-        </div>
-      )}
+    <div
+      className={`${scoreDoc ? "workspace" : "start-page"}${nativePlatform && !scoreDoc ? " native-no-score" : ""}`}
+      data-reading={readingOnly || undefined}
+    >
       <input
         type="file"
         ref={fileInput}
@@ -1266,6 +1267,7 @@ export default function App({
           onSuspendForFingering={guided.handleSuspendForFingering}
           onEndSession={guided.handleEndSession}
           onOpenSettings={() => setSettingsOpen(true)}
+          onGoHome={leaveNativeWorkspace}
         />
       ) : (
         <FreeStudioHeader
@@ -1301,6 +1303,7 @@ export default function App({
           onChangeExportFormat={(fmt) => useStudioStore.getState().setExportFormat(fmt)}
           onDownload={() => void fileActions.handleDownload()}
           onOpenSettings={() => setSettingsOpen(true)}
+          onGoHome={leaveNativeWorkspace}
           explainMode={explainMode}
           onToggleExplain={toggleExplainMode}
           onOpenSymbolTable={() => setSymbolTableOpen(true)}
@@ -1789,6 +1792,48 @@ export default function App({
                 className="rounded-lg bg-teal-700 px-3 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
               >
                 恢复乐谱
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {nativeImportOptionsOpen && !scoreDoc && (
+        <div
+          data-testid="native-import-options-dialog"
+          role="dialog"
+          aria-modal="true"
+          aria-label="导入与练习选项"
+          className="fixed inset-0 z-[65] flex items-center justify-center bg-slate-900/35 p-4"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl">
+            <h2 className="text-base font-semibold text-slate-900">导入与练习选项</h2>
+            <p className="mt-1 text-xs leading-5 text-slate-600">选择进入乐谱后的默认练习模式，以及是否忽略谱面已有指法。</p>
+            <div className="mt-4">
+              <div className="mb-1.5 text-xs font-medium text-slate-600">练习模式</div>
+              <PracticeModeSelector
+                mode={waiting.effectivePracticeMode}
+                singleStaff={false}
+                onChange={waiting.handlePracticeModeChange}
+              />
+            </div>
+            <label className="mt-4 flex items-start gap-2 text-xs text-slate-700">
+              <input
+                type="checkbox"
+                data-testid="native-ignore-existing-toggle"
+                checked={ignoreExistingFingerings}
+                onChange={(event) => scoreCtrl.handleIgnoreExistingToggle(event.target.checked)}
+              />
+              <span>忽略原谱已有指法，重新计算全部指法</span>
+            </label>
+            <div className="mt-5 flex justify-end">
+              <button
+                type="button"
+                data-testid="native-import-options-done"
+                onClick={() => setNativeImportOptionsOpen(false)}
+                className="rounded-lg bg-teal-700 px-4 py-1.5 text-xs font-semibold text-white hover:bg-teal-800"
+              >
+                完成
               </button>
             </div>
           </div>

@@ -42,6 +42,7 @@ import { StudioIcon } from "./StudioIcon";
 import { MAX_OVERLAP_MM } from "../physics/piano";
 import { PianoMotion, scoreTracks } from "../physics/trajectory";
 import { HandOverlay, FingerLabels, UpcomingMarkers, contactBadges } from "./PianoHands";
+import { keyFingerChipCenters, keyFingerHints } from "./keyFingerDisplay";
 
 export interface PianoCommandBadge {
   label: string;
@@ -851,7 +852,15 @@ export function UnifiedPiano88({
                 } else if (isHit) {
                   fill = "#86efac";
                 } else if (isPressed) {
-                  fill = scaffoldingHideTargets ? "#cbd5e1" : "#fde68a";
+                  fill = scaffoldingHideTargets
+                    ? "#cbd5e1"
+                    : isBoth
+                      ? "url(#piano-dual-overlap)"
+                      : info?.rh
+                        ? "#2dd4bf"
+                        : info?.lh
+                          ? "#818cf8"
+                          : "#fde68a";
                 } else if (isBoth) {
                   fill = "url(#piano-dual-overlap)";
                 } else if (info?.rh === "active") {
@@ -876,6 +885,8 @@ export function UnifiedPiano88({
                     data-midi={midi}
                     data-key-rh={info?.rh}
                     data-key-lh={info?.lh}
+                    data-key-rh-finger={info?.rhFinger}
+                    data-key-lh-finger={info?.lhFinger}
                     data-pedal-sustained={isPedalSustained ? "true" : undefined}
                     data-wrong-note={isWrong ? "true" : undefined}
                     data-hit-note={isHit ? "true" : undefined}
@@ -983,7 +994,15 @@ export function UnifiedPiano88({
                 } else if (isHit) {
                   fill = "#16a34a";
                 } else if (isPressed) {
-                  fill = scaffoldingHideTargets ? "#475569" : "#f59e0b";
+                  fill = scaffoldingHideTargets
+                    ? "#475569"
+                    : isBoth
+                      ? "url(#piano-dual-overlap)"
+                      : info?.rh
+                        ? "#0f766e"
+                        : info?.lh
+                          ? "#4338ca"
+                          : "#f59e0b";
                 } else if (isBoth) {
                   fill = "url(#piano-dual-overlap)";
                 } else if (info?.rh === "active") {
@@ -1005,6 +1024,8 @@ export function UnifiedPiano88({
                     data-midi={midi}
                     data-key-rh={info?.rh}
                     data-key-lh={info?.lh}
+                    data-key-rh-finger={info?.rhFinger}
+                    data-key-lh-finger={info?.lhFinger}
                     data-pedal-sustained={isPedalSustained ? "true" : undefined}
                     data-wrong-note={isWrong ? "true" : undefined}
                     data-hit-note={isHit ? "true" : undefined}
@@ -1118,6 +1139,66 @@ export function UnifiedPiano88({
               </g>
             )}
             {showUpcomingPreview && <UpcomingMarkers frame={displayFrame} dim={dim} />}
+            {!scaffoldingHideTargets && (
+              <g data-layer="key-finger-badges" pointerEvents="none" textAnchor="middle">
+                {[
+                  ...keysLayout.whites.map(({ midi, x }) => ({
+                    midi,
+                    centerX: x + WHITE_KEY_W / 2,
+                    isBlack: false,
+                  })),
+                  ...keysLayout.blacks.map(({ midi, x }) => ({
+                    midi,
+                    centerX: x + BLACK_KEY_W / 2,
+                    isBlack: true,
+                  })),
+                ].map(({ midi, centerX, isBlack }) => {
+                  const hints = keyFingerHints(displayFrame.activeKeyHighlights.get(midi));
+                  if (hints.length === 0) return null;
+                  const centers = keyFingerChipCenters(centerX, isBlack, hints.length);
+                  return hints.map((hint, index) => {
+                    const center = centers[index];
+                    const held = hint.state === "held";
+                    const handColor = hint.hand === "RH" ? "#0f766e" : "#4338ca";
+                    const pitch = midiToPitchLabel(midi);
+                    return (
+                      <g
+                        key={`${hint.hand}-${hint.finger}-${midi}`}
+                        data-testid={`key-finger-${hint.hand.toLowerCase()}-${midi}`}
+                        data-key-finger-midi={midi}
+                        data-key-finger-hand={hint.hand}
+                        data-key-finger={hint.finger}
+                        data-key-finger-state={hint.state}
+                        data-pedal-sustained={hint.pedalSustained ? "true" : undefined}
+                        opacity={dim[hint.hand] ? 0.5 : 1}
+                      >
+                        <title>
+                          {`${pitch} · ${hint.hand === "RH" ? "右手" : "左手"} ${hint.finger} 指${held ? "（保持）" : ""}`}
+                        </title>
+                        <circle
+                          cx={center.x}
+                          cy={center.y}
+                          r={center.radius}
+                          fill={held ? "#ffffff" : handColor}
+                          stroke={handColor}
+                          strokeWidth={held ? 1.1 : 0.8}
+                          strokeDasharray={held ? "2 1.4" : undefined}
+                        />
+                        <text
+                          x={center.x}
+                          y={center.y + (isBlack ? 3.3 : 3.9)}
+                          fontSize={isBlack ? 8.5 : 10}
+                          fontWeight={750}
+                          fill={held ? handColor : "#ffffff"}
+                        >
+                          {hint.finger}
+                        </text>
+                      </g>
+                    );
+                  });
+                })}
+              </g>
+            )}
             {!scaffoldingHideTargets && <FingerLabels badges={badges} dim={dim} />}
 
             {/* Bridge Window Before/After HandPosition Markers */}
