@@ -51,6 +51,7 @@ import { NoteExplainPopover } from "./components/NoteExplainPopover";
 import { SymbolTableDialog } from "./components/SymbolTableDialog";
 import { ScoreLibraryDialog, type LibraryPreset } from "./components/ScoreLibraryDialog";
 import { hydrateLibraryToken, onlineLibraryAvailable } from "./library/libraryClient";
+import { listLocalScores } from "./library/localScoreStore";
 import { installNativeAuthListener } from "./library/nativeAuth";
 import {
   getNativeLaunchAction,
@@ -747,54 +748,74 @@ export default function App({
       setOfflineLibraryOpen(true);
       return;
     }
-    const payload = {
-      localScores: fileActions.localLibrary,
-      exampleScores: exampleScores.map(({ title, detail, category, section }) => ({
-        title,
-        detail,
-        category,
-        section,
-      })),
-      onlineLibraryEnabled,
-    };
     setNativePagePending(true);
-    void openNativeShellPage("OfflineLibrary", payload).then((result) => {
-      if (!result) {
-        bumpNativeHome();
-        return;
+    void (async () => {
+      // MainActivity used to be already warm behind the overlay Home, so its
+      // localLibrary state had loaded. Now it is opened on demand for this
+      // action: read the shelf from disk before launching the native page,
+      // otherwise online scores saved earlier arrive as an empty list.
+      let localScores = fileActions.localLibrary;
+      try {
+        localScores = await listLocalScores();
+        void fileActions.refreshLocalLibrary();
+      } catch {
+        // Keep the state snapshot as best-effort fallback.
       }
-      if (Array.isArray(result.deletedIds)) {
-        for (const id of result.deletedIds) void fileActions.removeLocalScore(id);
-      }
-      switch (result.action) {
-        case "browse":
-          void pickAndUpload();
-          break;
-        case "online":
-          if (onlineLibraryEnabled) openLibrary();
-          break;
-        case "export":
-          if (result.id) {
-            void fileActions.exportLocalScore(result.id).catch(() => undefined).then(() => bumpNativeHome());
-          } else {
-            bumpNativeHome();
-          }
-          break;
-        case "open":
-          nativeHomeSuppressedRef.current = true;
-          if (result.kind === "example") {
-            const example = exampleScores.find((item) => item.title === result.title);
-            if (example) void fileActions.handleExample(example);
-          } else if (result.id) {
-            void fileActions.openLocalScore(result.id);
-          }
-          break;
-        default:
-          // "back": return to the native home page.
+      const payload = {
+        localScores,
+        exampleScores: exampleScores.map(({ title, detail, category, section }) => ({
+          title,
+          detail,
+          category,
+          section,
+        })),
+        onlineLibraryEnabled,
+      };
+      try {
+        const result = await openNativeShellPage("OfflineLibrary", payload);
+        if (!result) {
           bumpNativeHome();
-          break;
+          return;
+        }
+        if (Array.isArray(result.deletedIds)) {
+          for (const id of result.deletedIds) void fileActions.removeLocalScore(id);
+        }
+        switch (result.action) {
+          case "browse":
+            // Keep nativePagePending=true for the whole system picker and
+            // upload. Without the await, the dialog auto-return effect used
+            // to open Home while the picker was still on screen.
+            await pickAndUpload();
+            break;
+          case "online":
+            if (onlineLibraryEnabled) openLibrary();
+            break;
+          case "export":
+            if (result.id) {
+              await fileActions.exportLocalScore(result.id).catch(() => undefined);
+              bumpNativeHome();
+            } else {
+              bumpNativeHome();
+            }
+            break;
+          case "open":
+            nativeHomeSuppressedRef.current = true;
+            if (result.kind === "example") {
+              const example = exampleScores.find((item) => item.title === result.title);
+              if (example) await fileActions.handleExample(example);
+            } else if (result.id) {
+              await fileActions.openLocalScore(result.id);
+            }
+            break;
+          default:
+            // "back": return to the native home page.
+            bumpNativeHome();
+            break;
+        }
+      } finally {
+        setNativePagePending(false);
       }
-    }).finally(() => setNativePagePending(false));
+    })();
   }, [nativePlatform, fileActions, onlineLibraryEnabled, openLibrary, pickAndUpload, bumpNativeHome]);
 
   // Android launcher routing: the Kotlin Home starts this WebView activity with

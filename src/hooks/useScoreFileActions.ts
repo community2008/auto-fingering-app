@@ -121,11 +121,14 @@ export function useScoreFileActions({
     }
   };
 
-  const refreshLocalLibrary = async () => {
+  const refreshLocalLibrary = async (): Promise<LocalScoreMeta[]> => {
     try {
-      setLocalLibrary(await listLocalScores());
+      const scores = await listLocalScores();
+      setLocalLibrary(scores);
+      return scores;
     } catch {
       setLocalLibrary([]);
+      return [];
     }
   };
 
