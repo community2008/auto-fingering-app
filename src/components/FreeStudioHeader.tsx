@@ -1,7 +1,4 @@
 import type { ReactNode } from "react";
-import { exampleScores, type ExampleScore } from "../musicxml/exampleScores";
-import type { LibraryOption } from "../../shared/scoreLibrary";
-import type { LocalScoreMeta } from "../library/localScoreStore";
 import { StudioIcon } from "./StudioIcon";
 import type { Hand, PracticeMode } from "../domain/types";
 import type { MidiConnectionState } from "../midi/webMidi";
@@ -16,8 +13,6 @@ export interface FreeStudioHeaderProps {
   suspendedSnapshot: SuspendedGuidedSessionSnapshot | null;
   remainingMinutes: number;
   hasPersistenceStorage: boolean;
-  library: LibraryOption[];
-  localScores?: LocalScoreMeta[];
   effectivePracticeMode: PracticeMode;
   isSingleStaff: boolean;
   singleStaffHand: Hand;
@@ -31,13 +26,9 @@ export interface FreeStudioHeaderProps {
   onEndSession: () => void;
   onEnterGuidedLaunch: () => void;
   onBrowse: () => void;
-  onExample: (score: ExampleScore) => void;
-  onOpenStudy: () => void;
   optionsId: string;
   children?: ReactNode;
   onOpenBackup: () => void;
-  onLibrarySelect: (id: string, fileName?: string) => void;
-  onLocalScoreSelect?: (id: string) => void;
   onOpenOnlineLibrary?: () => void;
   onChangePracticeMode: (mode: PracticeMode) => void;
   onSingleStaffHandToggle: (hand: Hand) => void;
@@ -58,8 +49,6 @@ export function FreeStudioHeader({
   suspendedSnapshot,
   remainingMinutes,
   hasPersistenceStorage,
-  library,
-  localScores = [],
   effectivePracticeMode,
   isSingleStaff,
   singleStaffHand,
@@ -73,13 +62,9 @@ export function FreeStudioHeader({
   onEndSession,
   onEnterGuidedLaunch,
   onBrowse,
-  onExample,
-  onOpenStudy,
   optionsId,
   children,
   onOpenBackup,
-  onLibrarySelect,
-  onLocalScoreSelect,
   onOpenOnlineLibrary,
   onChangePracticeMode,
   onSingleStaffHandToggle,
@@ -112,47 +97,6 @@ export function FreeStudioHeader({
               <StudioIcon name="cloud" size={18} /><span>在线曲谱</span>
             </button>
           )}
-          <label className="nav-action score-library">
-            <StudioIcon name="folder" size={18} />
-            <span>乐谱库</span>
-            <StudioIcon name="down" size={14} />
-            <select
-              aria-label={library.length ? "已导入乐谱" : "乐谱库"}
-              value=""
-              onChange={event => {
-                const value = event.target.value;
-                const example = exampleScores.find(score => score.title === value);
-                if (value.startsWith("local:")) {
-                  onLocalScoreSelect?.(value.slice("local:".length));
-                } else if (value === "study") {
-                  onOpenStudy();
-                } else if (example) {
-                  onExample(example);
-                } else if (value) {
-                  const item = library.find(entry => entry.id === value);
-                  if (item) onLibrarySelect(item.id, item.fileName);
-                }
-              }}
-            >
-              <option value="" disabled>乐谱库</option>
-              <option value="study">基本功练习 · 音阶与琶音</option>
-              {localScores.length > 0 && (
-                <optgroup label="我的乐谱（本机保存）">
-                  {localScores.map(item => <option key={item.id} value={`local:${item.id}`}>{item.title}</option>)}
-                </optgroup>
-              )}
-              {library.length > 0 && (
-                <optgroup label="已导入乐谱">
-                  {library.map(item => <option key={item.id} value={item.id}>{item.label}</option>)}
-                </optgroup>
-              )}
-              <optgroup label="示例乐谱">
-                {exampleScores.map(score => (
-                  <option key={score.title} value={score.title}>{score.title}</option>
-                ))}
-              </optgroup>
-            </select>
-          </label>
           {hasPersistenceStorage && (
             <button
               type="button"

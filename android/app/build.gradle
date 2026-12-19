@@ -1,4 +1,5 @@
 apply plugin: 'com.android.application'
+apply plugin: 'org.jetbrains.kotlin.android'
 
 android {
     namespace "com.sunstrikes.autofingering"
@@ -24,6 +25,13 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_21
+        targetCompatibility JavaVersion.VERSION_21
+    }
+    kotlinOptions {
+        jvmTarget = "21"
+    }
 }
 
 repositories {
@@ -48,6 +56,18 @@ dependencies {
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
     implementation project(':capacitor-cordova-android-plugins')
+
+    // ---- Kuikly native shell (hybrid build) ----
+    // shared-release.aar contains the compiled Kuikly DSL pages (HomeShell,
+    // OfflineLibrary) plus the KSP page registry. Placed in app/libs.
+    implementation(name: 'shared-release', ext: 'aar')
+    implementation "com.tencent.kuikly-open:core:2.23.2-2.1.21"
+    implementation "com.tencent.kuikly-open:core-annotations:2.23.2-2.1.21"
+    implementation "com.tencent.kuikly-open:core-render-android:2.23.2-2.1.21"
+    implementation "com.github.bumptech.glide:glide:4.12.0"
+    annotationProcessor "com.github.bumptech.glide:compiler:4.12.0"
+    implementation "androidx.recyclerview:recyclerview:1.2.1"
+    implementation "androidx.dynamicanimation:dynamicanimation:1.0.0"
 }
 
 apply from: 'capacitor.build.gradle'

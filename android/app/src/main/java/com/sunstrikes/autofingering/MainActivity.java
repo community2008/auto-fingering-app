@@ -15,9 +15,13 @@ import com.getcapacitor.BridgeActivity;
 public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        if ((getApplicationInfo().flags & android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            android.webkit.WebView.setWebContentsDebuggingEnabled(true);
+        }
         registerPlugin(FingeringOnnxPlugin.class);
         registerPlugin(PianoAudioPlugin.class);
         registerPlugin(MidiInputPlugin.class);
+        registerPlugin(NativeShellPlugin.class);
         super.onCreate(savedInstanceState);
         // Start loading the bundled ONNX fingering ensemble as soon as the app
         // process starts, before the WebView finishes booting.

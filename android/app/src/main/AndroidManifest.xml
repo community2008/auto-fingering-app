@@ -2,6 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <application
+        android:name=".shell.ShellApplication"
         android:allowBackup="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -9,6 +10,8 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
 
+        <!-- Core studio (Capacitor WebView): the app home. Native score practice,
+             score rendering, ONNX model access and online library all live here. -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density"
             android:name=".MainActivity"
@@ -33,6 +36,16 @@
             </intent-filter>
 
         </activity>
+
+        <!-- Kuikly native page container for non-core pages (e.g. OfflineLibrary).
+             Opened from the core WebView via the NativeShell Capacitor plugin. -->
+        <activity
+            android:name=".shell.ShellRenderActivity"
+            android:label="@string/app_name"
+            android:theme="@style/ShellTheme"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

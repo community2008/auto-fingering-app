@@ -23,9 +23,11 @@
 - **小节按钮对齐**：小节按钮条仅显示当前谱行的小节，并与实际小节坐标对齐。
 - **暖色乐谱纸面**：乐谱背景改为暖色羊皮纸色（`#f8f1e3`），其余界面配色保持上游原样。
 - **解释模式**：内置 68 张乐谱符号卡片与「使用帮助」，内容按本应用的界面与练习流程适配；可离线查看符号说明、对比试听与指法推导。
+- **离线曲谱库与原生混合页面**：离线曲谱库独立成页，支持曲名/作曲家/文件名/分类检索与来源筛选，列表使用有界滚动；Android 端通过 Capacitor `NativeShell` 插件打开 Kuikly 原生 Home / OfflineLibrary 页面，核心乐谱工作台仍由 WebView 承载。
 - **导入与播放修复**：按文件内容探测 MusicXML / MXL；修复播放卡顿、键盘跳动与示例试听被打断的问题。
 - **性能优化**：Android 原生端跳过 `/api/scores` 请求与保存 PUT；单行视口下解绑多余滚动 / 指针监听；缓存钢琴按键事件处理器；记忆化常用回调与对象。
 - **在线曲谱库**：基于 Cloudflare Pages Functions + R2 的 `/api/*` 接口，按「乐谱」/「AI 乐谱」两大分区与 `ACG`、`练习曲`、`古典`、`流行`、`其他` 子分类筛选和检索；用户通过 GitHub OAuth 登录后上传或删除自己的 MusicXML / MXL 乐谱。App 只通过 Pages 域名访问，R2 存储桶保持私有，部署配置见 [`docs/cloudflare-score-library.md`](docs/cloudflare-score-library.md)。
+- **私有共享后端**：托管站用于 App 内乐谱共享，Pages Functions 中间件要求 `X-Share-Key`（构建期 `VITE_SHARE_KEY`）才允许访问，仅放行健康检查与 GitHub OAuth 登录/回调；未配置 Key 时默认拒绝访问。
 - **登录状态保持**：会话有效期 365 天并在剩余不足 30 天时自动续期，原生端令牌同时写入 `@capacitor/preferences`，重启 App 后仍保持 GitHub 登录。
 - **独立原生音频后端**：Android 端使用单个 AudioTrack 配合原生 PCM 混音线程，播放与 Web 端同源的 **Splendid Grand 原声三角钢琴采样** 与节拍器提示音；原生后端把 `public/samples/splendid-grand` 的原始本地 OGG 预解码为 60 个 48 kHz 单声道 PCM 锚点（PP / MP / MF / FF 四个力度层，与 smplr 采样映射一致），采样级精确调度、自然释音包络与软限幅器共同避免卡顿爆音，进程启动时后台预热，不再依赖 WebView 的 Web Audio / smplr 发声。Web 端保留共享限幅主总线、谐波归一与同一套 Splendid Grand 采样层调度。
 - **默认指法后端改为「动态优化」**：完整迁移 [marcomusy/pianoplayer](https://github.com/marcomusy/pianoplayer)（MIT）的指法优化：手型档位几何、手指力度、黑键偏置、姿势记忆与 follow-lag / 指缝 / 跨度约束、`skip` 规则、9 音自动深度前瞻搜索及和弦一致性修复；完整指法建议与速度 / 跳进 / 和弦势能作为结构化先验，再由现有 A* 求解器的硬物理约束和人体工学模型联合解码。完全离线，无需下载模型或连接服务。原 Lumikey、乐句模型、轻量网络与本机高精度服务仍可在「指法风格」中切换。
@@ -35,7 +37,7 @@
 
 ### Android
 
-可从仓库的 **Releases** 页面下载最新 APK（当前版本 `auto-fingering-1.4.0.apk`）安装，或按下方步骤自行构建。
+可从仓库的 **Releases** 页面下载最新 APK（当前版本 `auto-fingering.apk`）安装，或按下方步骤自行构建。
 
 ```bash
 npm install

@@ -2,14 +2,7 @@ import { useState } from "react";
 import { StudioIcon } from "./StudioIcon";
 import { isNativeApp } from "../platform";
 import type { LibraryPreset } from "./ScoreLibraryDialog";
-import type { LocalScoreMeta } from "../library/localScoreStore";
-import type { ExampleScore } from "../musicxml/exampleScores";
-import {
-  SCORE_CATEGORIES,
-  categoryLabel,
-  formatScoreSize,
-  sectionLabel,
-} from "../../shared/scoreLibrary";
+import { SCORE_CATEGORIES } from "../../shared/scoreLibrary";
 
 interface Props {
   optionsId: string;
@@ -19,12 +12,8 @@ interface Props {
   onUpload: (file: File) => void;
   onOpenStudy: () => void;
   onOpenLibrary?: (preset?: LibraryPreset) => void;
-  localScores?: LocalScoreMeta[];
-  onOpenLocalScore?: (id: string) => void;
-  onExportLocalScore?: (id: string) => void;
-  onDeleteLocalScore?: (id: string) => void;
-  exampleScores?: ExampleScore[];
-  onOpenExample?: (score: ExampleScore) => void;
+  onOpenOfflineLibrary: () => void;
+  localScoreCount: number;
 }
 
 export function ScoreWelcome({
@@ -35,12 +24,8 @@ export function ScoreWelcome({
   onUpload,
   onOpenStudy,
   onOpenLibrary,
-  localScores = [],
-  onOpenLocalScore,
-  onExportLocalScore,
-  onDeleteLocalScore,
-  exampleScores = [],
-  onOpenExample,
+  onOpenOfflineLibrary,
+  localScoreCount,
 }: Props) {
   const [dragging, setDragging] = useState(false);
   const nativeApp = isNativeApp();
@@ -124,83 +109,21 @@ export function ScoreWelcome({
         </section>
       )}
 
-      <section aria-labelledby="local-library-heading" className="local-library">
+      <section aria-labelledby="local-library-heading" className="local-library local-library-entry">
         <div className="local-library-head">
           <h2 id="local-library-heading" className="welcome-heading">
-            <StudioIcon name="folder" size={20} />本地乐谱库
+            <StudioIcon name="folder" size={20} />离线曲谱库
           </h2>
-          <p>在线打开的乐谱会自动留存到此处，离线可用；也可导入本地文件后另存到其他位置。</p>
+          <p>本机保存的乐谱与内置示例集中在这里，支持检索；打开过的乐谱会自动留存，离线也能练。</p>
         </div>
-        {exampleScores.length > 0 || localScores.length > 0 ? (
-          <ul className="local-score-list">
-            {exampleScores.map((score) => (
-              <li key={`example-${score.title}`} className="local-score-item">
-                <button
-                  type="button"
-                  className="local-score-open"
-                  onClick={() => onOpenExample?.(score)}
-                  aria-label={`打开内置示例 ${score.title}`}
-                >
-                  <span className="local-score-icon"><StudioIcon name="music" size={18} /></span>
-                  <span className="local-score-copy">
-                    <span className="flex items-center gap-1.5">
-                      <strong>{score.title}</strong>
-                      <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500">示例</span>
-                    </span>
-                    <small>{score.detail}</small>
-                  </span>
-                </button>
-              </li>
-            ))}
-            {localScores.map((score) => {
-              const meta = [
-                score.composer || "佚名",
-                score.section ? sectionLabel(score.section) : "",
-                score.category ? categoryLabel(score.category) : "",
-                formatScoreSize(score.size),
-              ].filter(Boolean);
-              return (
-                <li key={score.id} className="local-score-item">
-                  <button
-                    type="button"
-                    className="local-score-open"
-                    onClick={() => onOpenLocalScore?.(score.id)}
-                    aria-label={`打开 ${score.title}`}
-                  >
-                    <span className="local-score-icon"><StudioIcon name="music" size={18} /></span>
-                    <span className="local-score-copy">
-                      <strong>{score.title}</strong>
-                      <small>{meta.join(" · ")}</small>
-                    </span>
-                  </button>
-                  <div className="local-score-actions">
-                    <button
-                      type="button"
-                      onClick={() => onExportLocalScore?.(score.id)}
-                      title="保存到其他位置（导出 / 系统分享）"
-                      aria-label={`导出 ${score.title}`}
-                    >
-                      <StudioIcon name="download" size={15} />另存/导出
-                    </button>
-                    <button
-                      type="button"
-                      className="local-score-delete"
-                      onClick={() => {
-                        if (typeof window.confirm === "function" && !window.confirm(`从本机移除《${score.title}》吗？`)) return;
-                        onDeleteLocalScore?.(score.id);
-                      }}
-                      aria-label={`移除 ${score.title}`}
-                    >
-                      移除
-                    </button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="library-state">还没有留存的乐谱。从上方在线曲谱库打开任意乐谱，它会自动保存到这里。</p>
-        )}
+        <button type="button" className="local-library-open" onClick={onOpenOfflineLibrary}>
+          <span className="local-library-open-icon"><StudioIcon name="folder" size={22} /></span>
+          <span className="local-library-open-copy">
+            <strong>打开离线曲谱库</strong>
+            <small>已保存 {localScoreCount} 首本机乐谱 · 含内置示例 · 支持检索</small>
+          </span>
+          <StudioIcon name="right" size={18} />
+        </button>
       </section>
 
       <section aria-labelledby="study-heading" className="examples">

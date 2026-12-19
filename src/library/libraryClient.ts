@@ -20,6 +20,22 @@ function readConfiguredBase(): string {
 }
 
 /**
+ * The hosted site is a PRIVATE score-sharing backend (not a public website):
+ * browsing it requires the `X-Share-Key` header injected at build time
+ * (`VITE_SHARE_KEY`). The packaged app keeps its normal online-library / GitHub
+ * login / score-sharing features enabled; `VITE_SHARE_ENABLED=0` is only an
+ * explicit opt-out for a fully offline build.
+ */
+export function sharingEnabled(): boolean {
+  return import.meta.env?.VITE_SHARE_ENABLED !== "0";
+}
+
+/** Shared secret for the private hosted backend (sent as `X-Share-Key`). */
+function shareKey(): string {
+  return ((import.meta.env?.VITE_SHARE_KEY as string | undefined) ?? "").trim();
+}
+
+/**
  * Base URL of the hosted score library API.
  * - Browser builds call their own origin (Cloudflare Pages Functions / Vite bridge).
  * - The packaged app calls the configured Pages/Worker origin; R2 itself is never public.
@@ -30,9 +46,10 @@ export function libraryApiBase(): string {
   return /^https:\/\/[^\s/]+/i.test(base) ? base : "";
 }
 
-/** True when the online library can be used in this runtime (browser, or native with a configured server). */
+/** True when the online library can be used in this runtime (browser, or native with sharing opted in). */
 export function onlineLibraryAvailable(): boolean {
-  return !isNativeApp() || Boolean(libraryApiBase());
+  if (!isNativeApp()) return true; // browser calls its own origin
+  return sharingEnabled() && Boolean(libraryApiBase());
 }
 
 export function getLibraryToken(): string | null {
@@ -86,6 +103,7 @@ function saveLibraryToken(token: string | null, options: { notify?: boolean } = 
  */
 export async function hydrateLibraryToken(): Promise<string | null> {
   if (!isNativeApp()) return null;
+  if (!onlineLibraryAvailable()) return null; // no hosted origin configured -> stay local-only
   let local: string | null = null;
   try {
     local = window.localStorage.getItem(TOKEN_STORAGE_KEY);
@@ -112,6 +130,13 @@ export function libraryRequest(path: string, init: RequestInit = {}): Promise<Re
   const base = libraryApiBase();
   const headers = new Headers(init.headers);
   if (isNativeApp()) {
+    // The native WebView calls the hosted Pages/Worker API directly; every
+    // request must carry the private-host key (and the bearer token if signed in).
+    if (!base) {
+      return Promise.reject(new Error("未配置在线曲谱库地址，请检查构建配置"));
+    }
+    const key = shareKey();
+    if (sharingEnabled() && key) headers.set("X-Share-Key", key);
     const token = getLibraryToken();
     if (token) headers.set("Authorization", `Bearer ${token}`);
     return fetch(`${base}${path}`, { ...init, headers, credentials: "omit" });

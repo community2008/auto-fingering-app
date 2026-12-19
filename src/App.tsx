@@ -34,6 +34,7 @@ import { GuidedSessionLaunchCard } from "./components/GuidedSessionLaunchCard";
 import { GuidedSessionHeader } from "./components/GuidedSessionHeader";
 import { GuidedControlStrip } from "./components/GuidedControlStrip";
 import { ScoreWelcome } from "./components/ScoreWelcome";
+import { OfflineLibraryPage } from "./components/OfflineLibraryPage";
 import { TechniqueStudyDialog } from "./components/TechniqueStudyDialog";
 import { PracticeStepGuide } from "./components/PracticeStepGuide";
 import { StudioIcon } from "./components/StudioIcon";
@@ -50,6 +51,7 @@ import { SymbolTableDialog } from "./components/SymbolTableDialog";
 import { ScoreLibraryDialog, type LibraryPreset } from "./components/ScoreLibraryDialog";
 import { hydrateLibraryToken, onlineLibraryAvailable } from "./library/libraryClient";
 import { installNativeAuthListener } from "./library/nativeAuth";
+import { openNativeShellPage, pickNativeScoreFile } from "./shell/nativeShell";
 import { hasPromptedModelChoice, markModelChoicePrompted, readAppSettings, writeAppSettings } from "./settings/appSettings";
 import { ModelChoiceOnboarding } from "./components/ModelChoiceOnboarding";
 import { isNativeOnnxAvailable, nativeOnnxStatus, type OnnxEngineStatus } from "./prior/nativeOnnx";
@@ -135,6 +137,13 @@ export default function App({
   const [backupOpen, setBackupOpen] = useState<boolean>(false);
   const [symbolTableOpen, setSymbolTableOpen] = useState<boolean>(false);
   const [libraryOpen, setLibraryOpen] = useState(false);
+  const [offlineLibraryOpen, setOfflineLibraryOpen] = useState(false);
+  // Native (Kuikly) home page lifecycle: it is shown over the WebView while the
+  // studio has no score open; nativeHomeTick requests a (re)open after a WebUI
+  // dialog or the native library flow finishes.
+  const [nativeHomeTick, setNativeHomeTick] = useState(0);
+  const [optionsPopoverOpen, setOptionsPopoverOpen] = useState(false);
+  const nativeHomePendingRef = useRef(false);
   const [libraryPreset, setLibraryPreset] = useState<LibraryPreset | null>(null);
   const [libraryNotice, setLibraryNotice] = useState<string | null>(null);
   const openLibrary = useCallback((preset?: LibraryPreset) => {
@@ -242,6 +251,10 @@ export default function App({
   const priorLambda = useStudioStore((s) => s.priorLambda);
   const customModelBaseUrl = useStudioStore((s) => s.customModelBaseUrl);
   const scoreDoc = useStudioStore((s) => s.scoreDoc);
+  // Loading any score (e.g. from the online library dialog) leaves the offline page.
+  useEffect(() => {
+    if (scoreDoc) setOfflineLibraryOpen(false);
+  }, [scoreDoc]);
   const resume = useResumePractice(scoreDoc, nowMs);
   const renderedXml = useStudioStore((s) => s.renderedXml);
   const solveResult = useStudioStore((s) => s.solveResult);
@@ -678,6 +691,206 @@ export default function App({
     mxlContainer,
   });
 
+  // Non-core page refactor: on Android the offline score library is a native
+  // Kuikly page (OfflineLibrary) opened from this core studio WebView — the
+  // WebView stays the home page. We pass the shelf data in and continue the
+  // flow when the native page closes with an action.
+  const bumpNativeHome = useCallback(() => setNativeHomeTick((t) => t + 1), []);
+
+  // Used when "导入乐谱" is tapped on a native Kuikly page: a programmatic
+  // <input type=file> click from a Capacitor callback has no user activation,
+  // so the native document picker runs first and the chosen file is handed to
+  // the regular WebView uploader.
+  const pickAndUpload = useCallback(async () => {
+    const file = await pickNativeScoreFile();
+    if (file) {
+      void fileActions.handleUpload(file);
+    } else {
+      bumpNativeHome();
+    }
+  }, [fileActions, bumpNativeHome]);
+
+  const openOfflineLibrary = useCallback(() => {
+    if (!nativePlatform) {
+      setOfflineLibraryOpen(true);
+      return;
+    }
+    const payload = {
+      localScores: fileActions.localLibrary,
+      exampleScores: exampleScores.map(({ title, detail, category, section }) => ({
+        title,
+        detail,
+        category,
+        section,
+      })),
+      onlineLibraryEnabled,
+    };
+    void openNativeShellPage("OfflineLibrary", payload).then((result) => {
+      if (!result) {
+        bumpNativeHome();
+        return;
+      }
+      if (Array.isArray(result.deletedIds)) {
+        for (const id of result.deletedIds) void fileActions.removeLocalScore(id);
+      }
+      switch (result.action) {
+        case "browse":
+          void pickAndUpload();
+          break;
+        case "online":
+          if (onlineLibraryEnabled) openLibrary();
+          break;
+        case "export":
+          if (result.id) {
+            void fileActions.exportLocalScore(result.id).catch(() => undefined).then(() => bumpNativeHome());
+          } else {
+            bumpNativeHome();
+          }
+          break;
+        case "open":
+          if (result.kind === "example") {
+            const example = exampleScores.find((item) => item.title === result.title);
+            if (example) void fileActions.handleExample(example);
+          } else if (result.id) {
+            void fileActions.openLocalScore(result.id);
+          }
+          break;
+        default:
+          // "back": return to the native home page.
+          bumpNativeHome();
+          break;
+      }
+    });
+  }, [nativePlatform, fileActions, onlineLibraryEnabled, openLibrary, pickAndUpload, bumpNativeHome]);
+
+  // Non-core home page refactor: the WebUI home (studio top bar + welcome
+  // cards) is rebuilt as the native Kuikly "Home" page and shown over this
+  // WebView whenever the studio is at home. The WebView keeps rendering the
+  // identical React home underneath so WebUI dialogs (online library, settings,
+  // backup, study tools, import options) and score loading transition cleanly;
+  // when those close, the native home is reopened.
+  useEffect(() => {
+    if (!nativePlatform || scoreDoc) return;
+    const el = document.getElementById(optionsId) as (HTMLElement & { showPopover?: () => void }) | null;
+    if (!el) return;
+    const onToggle = (event: Event) => {
+      const newState = (event as Event & { newState?: string }).newState;
+      let open = false;
+      try {
+        open = newState ? newState === "open" : el.matches(":popover-open");
+      } catch {
+        open = newState === "open";
+      }
+      setOptionsPopoverOpen(open);
+    };
+    el.addEventListener("toggle", onToggle);
+    return () => el.removeEventListener("toggle", onToggle);
+  }, [nativePlatform, scoreDoc, optionsId]);
+
+  const openNativeHome = useCallback(async () => {
+    if (!nativePlatform || nativeHomePendingRef.current) return;
+    if (useStudioStore.getState().scoreDoc) return;
+    nativeHomePendingRef.current = true;
+    try {
+      const result = await openNativeShellPage("Home", {
+        localScoreCount: fileActions.localLibrary.length,
+        onlineEnabled: onlineLibraryEnabled,
+        hasPersistenceStorage: Boolean(persistence.storage),
+        midiLabel: formatMidiStatusLabel(playback.midiState),
+        status,
+        error: errorMsg ?? "",
+      });
+      if (!result) return;
+      switch (result.action) {
+        case "browse":
+          void pickAndUpload();
+          break;
+        case "options": {
+          globalThis.setTimeout(() => {
+            const el = document.getElementById(optionsId) as (HTMLElement & { showPopover?: () => void }) | null;
+            try {
+              el?.showPopover?.();
+            } catch {
+              // Popover API unavailable: stay on the identical React home.
+            }
+          }, 80);
+          break;
+        }
+        case "online":
+          if (onlineLibraryEnabled) {
+            const preset = result.section && result.category
+              ? ({ section: result.section, category: result.category } as LibraryPreset)
+              : null;
+            openLibrary(preset ?? undefined);
+          }
+          break;
+        case "offline":
+          openOfflineLibrary();
+          break;
+        case "study":
+          setStudyOpen(true);
+          break;
+        case "backup":
+          setBackupOpen(true);
+          persistence.dismissReminder();
+          break;
+        case "settings":
+          setSettingsOpen(true);
+          break;
+        default:
+          break;
+      }
+    } finally {
+      nativeHomePendingRef.current = false;
+    }
+  }, [
+    nativePlatform,
+    fileActions,
+    onlineLibraryEnabled,
+    persistence,
+    playback.midiState,
+    status,
+    errorMsg,
+    optionsId,
+    pickAndUpload,
+    openLibrary,
+    openOfflineLibrary,
+  ]);
+
+  useEffect(() => {
+    if (!nativePlatform) return;
+    if (scoreDoc) return;
+    if (modelChoiceOpen || !hasPromptedModelChoice()) return;
+    if (restorePromptOpen || restoreInfo) return;
+    if (libraryOpen || settingsOpen || backupOpen || studyOpen || symbolTableOpen) return;
+    if (offlineLibraryOpen || optionsPopoverOpen) return;
+    try {
+      if (localStorage.getItem(LAST_SCORE_KEY)) return;
+    } catch {
+      // Storage unavailable: fall through.
+    }
+    if (nativeHomePendingRef.current) return;
+    const timer = globalThis.setTimeout(() => {
+      void openNativeHome();
+    }, 80);
+    return () => globalThis.clearTimeout(timer);
+  }, [
+    nativePlatform,
+    scoreDoc,
+    modelChoiceOpen,
+    restorePromptOpen,
+    restoreInfo,
+    libraryOpen,
+    settingsOpen,
+    backupOpen,
+    studyOpen,
+    symbolTableOpen,
+    offlineLibraryOpen,
+    optionsPopoverOpen,
+    nativeHomeTick,
+    openNativeHome,
+  ]);
+
   const guided = useGuidedSessionController({
     onResumeEvent: resume.onGuidedEvent,
     scoreDoc,
@@ -799,12 +1012,13 @@ export default function App({
     setSettingsOpen(false);
     setStudyOpen(false);
     setSymbolTableOpen(false);
+    setOfflineLibraryOpen(false);
   };
 
   // Android hardware back: dismiss the top-most layer instead of exiting.
   const backOverlayOpen =
     popoverOpen || settingsOpen || studyOpen || backupOpen || symbolTableOpen ||
-    diffDropdownOpen || waiting.practiceReportOpen;
+    diffDropdownOpen || waiting.practiceReportOpen || offlineLibraryOpen;
   useAndroidBack({
     hasScore: scoreDoc !== null,
     hasOverlay: backOverlayOpen,
@@ -955,6 +1169,27 @@ export default function App({
         className="hidden"
         onChange={fileActions.handleFileChange}
       />
+      {offlineLibraryOpen && !scoreDoc && (
+        <div className="offline-lib-layer" role="dialog" aria-modal="true" aria-label="离线曲谱库">
+          <OfflineLibraryPage
+            localScores={fileActions.localLibrary}
+            exampleScores={exampleScores}
+            onBack={() => setOfflineLibraryOpen(false)}
+            onBrowse={browse}
+            onOpenOnlineLibrary={onlineLibraryEnabled ? () => openLibrary() : undefined}
+            onOpenLocalScore={(id) => {
+              setOfflineLibraryOpen(false);
+              void fileActions.openLocalScore(id);
+            }}
+            onOpenExample={(score) => {
+              setOfflineLibraryOpen(false);
+              fileActions.handleExample(score);
+            }}
+            onExportLocalScore={(id) => void fileActions.exportLocalScore(id).catch(() => undefined)}
+            onDeleteLocalScore={(id) => void fileActions.removeLocalScore(id)}
+          />
+        </div>
+      )}
       {playback.simulatedMidi && (
         <SimulatedMidiDebugBar
           harness={playback.simulatedMidi}
@@ -997,8 +1232,6 @@ export default function App({
           suspendedSnapshot={guided.suspendedSnapshot}
           remainingMinutes={guided.remainingMinutes}
           hasPersistenceStorage={Boolean(persistence.storage)}
-          library={fileActions.library}
-          localScores={fileActions.localLibrary}
           effectivePracticeMode={waiting.effectivePracticeMode}
           isSingleStaff={isSingleStaff}
           singleStaffHand={singleStaffHand}
@@ -1013,14 +1246,10 @@ export default function App({
           onEnterGuidedLaunch={guided.enterGuidedLaunch}
           optionsId={optionsId}
           onBrowse={browse}
-          onExample={fileActions.handleExample}
-          onOpenStudy={() => setStudyOpen(true)}
           onOpenBackup={() => {
             setBackupOpen(true);
             persistence.dismissReminder();
           }}
-          onLibrarySelect={(id, name) => void fileActions.handleLibrarySelect(id, name)}
-          onLocalScoreSelect={(id) => void fileActions.openLocalScore(id)}
           onOpenOnlineLibrary={onlineLibraryEnabled ? () => openLibrary() : undefined}
           onChangePracticeMode={waiting.handlePracticeModeChange}
           onSingleStaffHandToggle={(hand) => void scoreCtrl.handleSingleStaffHandToggle(hand)}
@@ -1204,12 +1433,8 @@ export default function App({
                 onUpload={fileActions.handleUpload}
                 onOpenStudy={() => setStudyOpen(true)}
                 onOpenLibrary={onlineLibraryEnabled ? openLibrary : undefined}
-                localScores={fileActions.localLibrary}
-                onOpenLocalScore={(id) => void fileActions.openLocalScore(id)}
-                onExportLocalScore={(id) => void fileActions.exportLocalScore(id).catch(() => undefined)}
-                onDeleteLocalScore={(id) => void fileActions.removeLocalScore(id)}
-                exampleScores={exampleScores}
-                onOpenExample={fileActions.handleExample}
+                onOpenOfflineLibrary={openOfflineLibrary}
+                localScoreCount={fileActions.localLibrary.length}
               />
             }
             xmlString={renderedXml}

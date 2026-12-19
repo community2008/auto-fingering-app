@@ -5,6 +5,8 @@
 *.aar
 *.ap_
 *.aab
+# Kuikly native shell AAR is a bundled dependency, not a build artifact.
+!app/libs/shared-release.aar
 
 # Files for the ART/Dalvik VM
 *.dex
